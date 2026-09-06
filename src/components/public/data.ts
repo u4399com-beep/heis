@@ -1,6 +1,7 @@
 // ============================================================
 // 前台 API fetch 封装 — 统一 { ok, data } 解包
 // ============================================================
+import { fetchEnvelope } from '@/lib/fetch-client'
 import type {
   BookDetail,
   BookItem,
@@ -13,16 +14,9 @@ import type {
   TocChapter,
 } from './types'
 
-async function get<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cache: 'no-store' })
-  let json: { ok?: boolean; data?: T; message?: string }
-  try {
-    json = await res.json()
-  } catch {
-    throw new Error('网络响应异常')
-  }
-  if (!json.ok || json.data === undefined) throw new Error(json.message || '请求失败')
-  return json.data
+// get 复用共享 fetchEnvelope(9-A 收口); 不带 init 即 GET 请求, 行为与原版一致。
+function get<T>(url: string): Promise<T> {
+  return fetchEnvelope<T>(url)
 }
 
 /** 站点列表（站群切换器用） */

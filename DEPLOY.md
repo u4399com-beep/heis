@@ -23,6 +23,9 @@
 | --- | --- |
 | 一键安装 | `bash install.sh` |
 | 不自动填充 | `AUTO_FILL=0 bash install.sh` 或 `bash install.sh --no-autofill` |
+| 拉取并升级 | `bash install.sh --update`（自动 `git pull --ff-only` + 备份 DB + 重建） |
+| 查看运行状态 | `bash install.sh --status`（容器/版本/数据大小，只读不安装） |
+| 回滚到备份 | `bash install.sh --rollback`（列出 `db.bak.*`，选一份恢复+重启） |
 | 卸载 | `bash install.sh --uninstall` |
 | 帮助 | `bash install.sh --help` |
 | 后台管理 | `http://localhost:3000/` |
@@ -33,6 +36,7 @@
 | 备份 | `cp -r db data db-backup-$(date +%F)` |
 | 升级 | `git pull && bash install.sh` (脚本会自动备份) |
 | 版本 | `git rev-parse --short HEAD` |
+| 安装会话日志 | `install.log`（每次 `bash install.sh` 全程 tee，便于回看/反馈） |
 
 ---
 
@@ -182,13 +186,19 @@ docker compose up -d                # 再启动
 ### 3. 怎么升级到新版本
 
 ```bash
+# 推荐：一键拉取并升级（git pull --ff-only + 自动备份 DB + 重建）
+bash install.sh --update
+
+# 等价手动操作：
 git pull                            # 拉新代码（拷贝目录部署的用新代码覆盖）
 bash install.sh                     # 重新跑一键脚本（幂等，会重建镜像与容器）
-# 等价手动操作：docker compose up -d --build
+# 或纯 docker 命令：docker compose up -d --build
 ```
 
 - 升级**只替换程序**，`./db`、`./data` 里的数据不受影响；
-- 若新版本改了数据库结构：首启的 `prisma db push` 会自动增量同步（安全字段都会自动加上）。
+- 若新版本改了数据库结构：首启的 `prisma db push` 会自动增量同步（安全字段都会自动加上）；
+- 升级前会自动 `cp -r db db.bak.<时间戳>` 备份（保留最近 3 份，`NO_BACKUP=1` 可跳过），
+  出问题时用 `bash install.sh --rollback` 一键回滚（详见「三·五、升级 / 回滚 / 状态」节）。
 
 ### 4. 数据库结构变更（需要删数据的破坏性变更）
 
@@ -394,6 +404,102 @@ curl http://127.0.0.1:3040/stats
 补充：校准档位与模拟源站 `--profile` 不一致时（如源站 standard、校准选 strict），
 结果消息会带 ⚠ 提醒，建议两侧保持同档；对真实站点校准属真实请求行为，务必谨慎
 （见第六节 6.4 红线注意）。
+
+---
+
+## 三·五、升级 / 回滚 / 状态（一键命令）
+
+一键脚本提供三个只读或恢复子命令，配合升级前自动备份（`NO_BACKUP=0` 默认开）可形成
+「升级失败 → 一键回滚 → 检查状态」的完整运维闭环。
+
+### `bash install.sh --update` — 拉取并升级
+
+- 等价于 `git pull --ff-only && bash install.sh`，但把 git pull 集成进脚本，自动：
+  1. `git -C <project> pull --ff-only`（仓库非 git 或本地有修改则跳过 git pull，仅警告）；
+  2. 走正常安装流程（含升级前 DB 自动备份 → `docker compose up -d --build` → 等健康检查）；
+  3. 容器健康后，把当前 `git rev-parse --short HEAD` 写到 `.heis-installed-version` 标记文件，
+     下次 `--update` 时若 HEAD 不同会打印 `🔄 升级: <old> → <new>` 提示。
+- 失败兜底：若 `git pull --ff-only` 失败（本地修改或需手动合并），脚本仅 warn 后用现有代码继续，
+  不会强行覆盖你的改动。
+
+```bash
+bash install.sh --update
+# 或自定义: AUTO_FILL_RULES=fanqie,qimao bash install.sh --update
+```
+
+### `bash install.sh --status` — 查看运行状态（只读，不安装）
+
+打印当前部署的状态后立即 `exit 0`，不会进入安装/构建流程。Docker 不可用时优雅降级
+（仍 exit 0），便于在 CI 或排查脚本里安全调用。输出包含：
+
+- `📦 heis 版本`：`git rev-parse --short HEAD`
+- `💾 数据库目录` 与 `📁 数据目录` 大小：`du -sh db data`
+- `🐳 Docker`：版本 + `docker compose ps` 容器列表
+- 容器健康：`docker inspect --format '{{.State.Health.Status}}' novel-system`
+- 镜像构建时间：`docker image inspect novel-system --format '{{.Created}}'`
+
+```bash
+bash install.sh --status
+# 输出示例(无 Docker 时优雅降级):
+#   [信息] 📦 heis 版本:    d563e51
+#   [信息] 💾 数据库目录:  176K
+#   [信息] 📁 数据目录:    不存在(尚未生成下载产物/封面)
+#   [注意] Docker 未安装 — 容器与镜像状态略过
+#   [完成] 状态打印完成 (exit 0)
+```
+
+### `bash install.sh --rollback` — 列出 db 备份并回滚
+
+读取 `db.bak.*` 目录（升级前自动备份产生），按时间降序列出，让用户选一份（回车默认最新），
+然后：停容器 → 备份当前 db 作安全网 → 用所选备份覆盖 db → 重启容器（不带 `--build`，复用现有镜像）。
+
+- 无备份时报错 + `exit 1`（不会进入安装流程）；
+- 回滚前会先 `cp -r db db.bak.pre-rollback.<时间戳>` 作安全网，万一回滚出错可从安全网再恢复；
+- 容器启动后 `exit 0`，不会重建镜像（用现有镜像拉起），快恢复；
+- Docker / Compose 不可用时仅恢复 db 目录，并提示用户手动 `docker compose up -d`。
+
+```bash
+bash install.sh --rollback
+# 输出示例:
+#   [信息] 可用备份(按时间降序):
+#   [信息]   1) db.bak.2026-09-05-103000
+#   [信息]   2) db.bak.2026-09-04-220000
+#   [询问] 选择要回滚的备份编号 (回车=最新即 1):
+#   [信息] 将回滚到: db.bak.2026-09-05-103000
+#   [信息] 停止容器...
+#   [信息] 先备份当前 db → db.bak.pre-rollback.2026-09-06-163500 (回滚前的安全网)
+#   [信息] 恢复 db 从 db.bak.2026-09-05-103000 ...
+#   [完成] db 已恢复
+#   [信息] 启动容器(不带 --build, 复用现有镜像)...
+#   [完成] ✅ 已回滚到 db.bak.2026-09-05-103000 (数据库已恢复, 容器已重启)
+```
+
+### 手动回滚（--rollback 失败时的兜底）
+
+`--rollback` 已覆盖常见场景，下列手动步骤作为兜底（如脚本损坏或权限异常）：
+
+```bash
+# 1) 列出备份(按时间降序)
+ls -1d db.bak.* | sort -r
+
+# 2) 停容器
+docker compose down
+
+# 3) 备份当前 db 作安全网(可选, 但推荐)
+cp -r db db.bak.pre-rollback.$(date +%F-%H%M%S)
+
+# 4) 用所选备份覆盖 db
+rm -rf db && cp -r db.bak.<所选时间戳> db
+
+# 5) 重启容器(不带 --build, 复用现有镜像)
+docker compose up -d
+
+# 6) 检查状态
+bash install.sh --status
+```
+
+> 备注：`install.log` 会记录每次 `bash install.sh` 全程会话（stdout + stderr tee），
+> 反馈 issue 或回溯安装过程时附上即可；`.gitignore` 已含 `*.log`，install.log 不会误入库。
 
 ---
 

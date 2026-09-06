@@ -29,7 +29,8 @@ import {
 } from '@/components/ui/alert-dialog'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { FolderTree, Loader2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Skeleton } from '@/components/ui/skeleton'
+import { FolderTree, Inbox, Loader2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   BatchActionButton,
@@ -209,10 +210,18 @@ export function CategoriesSection() {
               按勾选顺序重排
             </BatchActionButton>
           </BatchBar>
-          {loading ? (
-            <div className="flex items-center justify-center py-16 text-sm text-zinc-500">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              正在加载…
+          {loading && rows.length === 0 ? (
+            // 首次加载骨架: 6 行 5 列占位 (与表格列布局对齐), 后续刷新不闪 skeleton
+            <div className="space-y-2 p-4">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="flex items-center gap-3">
+                  <Skeleton className="h-4 w-4 shrink-0 rounded" />
+                  <Skeleton className="h-4 flex-1 max-w-40" />
+                  <Skeleton className="h-4 w-12" />
+                  <Skeleton className="hidden h-4 w-28 md:block" />
+                  <Skeleton className="ml-auto h-4 w-20" />
+                </div>
+              ))}
             </div>
           ) : (
             <div className="admin-scroll overflow-x-auto">
@@ -236,8 +245,15 @@ export function CategoriesSection() {
                 <TableBody>
                   {rows.length === 0 ? (
                     <TableRow className="border-zinc-800/70">
-                      <TableCell colSpan={5} className="py-12 text-center text-sm text-zinc-500">
-                        暂无分类, 点击右上角「新建分类」添加
+                      <TableCell colSpan={5} className="py-16">
+                        <div className="flex flex-col items-center gap-3 text-center">
+                          <Inbox className="h-10 w-10 text-zinc-600" aria-hidden />
+                          <p className="text-sm text-zinc-400">还没有分类，点击右上角「新建分类」开始</p>
+                          <Button size="sm" variant="outline" className="h-8 gap-1.5 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800" onClick={openCreate}>
+                            <Plus className="h-3.5 w-3.5" />
+                            新建分类
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ) : (

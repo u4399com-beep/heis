@@ -7,10 +7,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { ExternalLink, Loader2, Palette, RefreshCw, Star } from 'lucide-react'
+import { ExternalLink, Inbox, Loader2, Palette, RefreshCw, Star } from 'lucide-react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from './ConfirmDialog'
 import { api, type SiteRow } from './helpers'
+import { Skeleton } from '@/components/ui/skeleton'
 
 interface ThemeRow {
   id: string
@@ -179,10 +180,39 @@ export function ThemesSection({ onPreviewSite }: ThemesSectionProps) {
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-16 text-sm text-zinc-500">
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          正在加载主题…
+        // 首次加载骨架: 6 张主题卡占位 (与卡片网格布局对齐)
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Card key={i} className="overflow-hidden border-zinc-800 bg-zinc-900/60">
+              <Skeleton className="h-2 w-full rounded-none" />
+              <div className="space-y-3 p-4">
+                <Skeleton className="h-12 w-full" />
+                <div className="flex items-center justify-between">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-4 w-16" />
+                </div>
+                <Skeleton className="h-8 w-full" />
+                <div className="flex gap-2">
+                  <Skeleton className="h-8 flex-1" />
+                  <Skeleton className="h-8 flex-1" />
+                </div>
+              </div>
+            </Card>
+          ))}
         </div>
+      ) : themes.length === 0 ? (
+        <Card className="border-zinc-800 bg-zinc-900/60">
+          <CardContent className="py-16">
+            <div className="flex flex-col items-center gap-3 text-center">
+              <Inbox className="h-10 w-10 text-zinc-600" aria-hidden />
+              <p className="text-sm text-zinc-400">没有可用主题。请检查 <code className="rounded bg-zinc-800 px-1 text-xs text-zinc-300">src/lib/crawl/themes.ts</code> 主题注册表</p>
+              <Button size="sm" variant="outline" className="h-8 gap-1.5 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800" onClick={load}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                重新加载
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {themes.map((t) => (

@@ -2,31 +2,17 @@
 // 后台管理 — 共享数据层 / 类型 / 工具函数
 // 所有 API 均为相对路径, 统一返回 { ok, data, message }
 // ============================================================
+import { fetchEnvelope } from '@/lib/fetch-client'
 import type { CleanConfig, FetchConfig, FieldRule, PageRule, RuleConfig } from '@/lib/crawl/types'
 import { parseRuleConfig } from '@/lib/crawl/types'
 
 // ---------------- API 包装 ----------------
-interface Envelope<T> {
-  ok: boolean
-  data: T
-  message?: string
-}
-
+// request 复用共享 fetchEnvelope(9-A 收口); 仅在此附加 JSON Content-Type 头, 行为与原版一致。
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  return fetchEnvelope<T>(url, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-    cache: 'no-store',
   })
-  let json: Envelope<T> | null = null
-  try {
-    json = (await res.json()) as Envelope<T>
-  } catch {
-    throw new Error(`服务响应异常 (${res.status})`)
-  }
-  if (!json || typeof json.ok !== 'boolean') throw new Error('服务响应格式错误')
-  if (!json.ok) throw new Error(json.message || '操作失败')
-  return json.data
 }
 
 function qs(params: Record<string, string | number | undefined>): string {
@@ -349,6 +335,14 @@ export const BOOK_STATUS_META: Record<string, StatusMeta> = {
   ongoing: { label: '连载中', className: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40' },
   completed: { label: '已完结', className: 'bg-teal-500/15 text-teal-400 border-teal-500/40' },
   unknown: { label: '未知', className: 'bg-zinc-700/60 text-zinc-400 border-zinc-600' },
+}
+
+/** 下载任务状态徽章映射 (与 DownloadsSection 旧本地图同色, 9-A 收口到 helpers) */
+export const DOWNLOAD_STATUS_META: Record<string, StatusMeta> = {
+  pending: { label: '排队中', className: 'bg-zinc-700/60 text-zinc-300 border-zinc-600' },
+  running: { label: '生成中', className: 'bg-violet-500/15 text-violet-400 border-violet-500/40' },
+  done: { label: '已完成', className: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40' },
+  error: { label: '失败', className: 'bg-red-500/15 text-red-400 border-red-500/40' },
 }
 
 export const PHASE_META: Record<string, string> = {

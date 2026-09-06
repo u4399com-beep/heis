@@ -22,7 +22,7 @@ import {
 } from '@/components/ui/select'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Download, FileDown, Loader2, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
+import { Download, FileDown, Inbox, BookMarked, Loader2, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   BatchActionButton,
@@ -40,6 +40,8 @@ import {
   type BookListRow,
   type DownloadJobRow,
 } from './helpers'
+import { Skeleton } from '@/components/ui/skeleton'
+import { StatusBadge } from './StatusBadge'
 
 interface DownloadJobOptions {
   siteInfo?: boolean
@@ -59,6 +61,8 @@ interface DownloadsSectionProps {
   /** 从书籍管理跳转过来时预选的书籍 */
   preselectBookId?: string | null
   onConsumedPreselect?: () => void
+  /** 空态「去书籍页生成 TXT 下载」CTA 回调 — 调用方(AdminApp)切换到 books 区块 */
+  onGoToBooks?: () => void
 }
 
 const OBFUSCATE_MODES: { value: string; label: string }[] = [
@@ -68,7 +72,7 @@ const OBFUSCATE_MODES: { value: string; label: string }[] = [
   { value: 'mixed', label: '混合模式' },
 ]
 
-export function DownloadsSection({ preselectBookId, onConsumedPreselect }: DownloadsSectionProps) {
+export function DownloadsSection({ preselectBookId, onConsumedPreselect, onGoToBooks }: DownloadsSectionProps) {
   // 书籍选择
   const [books, setBooks] = useState<BookListRow[]>([])
   const [bookQuery, setBookQuery] = useState('')
@@ -88,6 +92,8 @@ export function DownloadsSection({ preselectBookId, onConsumedPreselect }: Downl
   const [footerTemplate, setFooterTemplate] = useState('\n— 全书完 · 访问 {site} 阅读更多 —')
 
   const [jobs, setJobs] = useState<DownloadJobRow[]>([])
+  // 首次加载骨架状态: 仅 silent=false 的 loadJobs 才置真(轮询 silent=true 不闪 skeleton)
+  const [jobsLoading, setJobsLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
   const [deleting, setDeleting] = useState<DownloadJobRow | null>(null)
 
@@ -111,18 +117,24 @@ export function DownloadsSection({ preselectBookId, onConsumedPreselect }: Downl
       const data = await api.get<{ books: BookListRow[] }>('/api/admin/books', { page: 1, size: 50, q: q || undefined })
       if (!aliveRef.current) return
       setBooks(data.books || [])
-    } catch {
-      if (aliveRef.current) setBooks([])
+    } catch (e) {
+      if (aliveRef.current) {
+        setBooks([])
+        toast.error(e instanceof Error ? e.message : '加载书籍列表失败')
+      }
     }
   }, [])
 
   const loadJobs = useCallback(async (silent = false) => {
+    if (!silent) setJobsLoading(true)
     try {
       const data = await api.get<DownloadJobRow[]>('/api/admin/downloads')
       if (!aliveRef.current) return
       setJobs(Array.isArray(data) ? data : [])
     } catch (e) {
       if (!silent && aliveRef.current) toast.error(e instanceof Error ? e.message : '加载下载任务失败')
+    } finally {
+      if (!silent && aliveRef.current) setJobsLoading(false)
     }
   }, [])
 
@@ -133,8 +145,8 @@ export function DownloadsSection({ preselectBookId, onConsumedPreselect }: Downl
       if (!aliveRef.current) return
       if (dl?.siteName) setSiteName(dl.siteName)
       if (dl?.siteUrl) setSiteUrl(dl.siteUrl)
-    } catch {
-      /* 忽略 */
+    } catch (e) {
+      if (aliveRef.current) toast.error(e instanceof Error ? e.message : '加载站点默认设置失败')
     }
   }, [])
 
@@ -228,13 +240,6 @@ export function DownloadsSection({ preselectBookId, onConsumedPreselect }: Downl
   }
 
   const selectedBook = useMemo(() => books.find((b) => b.id === bookId), [books, bookId])
-
-  const JOB_STATUS: Record<string, { label: string; className: string }> = {
-    pending: { label: '排队中', className: 'bg-zinc-700/60 text-zinc-300 border-zinc-600' },
-    running: { label: '生成中', className: 'bg-violet-500/15 text-violet-400 border-violet-500/40' },
-    done: { label: '已完成', className: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40' },
-    error: { label: '失败', className: 'bg-red-500/15 text-red-400 border-red-500/40' },
-  }
 
   return (
     <div className="space-y-4">
@@ -417,8 +422,38 @@ export function DownloadsSection({ preselectBookId, onConsumedPreselect }: Downl
                 重新生成
               </BatchActionButton>
             </BatchBar>
-            {jobs.length === 0 ? (
-              <div className="py-16 text-center text-sm text-zinc-500">暂无生成任务, 从左侧表单发起第一次生成</div>
+            {jobsLoading && jobs.length === 0 ? (
+              // 首次加载骨架: 6 行 6 列占位 (与表格列布局对齐); 轮询 silent=true 不闪 skeleton
+              <div className="space-y-2 p-4">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-3">
+                    <Skeleton className="h-4 w-4 shrink-0 rounded" />
+                    <Skeleton className="h-4 flex-1 max-w-44" />
+                    <Skeleton className="h-4 w-16" />
+                    <Skeleton className="h-4 w-12" />
+                    <Skeleton className="hidden h-4 w-24 sm:block" />
+                    <Skeleton className="ml-auto h-4 w-24" />
+                  </div>
+                ))}
+              </div>
+            ) : jobs.length === 0 ? (
+              <div className="py-16">
+                <div className="flex flex-col items-center gap-3 text-center">
+                  <Inbox className="h-10 w-10 text-zinc-600" aria-hidden />
+                  <p className="text-sm text-zinc-400">还没有生成任务，从左侧表单或书籍页发起第一次生成</p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1.5 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+                    onClick={() => onGoToBooks?.()}
+                    disabled={!onGoToBooks}
+                    title={onGoToBooks ? '前往「书籍管理」选择书籍' : '请从左侧导航切换到「书籍管理」'}
+                  >
+                    <BookMarked className="h-3.5 w-3.5" />
+                    去书籍页生成 TXT 下载
+                  </Button>
+                </div>
+              </div>
             ) : (
               <div className="admin-scroll overflow-x-auto">
                 <Table>
@@ -441,7 +476,6 @@ export function DownloadsSection({ preselectBookId, onConsumedPreselect }: Downl
                   </TableHeader>
                   <TableBody>
                     {jobs.map((j) => {
-                      const meta = JOB_STATUS[j.status] || JOB_STATUS.pending
                       const opts = safeJsonParse<DownloadJobOptions>(j.options, {})
                       return (
                         <TableRow key={j.id} className="border-zinc-800/70">
@@ -463,10 +497,7 @@ export function DownloadsSection({ preselectBookId, onConsumedPreselect }: Downl
                             </div>
                           </TableCell>
                           <TableCell>
-                            <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] ${meta.className}`}>
-                              {(j.status === 'pending' || j.status === 'running') && <Loader2 className="h-3 w-3 animate-spin" />}
-                              {meta.label}
-                            </span>
+                            <StatusBadge kind="download" status={j.status} compact />
                             {j.status === 'error' && (
                               <div className="mt-1 max-w-[160px] truncate text-[10px] text-red-400/80" title={j.error || ''}>
                                 {j.error || ''}
@@ -488,7 +519,7 @@ export function DownloadsSection({ preselectBookId, onConsumedPreselect }: Downl
                                 <Download className="h-3 w-3" />
                                 下载
                               </Button>
-                              <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-400/80 hover:text-red-400" onClick={() => setDeleting(j)}>
+                              <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-400/80 hover:text-red-400" aria-label="删除此下载任务" onClick={() => setDeleting(j)}>
                                 <Trash2 className="h-3.5 w-3.5" />
                               </Button>
                             </div>

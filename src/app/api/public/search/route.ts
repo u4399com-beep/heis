@@ -6,10 +6,11 @@ import { withGuard, likeSafe, clampInt } from '../../_lib/http'
 export async function GET(req: Request) {
   return withGuard(async () => {
     const url = new URL(req.url)
-    const q = likeSafe(url.searchParams.get('q'))
+    const q = likeSafe(url.searchParams.get('q'), 64)
     // limit 边界: 1~50, 防 take 负数导致 Prisma 500
     const limit = clampInt(url.searchParams.get('limit'), 20, 1, 50)
-    if (!q) return ok({ q, books: [] })
+    // 空搜索词短路返回空结果(不报 400, 让前端直接渲染空态)
+    if (!q.trim()) return ok({ q, books: [], total: 0, relatedTags: [] })
 
     const books = await db.book.findMany({
       where: {

@@ -17,15 +17,22 @@ import {
   TocDrawer,
   actualFontPx,
   contentToHtml,
+  lineHeightLabel,
+  measureLabel,
+  nextLineHeight,
+  nextMeasure,
   textureStyle,
   useReadingProgress,
   type ReadLayoutProps,
 } from './shared'
 
-export function ReadClassic({ data, loading, fontSize, night, onFontSize, onToggleNight }: ReadLayoutProps) {
+export function ReadClassic({ data, loading, fontSize, night, onFontSize, onToggleNight, lineHeight, measure, onLineHeight, onMeasure }: ReadLayoutProps) {
   const { site, theme, navigate } = usePublic()
   const v = theme.vars
   const read = readOf(theme)
+  // 用户可调行高/宽度; 缺省回退主题默认 (5-C 备忘落地 Task 8-B)
+  const effLh = lineHeight ?? read.lineHeight
+  const effMeasure = measure ?? read.measure
   const [drawer, setDrawer] = useState(false)
   const progress = useReadingProgress(undefined, data?.chapter.id)
 
@@ -110,6 +117,32 @@ export function ReadClassic({ data, loading, fontSize, night, onFontSize, onTogg
             {night ? <Sun className="h-3.5 w-3.5" aria-hidden /> : <Moon className="h-3.5 w-3.5" aria-hidden />}
             {night ? '日间' : '夜间'}
           </button>
+          {/* 行距 cycle: 1.5 / 1.7 / 1.9 / 2.1 (Task 8-B) */}
+          {onLineHeight && (
+            <button
+              type="button"
+              onClick={() => onLineHeight(nextLineHeight(effLh))}
+              className="inline-flex min-h-[44px] items-center gap-1 px-3 text-xs font-medium tabular-nums transition-opacity hover:opacity-75"
+              style={{ border: `1px solid ${lineColor}`, color: v.text, borderRadius: v.radius, background: withAlpha(v.surfaceAlt, night ? 0.15 : 0.6) }}
+              aria-label={`行距 ${lineHeightLabel(effLh)}, 点击切换至 ${lineHeightLabel(nextLineHeight(effLh))}`}
+            >
+              <span className="opacity-60">行距</span>
+              {lineHeightLabel(effLh)}
+            </button>
+          )}
+          {/* 阅读宽度 cycle: 窄 / 中 / 宽 (Task 8-B) */}
+          {onMeasure && (
+            <button
+              type="button"
+              onClick={() => onMeasure(nextMeasure(effMeasure))}
+              className="inline-flex min-h-[44px] items-center gap-1 px-3 text-xs font-medium transition-opacity hover:opacity-75"
+              style={{ border: `1px solid ${lineColor}`, color: v.text, borderRadius: v.radius, background: withAlpha(v.surfaceAlt, night ? 0.15 : 0.6) }}
+              aria-label={`阅读宽度 ${measureLabel(effMeasure)}, 点击切换至 ${measureLabel(nextMeasure(effMeasure))}`}
+            >
+              <span className="opacity-60">宽度</span>
+              {measureLabel(effMeasure)}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setDrawer(true)}
@@ -213,15 +246,15 @@ export function ReadClassic({ data, loading, fontSize, night, onFontSize, onTogg
               </button>
             </nav>
 
-            {/* 正文：主题化行宽/行高/缩进/对齐, 内容来自后端清洗白名单 */}
+            {/* 正文：主题化行宽/行高/缩进/对齐, 内容来自后端清洗白名单; 行高/宽度用户可调 (Task 8-B) */}
             <div
               className="text-justify"
               style={{
                 color: textColor,
                 fontFamily: v.fontFamily,
                 fontSize: fontPx,
-                lineHeight: read.lineHeight,
-                maxWidth: read.measure,
+                lineHeight: effLh,
+                maxWidth: effMeasure,
                 margin: '0 auto',
               }}
             >

@@ -10,9 +10,18 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { ConfirmDialog } from './ConfirmDialog'
-import { Copy, FileCode2, Gauge, Activity, Loader2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Copy, Download, FileCode2, Gauge, Activity, Inbox, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { RuleEditor } from './RuleEditor'
 import { CalibrateAllDialog, CalibrateDialog } from './CalibrateDialog'
@@ -24,6 +33,7 @@ import {
   useBatchSelection,
 } from './batch'
 import { api, fmtDateTime, safeJsonParse, parseRuleConfig, type RuleConfig, type RuleRow } from './helpers'
+import { Skeleton } from '@/components/ui/skeleton'
 
 export function RulesSection() {
   const [rows, setRows] = useState<RuleRow[]>([])
@@ -39,6 +49,11 @@ export function RulesSection() {
   // ---- 批量操作状态(按当前筛选结果多选) ----
   const [batchRunning, setBatchRunning] = useState(false)
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false)
+
+  // ---- 规则导入/导出(7-A G2): 选中导出 JSON / 粘贴 JSON 导入 ----
+  const [importOpen, setImportOpen] = useState(false)
+  const [importJson, setImportJson] = useState('')
+  const [importing, setImporting] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -120,6 +135,86 @@ export function RulesSection() {
     })()
   }
 
+  // ---- 导出选中规则为 JSON 文件(7-A G2) ----
+  const exportSelected = () => {
+    const selectedRules = rows.filter((r) => batch.selected.has(r.id))
+    if (selectedRules.length === 0) {
+      toast.error('请先勾选要导出的规则')
+      return
+    }
+    const payload = selectedRules.map((r) => ({
+      name: r.name,
+      description: r.description || '',
+      config: safeJsonParse<RuleConfig>(r.config, parseRuleConfig(null)),
+      enabled: r.enabled,
+    }))
+    const d = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`
+    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), rules: payload }, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `heis-rules-export-${stamp}.json`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+    toast.success(`已导出 ${payload.length} 条规则`)
+  }
+
+  // ---- 导入规则: 解析粘贴的 JSON, 逐条 POST 到 /api/admin/rules(7-A G2) ----
+  const doImport = async () => {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(importJson)
+    } catch {
+      toast.error('JSON 解析失败, 请检查格式')
+      return
+    }
+    if (!Array.isArray(parsed)) {
+      toast.error('导入数据必须是规则数组')
+      return
+    }
+    const items = parsed.filter((it): it is { name: string; config?: unknown } => {
+      if (!it || typeof it !== 'object' || Array.isArray(it)) return false
+      const o = it as Record<string, unknown>
+      return typeof o.name === 'string' && o.name.trim().length > 0
+    })
+    if (items.length === 0) {
+      toast.error('未找到合法规则(每条至少需包含 name 字段)')
+      return
+    }
+    setImporting(true)
+    let okCount = 0
+    let failCount = 0
+    try {
+      for (const it of items) {
+        const o = it as Record<string, unknown>
+        try {
+          await api.post('/api/admin/rules', {
+            name: String(o.name).slice(0, 100),
+            description: typeof o.description === 'string' ? o.description : '',
+            config: o.config !== undefined ? o.config : parseRuleConfig(null),
+            enabled: o.enabled !== false,
+          })
+          okCount += 1
+        } catch {
+          failCount += 1
+        }
+      }
+      if (okCount > 0) toast.success(`已导入 ${okCount} 条规则${failCount > 0 ? `, ${failCount} 条失败` : ''}`)
+      else if (failCount > 0) toast.error(`全部 ${failCount} 条规则导入失败`)
+      if (okCount > 0) {
+        setImportOpen(false)
+        setImportJson('')
+        load()
+      }
+    } finally {
+      setImporting(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -130,7 +225,7 @@ export function RulesSection() {
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500">配置列表页 / 书籍页 / 目录页 / 内容页四段采集逻辑, 支持试采验证</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Input
             className="h-9 w-48 border-zinc-700 bg-zinc-950 text-sm"
             placeholder="搜索规则…"
@@ -150,6 +245,26 @@ export function RulesSection() {
             <Activity className="h-3.5 w-3.5" />
             全量校准
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+            onClick={() => setImportOpen(true)}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            导入规则
+          </Button>
+          {batch.selectedCount > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 gap-1.5 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+              onClick={exportSelected}
+            >
+              <Download className="h-3.5 w-3.5" />
+              导出选中({batch.selectedCount})
+            </Button>
+          )}
           <Button
             size="sm"
             className="h-9 gap-1.5"
@@ -177,14 +292,43 @@ export function RulesSection() {
               删除
             </BatchActionButton>
           </BatchBar>
-          {loading ? (
-            <div className="flex items-center justify-center py-16 text-sm text-zinc-500">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              正在加载规则…
+          {loading && filtered.length === 0 ? (
+            // 首次加载骨架: 6 行 6 列占位 (与表格列布局对齐), 后续刷新不闪 skeleton
+            <div className="space-y-2 p-4">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="flex items-center gap-3">
+                  <Skeleton className="h-4 w-4 shrink-0 rounded" />
+                  <Skeleton className="h-4 w-40 max-w-40" />
+                  <Skeleton className="h-4 flex-1 max-w-72" />
+                  <Skeleton className="hidden h-4 w-12 md:block" />
+                  <Skeleton className="hidden h-4 w-24 lg:block" />
+                  <Skeleton className="ml-auto h-4 w-24" />
+                </div>
+              ))}
             </div>
           ) : filtered.length === 0 ? (
-            <div className="py-16 text-center text-sm text-zinc-500">
-              {rows.length === 0 ? '暂无采集规则, 点击右上角「新建规则」开始配置' : '没有匹配的规则'}
+            <div className="py-16">
+              <div className="flex flex-col items-center gap-3 text-center">
+                <Inbox className="h-10 w-10 text-zinc-600" aria-hidden />
+                {rows.length === 0 ? (
+                  <>
+                    <p className="text-sm text-zinc-400">还没有采集规则，点击「新建规则」开始配置</p>
+                    <Button
+                      size="sm"
+                      className="h-8 gap-1.5"
+                      onClick={() => {
+                        setEditing(null)
+                        setEditorOpen(true)
+                      }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      新建规则
+                    </Button>
+                  </>
+                ) : (
+                  <p className="text-sm text-zinc-400">没有匹配「{keyword}」的规则，试试清空关键词</p>
+                )}
+              </div>
             </div>
           ) : (
             <div className="admin-scroll overflow-x-auto">
@@ -221,7 +365,7 @@ export function RulesSection() {
                         {r.description || '-'}
                       </TableCell>
                       <TableCell className="hidden md:table-cell">
-                        <Switch checked={r.enabled} onCheckedChange={(v) => toggleEnabled(r, v)} />
+                        <Switch checked={r.enabled} onCheckedChange={(v) => toggleEnabled(r, v)} aria-label={`启用/禁用规则 ${r.name}`} />
                       </TableCell>
                       <TableCell className="hidden text-xs text-zinc-500 lg:table-cell">{fmtDateTime(r.updatedAt)}</TableCell>
                       <TableCell className="text-right">
@@ -306,6 +450,39 @@ export function RulesSection() {
         confirmText="删除"
         onConfirm={doDelete}
       />
+
+      {/* 规则导入对话框(7-A G2): 粘贴 JSON 后逐条 POST */}
+      <Dialog open={importOpen} onOpenChange={(v) => { if (!v) setImportJson(''); setImportOpen(v) }}>
+        <DialogContent className="sm:max-w-[min(640px,96vw)] border-zinc-800 bg-zinc-900">
+          <DialogHeader>
+            <DialogTitle className="text-base text-zinc-100">导入采集规则</DialogTitle>
+            <DialogDescription className="text-xs text-zinc-500">
+              粘贴由「导出选中」生成的 JSON(数组, 每条至少含 name 字段; 可选 description / config / enabled)。逐条创建, 单条失败不中断。
+            </DialogDescription>
+          </DialogHeader>
+          <Textarea
+            className="admin-scroll max-h-72 min-h-48 border-zinc-700 bg-zinc-950 font-mono text-xs"
+            placeholder='[\n  { "name": "示例规则", "description": "...", "config": { ... }, "enabled": true }\n]'
+            value={importJson}
+            onChange={(e) => setImportJson(e.target.value)}
+          />
+          <DialogFooter>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-zinc-700 bg-transparent text-zinc-300 hover:bg-zinc-800"
+              onClick={() => { setImportOpen(false); setImportJson('') }}
+              disabled={importing}
+            >
+              取消
+            </Button>
+            <Button size="sm" onClick={doImport} disabled={importing || !importJson.trim()} className="gap-1.5">
+              {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+              导入
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

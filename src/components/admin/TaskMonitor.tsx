@@ -4,7 +4,7 @@
 // TaskMonitor — 任务实时监控
 // 2s 轮询任务状态 + 增量日志; 在线调节线程/间隔; 进度与统计
 // ============================================================
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -55,6 +55,8 @@ export function TaskMonitor({ taskId, onBack }: TaskMonitorProps) {
   const [autoScroll, setAutoScroll] = useState(true)
   const [controlsLoading, setControlsLoading] = useState<string>('')
   const [tuning, setTuning] = useState<Tuning>({ threadMin: 1, threadMax: 3, intervalMin: 500, intervalMax: 2000 })
+  // 日志级别过滤(7-A F1): 客户端按 level 筛选, 减少长日志噪音
+  const [logFilter, setLogFilter] = useState<'all' | 'info' | 'warn' | 'error'>('all')
 
   const lastLogIdRef = useRef<string>('')
   const taskSeqRef = useRef(0) // 任务状态响应序号: 防慢响应迟到覆盖新状态(2s 轮询与控制后手动刷新并发时)
@@ -221,6 +223,23 @@ export function TaskMonitor({ taskId, onBack }: TaskMonitorProps) {
   // 钳制到 0~100, 防止 done 计数含"更新"导致超 100%
   const booksPct = progress.booksTotal ? Math.min(100, Math.round(((progress.booksDone || 0) / progress.booksTotal) * 100)) : 0
   const contentPct = progress.contentTotal ? Math.min(100, Math.round(((progress.contentDone || 0) / progress.contentTotal) * 100)) : 0
+
+  // 日志级别计数 + 客户端过滤(7-A F1)
+  const logCounts = useMemo(() => {
+    let info = 0
+    let warn = 0
+    let error = 0
+    for (const l of logs) {
+      if (l.level === 'info') info += 1
+      else if (l.level === 'warn') warn += 1
+      else if (l.level === 'error') error += 1
+    }
+    return { info, warn, error }
+  }, [logs])
+  const filteredLogs = useMemo(
+    () => (logFilter === 'all' ? logs : logs.filter((l) => l.level === logFilter)),
+    [logs, logFilter],
+  )
 
   if (!task) {
     return (
@@ -412,7 +431,7 @@ export function TaskMonitor({ taskId, onBack }: TaskMonitorProps) {
           <CardTitle className="flex items-center gap-2 text-sm text-zinc-200">
             <ScrollText className="h-4 w-4 text-violet-400" />
             实时日志
-            <span className="text-xs font-normal text-zinc-500">(2秒增量轮询 · 共 {logs.length} 条)</span>
+            <span className="text-xs font-normal text-zinc-500">(2秒增量轮询 · 共 {logs.length} 条{logFilter !== 'all' ? ` · 当前筛选 ${filteredLogs.length} 条` : ''})</span>
           </CardTitle>
           <Button
             size="sm"
@@ -423,15 +442,46 @@ export function TaskMonitor({ taskId, onBack }: TaskMonitorProps) {
             {autoScroll ? '自动滚动中' : '滚动已暂停'}
           </Button>
         </CardHeader>
+        {/* 级别筛选条(7-A F1): 分段控件 + 各级别计数 */}
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-zinc-800 px-3 py-2">
+          {([
+            { key: 'all', label: '全部', count: logs.length, tone: 'text-zinc-200' },
+            { key: 'info', label: 'info', count: logCounts.info, tone: 'text-zinc-300' },
+            { key: 'warn', label: 'warn', count: logCounts.warn, tone: 'text-amber-400' },
+            { key: 'error', label: 'error', count: logCounts.error, tone: 'text-red-400' },
+          ] as { key: typeof logFilter; label: string; count: number; tone: string }[]).map((b) => {
+            const active = logFilter === b.key
+            return (
+              <button
+                key={b.key}
+                type="button"
+                onClick={() => setLogFilter(b.key)}
+                aria-pressed={active}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors ${
+                  active
+                    ? 'border-violet-500/40 bg-violet-500/15 text-violet-200'
+                    : `border-zinc-700 bg-zinc-950 ${b.tone} hover:bg-zinc-800`
+                }`}
+              >
+                {b.label}
+                <span className={`rounded-full px-1.5 py-px text-[10px] tabular-nums ${active ? 'bg-violet-500/30 text-violet-100' : 'bg-zinc-800 text-zinc-400'}`}>
+                  {b.count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
         <CardContent className="p-0 pb-4">
           <div
             ref={scrollRef}
             className="admin-scroll mx-4 max-h-96 overflow-y-auto rounded-md border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs leading-relaxed"
           >
-            {logs.length === 0 ? (
-              <div className="py-8 text-center text-zinc-600">暂无日志, 启动任务后开始输出</div>
+            {filteredLogs.length === 0 ? (
+              <div className="py-8 text-center text-zinc-600">
+                {logs.length === 0 ? '暂无日志, 启动任务后开始输出' : `当前级别(${logFilter})下无日志`}
+              </div>
             ) : (
-              logs.map((l) => (
+              filteredLogs.map((l) => (
                 <div key={l.id} className="flex gap-2 py-0.5">
                   <span className="shrink-0 text-zinc-600">{l.time}</span>
                   <span className={`break-all ${LOG_LEVEL_STYLE[l.level] || 'text-zinc-300'}`}>{l.message}</span>

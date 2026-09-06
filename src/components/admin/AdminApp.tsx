@@ -121,7 +121,7 @@ export default function AdminApp({ onPreviewSite }: { onPreviewSite?: (themeId?:
             </div>
             <div>
               <div className="text-sm font-semibold leading-tight text-zinc-100">小说管理系统</div>
-              <div className="text-[10px] leading-tight text-zinc-500">后台控制中心 · 采集 / 书库 / 站群</div>
+              <div className="text-[10px] leading-tight text-zinc-400">后台控制中心 · 采集 / 书库 / 站群</div>
             </div>
           </div>
           <Button
@@ -175,7 +175,7 @@ export default function AdminApp({ onPreviewSite }: { onPreviewSite?: (themeId?:
               </button>
             )
           })}
-          <div className="mt-auto px-3 pt-4 text-[10px] leading-relaxed text-zinc-700">
+          <div className="mt-auto px-3 pt-4 text-[10px] leading-relaxed text-zinc-400">
             采集核心已就绪
             <br />
             支持 CSS / XPath / 正则

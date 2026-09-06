@@ -207,7 +207,7 @@ export default function PublicSite({
       case 'read':
         return <ReadView key={`read-${view.chapterId || ''}`} chapterId={view.chapterId} />
       case 'search':
-        return <SearchView key={`search-${view.q || ''}`} q={view.q} />
+        return <SearchView key={`search-${site.id}`} q={view.q} />
       case 'keyword':
         return <KeywordView key={`kw-${view.tag || ''}`} tag={view.tag} />
       case 'category':

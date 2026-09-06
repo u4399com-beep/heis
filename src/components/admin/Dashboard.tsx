@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Tags,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import {
   api,
   BOOK_STATUS_META,
@@ -56,8 +57,8 @@ export function Dashboard({ onNavigate }: DashboardProps) {
     try {
       const data = await api.get<StatsData>('/api/admin/stats')
       if (aliveRef.current) setStats(data)
-    } catch {
-      // 静默失败, 卡片显示 0
+    } catch (e) {
+      if (aliveRef.current) toast.error(e instanceof Error ? e.message : '加载统计数据失败')
     } finally {
       if (aliveRef.current) setLoading(false)
     }
@@ -175,7 +176,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
                         </span>
                         <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${meta.className}`}>{meta.label}</span>
                       </div>
-                      <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-500">
+                      <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
                         <span>
                           {t.rule?.name || '-'} · {PHASE_META[prog.phase || 'idle'] || ''}
                           {prog.phaseNote ? ` · ${prog.phaseNote}` : ''}

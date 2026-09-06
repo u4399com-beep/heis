@@ -80,3 +80,7 @@ tmp-shots/
 /agent-ctx/
 /skills/
 /worklog.md
+
+# 9-B: install.sh 写入的版本标记(每台部署机不同, 不入版本库)
+# 注: install.log 已被上面 *.log 规则覆盖, 无需重复
+.heis-installed-version

@@ -9,6 +9,8 @@ export async function GET(req: Request) {
     const url = new URL(req.url)
     const id = str(url.searchParams.get('id'), 64).trim()
     if (!id) return fail('缺少id')
+    // 早退拒绝非 cuid 格式, 避免对随机串探测流量做 DB findUnique
+    if (!/^[a-z0-9]{20,40}$/i.test(id)) return fail('invalid id', 400)
 
     const ch = await db.chapter.findUnique({
       where: { id },

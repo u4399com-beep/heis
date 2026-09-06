@@ -27,6 +27,9 @@
 #   --uninstall       停止并移除容器, 询问是否删数据与镜像
 #   --no-rebuild      仅 docker compose up -d, 不带 --build(配合已构建好的镜像)
 #   --no-autofill     等价 AUTO_FILL=0, 不自动导入规则/任务
+#   --update          git pull --ff-only 后走正常安装流程(升级前自动备份 DB)
+#   --status          打印当前运行状态(容器/版本/数据大小) 后退出, 不安装
+#   --rollback        列出 db 备份, 选一份回滚(停容器→恢复→重启) 后退出
 #
 # 可配置环境变量:
 #   USE_CN_MIRROR          空=自动探测; 1=强制国内镜像; 0=禁用(全走海外官方源)
@@ -47,10 +50,15 @@ set -euo pipefail
 # ---------- 早期 flag 解析(必须在任何工作前, --help 立即响应) ----------
 # REBUILD: 1=带 --build(默认); 0=仅 up -d(配合已构建好的镜像, 等价 --no-rebuild)
 REBUILD="${REBUILD:-1}"
+# DO_UPDATE: 1=在 PROJECT_DIR 定位后先 git pull --ff-only 再走正常安装流程
+DO_UPDATE="${DO_UPDATE:-0}"
+# STATUS_ONLY / ROLLBACK_ONLY: 1=执行对应只读/恢复子命令后 exit 0, 不进入安装流程
+STATUS_ONLY="${STATUS_ONLY:-0}"
+ROLLBACK_ONLY="${ROLLBACK_ONLY:-0}"
 case "${1:-}" in
   --help|-h)
-    # 打印脚本顶部 doc comment 块(2~44 行)作为帮助
-    sed -n '2,44p' "$0"
+    # 打印脚本顶部 doc comment 块(2~47 行)作为帮助
+    sed -n '2,47p' "$0"
     exit 0
     ;;
   --no-rebuild)
@@ -59,7 +67,20 @@ case "${1:-}" in
   --no-autofill)
     AUTO_FILL=0
     ;;
+  --update)
+    DO_UPDATE=1
+    ;;
+  --status)
+    STATUS_ONLY=1
+    ;;
+  --rollback)
+    ROLLBACK_ONLY=1
+    ;;
 esac
+
+# ---------- install.log: 全程会话日志(支持/调试用; .gitignore 已含 *.log) ----------
+# --help/--status/--rollback 也 tee 进日志(便于回看; --help 走 sed 早退不经此行无影响)
+exec > >(tee -a install.log) 2>&1
 
 # ---------- 可配置项(均可用环境变量覆盖) ----------
 REPO_URL="${REPO_URL:-}"            # 克隆仓库地址(不填则用 DEFAULT_REPO_URL)
@@ -423,6 +444,181 @@ for f in docker-compose.yml Dockerfile docker-entrypoint.sh \
          mini-services/xjp-proxy/index.ts; do
   if [ ! -f "$f" ]; then err "缺少文件 ${f}, 仓库不完整, 请重新克隆"; exit 1; fi
 done
+
+# ============================================================
+# 子命令: --status / --rollback / --update (PROJECT_DIR 定位后, 主流程之前)
+# --status / --rollback 走完即 exit 0, 不进入下面的 Docker 安装/构建流程。
+# --update 仅在 PROJECT_DIR 是 git 仓库时执行 git pull --ff-only, 之后继续走正常安装。
+# ============================================================
+
+# ---------- --status: 打印当前运行状态后退出(只读) ----------
+if [ "$STATUS_ONLY" = "1" ]; then
+  info "heis 运行状态 (project: ${PROJECT_DIR})"
+  info "═══════════════════════════════════════════════"
+  # heis git 版本
+  GIT_HEAD_S=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+  info "📦 heis 版本:    ${GIT_HEAD_S}"
+  # DB / data 大小(当前目录 = PROJECT_DIR, 经 cd "$PROJECT_DIR")
+  if [ -d "db" ]; then
+    info "💾 数据库目录:  $(du -sh db 2>/dev/null | awk '{print $1}')"
+  else
+    info "💾 数据库目录:  不存在(尚未初始化)"
+  fi
+  if [ -d "data" ]; then
+    info "📁 数据目录:    $(du -sh data 2>/dev/null | awk '{print $1}')"
+  else
+    info "📁 数据目录:    不存在(尚未生成下载产物/封面)"
+  fi
+
+  # Docker 容器/镜像状态(Docker 不可用时优雅降级, 仍 exit 0)
+  info ""
+  STATUS_DOCKER=()
+  if ! command -v docker >/dev/null 2>&1; then
+    warn "Docker 未安装 — 容器与镜像状态略过"
+  elif docker info >/dev/null 2>&1; then
+    STATUS_DOCKER=(docker)
+  elif [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+    STATUS_DOCKER=($SUDO docker)
+    warn "Docker 守护进程需 sudo 访问, 下列命令将以 sudo 执行"
+  else
+    warn "Docker 守护进程未运行 — 容器与镜像状态略过"
+  fi
+  if [ "${#STATUS_DOCKER[@]}" -gt 0 ]; then
+    info "🐳 Docker:      $(docker --version 2>/dev/null || "${STATUS_DOCKER[@]}" --version 2>/dev/null)"
+    info ""
+    info "容器状态 (docker compose ps):"
+    if "${STATUS_DOCKER[@]}" compose version >/dev/null 2>&1; then
+      "${STATUS_DOCKER[@]}" compose ps 2>/dev/null || warn "无运行中容器"
+    else
+      warn "Docker Compose 不可用, 退回 docker ps:"
+      "${STATUS_DOCKER[@]}" ps -a --filter "name=${APP_NAME}" 2>/dev/null || warn "无 ${APP_NAME} 容器"
+    fi
+    info ""
+    info "容器健康 (docker inspect):"
+    CONTAINER_HEALTH=$("${STATUS_DOCKER[@]}" inspect --format '{{.State.Health.Status}}' "$APP_NAME" 2>/dev/null || echo "(无 ${APP_NAME} 容器)")
+    info "  ${APP_NAME}: ${CONTAINER_HEALTH}"
+    info ""
+    info "镜像构建时间 (docker image inspect):"
+    IMAGE_DATE=$("${STATUS_DOCKER[@]}" image inspect "${APP_NAME}" --format '{{.Created}}' 2>/dev/null | head -n1 || echo "(无 ${APP_NAME} 镜像)")
+    info "  ${APP_NAME}: ${IMAGE_DATE}"
+  fi
+  info "═══════════════════════════════════════════════"
+  ok "状态打印完成 (exit 0)"
+  exit 0
+fi
+
+# ---------- --rollback: 列出 db 备份, 选一份回滚(停容器→恢复→重启) 后退出 ----------
+if [ "$ROLLBACK_ONLY" = "1" ]; then
+  # 收集备份(按目录名降序, 即时间最新在前)
+  ROLLBACK_LIST=$(ls -1d db.bak.* 2>/dev/null | sort -r || true)
+  if [ -z "$ROLLBACK_LIST" ]; then
+    trap - EXIT  # 无备份属用户环境问题, 不触发安装失败排查清单
+    err "未找到 db 备份 (db.bak.* 目录) — 无法回滚"
+    err "  备份在每次升级时自动生成(NO_BACKUP=0 默认); 也可见 DEPLOY.md 手动备份方法"
+    exit 1
+  fi
+
+  info "可用备份(按时间降序):"
+  BACKUP_ARRAY=()
+  i=0
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    i=$((i + 1))
+    BACKUP_ARRAY+=("$line")
+    info "  ${i}) ${line}"
+  done <<< "$ROLLBACK_LIST"
+
+  # 询问用户选一份(回车默认 = 最新即 1)
+  PICK=""
+  if [ "$INTERACTIVE" -eq 1 ]; then
+    read -r -p "$(printf '%s' "${C_Y}[询问]${C_0} 选择要回滚的备份编号 (回车=最新即 1): ")" PICK || PICK="1"
+  else
+    warn "非交互模式, 自动选择最新备份"
+    PICK="1"
+  fi
+  # 校验编号(空 → 1, 非数字/越界 → 报错)
+  if [ -z "$PICK" ]; then
+    PICK="1"
+  elif ! [[ "$PICK" =~ ^[0-9]+$ ]] || [ "$PICK" -lt 1 ] || [ "$PICK" -gt "${#BACKUP_ARRAY[@]}" ]; then
+    trap - EXIT
+    err "无效编号: ${PICK} (可选 1~${#BACKUP_ARRAY[@]})"
+    exit 1
+  fi
+  CHOSEN="${BACKUP_ARRAY[$((PICK - 1))]}"
+  info "将回滚到: ${CHOSEN}"
+
+  # 停容器(Docker 不可用则跳过)
+  ROLLBACK_DOCKER=()
+  if command -v docker >/dev/null 2>&1; then
+    if docker info >/dev/null 2>&1; then
+      ROLLBACK_DOCKER=(docker)
+    elif [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+      ROLLBACK_DOCKER=($SUDO docker)
+    fi
+  fi
+  if [ "${#ROLLBACK_DOCKER[@]}" -gt 0 ] && "${ROLLBACK_DOCKER[@]}" compose version >/dev/null 2>&1; then
+    info "停止容器..."
+    "${ROLLBACK_DOCKER[@]}" compose down 2>/dev/null || warn "compose down 失败, 继续(将仅恢复 db)"
+  else
+    warn "Docker / Compose 不可用, 跳过容器停止/启动(仅恢复 db 目录)"
+  fi
+
+  # 恢复 db (先备份当前 db 作安全网, 再 rm -rf && cp -r)
+  if [ -d "db" ]; then
+    SAFETY="db.bak.pre-rollback.$(date +%F-%H%M%S)"
+    info "先备份当前 db → ${SAFETY} (回滚前的安全网)"
+    cp -r db "$SAFETY" || warn "安全网备份失败, 继续回滚(请确认当前 db 可丢弃)"
+  fi
+  info "恢复 db 从 ${CHOSEN} ..."
+  if ! rm -rf db || ! cp -r "$CHOSEN" db; then
+    trap - EXIT
+    err "恢复失败 — rm/cp 命令异常。当前 db 可能已被删除"
+    err "  可手动从 ${CHOSEN} 复制回去: cp -r ${CHOSEN} db"
+    exit 1
+  fi
+  if [ ! -d "db" ] || [ ! -f "db/custom.db" ]; then
+    trap - EXIT
+    err "恢复失败 — db 目录或 custom.db 缺失"
+    err "  可手动: cp -r ${CHOSEN} db && docker compose up -d"
+    exit 1
+  fi
+  ok "db 已恢复"
+
+  # 启动容器(不带 --build, 复用现有镜像)
+  if [ "${#ROLLBACK_DOCKER[@]}" -gt 0 ] && "${ROLLBACK_DOCKER[@]}" compose version >/dev/null 2>&1; then
+    info "启动容器(不带 --build, 复用现有镜像)..."
+    "${ROLLBACK_DOCKER[@]}" compose up -d || warn "compose up -d 失败, 请手动: docker compose up -d"
+  else
+    warn "Docker Compose 不可用, 请手动启动: docker compose up -d"
+  fi
+
+  ok "✅ 已回滚到 ${CHOSEN} (数据库已恢复, 容器已重启)"
+  exit 0
+fi
+
+# ---------- --update: git pull --ff-only 后继续走正常安装流程 ----------
+if [ "$DO_UPDATE" = "1" ]; then
+  info "🔄 检查更新..."
+  if ! command -v git >/dev/null 2>&1; then
+    warn "git 不可用, 跳过 git pull(继续走正常安装流程, 不会更新代码)"
+  elif [ ! -d "${PROJECT_DIR}/.git" ]; then
+    warn "${PROJECT_DIR} 不是 git 仓库(可能压缩包解压部署), 跳过 git pull"
+    warn "  如需更新, 请重新拉取/解压最新代码后 bash install.sh"
+  else
+    UPDATE_OLD=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+    if git -C "$PROJECT_DIR" pull --ff-only 2>/dev/null; then
+      UPDATE_NEW=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+      if [ "$UPDATE_OLD" = "$UPDATE_NEW" ]; then
+        info "已是最新 (${UPDATE_NEW})"
+      else
+        ok "有更新, 已拉取: ${UPDATE_OLD} → ${UPDATE_NEW}"
+      fi
+    else
+      warn "git pull --ff-only 失败(可能有本地修改或需合并); 用现有代码继续"
+      warn "  如需强制更新: cd ${PROJECT_DIR} && git stash 后再 bash install.sh --update"
+    fi
+  fi
+fi
 
 # ============================================================
 # 步骤 1: 检测/安装 Docker (多源自动切换)
@@ -928,6 +1124,15 @@ fi
 # ============================================================
 # 步骤 4: 构建并启动 (幂等: compose 会按需重建)
 # ============================================================
+# 升级前版本检查(9-B): 与上次安装时记录的 git HEAD 对比, 仅信息性打印, 不阻断
+UPGRADE_HEAD=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+if [ -f ".heis-installed-version" ]; then
+  UPGRADE_OLD=$(cat .heis-installed-version 2>/dev/null | tr -d '[:space:]' || echo "")
+  if [ -n "$UPGRADE_OLD" ] && [ "$UPGRADE_OLD" != "$UPGRADE_HEAD" ]; then
+    info "🔄 升级: ${UPGRADE_OLD} → ${UPGRADE_HEAD}"
+  fi
+fi
+
 info "开始构建镜像并启动(首次构建需下载依赖, 约 3~10 分钟; 重复执行会利用缓存加速)..."
 if [ "$REBUILD" = "1" ]; then
   "${COMPOSE[@]}" up -d --build
@@ -936,6 +1141,9 @@ else
   "${COMPOSE[@]}" up -d
 fi
 ok "容器已启动"
+
+# 升级成功后记录当前版本到 .heis-installed-version(便于下次升级时打印 diff)
+echo "$UPGRADE_HEAD" > .heis-installed-version 2>/dev/null || warn "无法写入 .heis-installed-version(不影响部署)"
 
 # ============================================================
 # 步骤 5: 等待健康检查通过

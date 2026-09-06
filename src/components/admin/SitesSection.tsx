@@ -29,7 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Check, Globe, Loader2, Pencil, Plus, RefreshCw, Star, Trash2 } from 'lucide-react'
+import { Check, Globe, Inbox, Loader2, Pencil, Plus, RefreshCw, Star, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   BatchActionButton,
@@ -39,6 +39,7 @@ import {
   useBatchSelection,
 } from './batch'
 import { api, type SiteRow } from './helpers'
+import { Skeleton } from '@/components/ui/skeleton'
 
 interface SiteTheme {
   id: string
@@ -313,14 +314,48 @@ export function SitesSection() {
         </BatchActionButton>
       </BatchBar>
 
-      {loading ? (
-        <div className="flex items-center justify-center py-16 text-sm text-zinc-500">
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          正在加载站点…
+      {loading && sites.length === 0 ? (
+        // 首次加载骨架: 6 张站点卡占位 (与卡片网格布局对齐), 后续刷新不闪 skeleton
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Card key={i} className="border-zinc-800 bg-zinc-900/60">
+              <CardContent className="space-y-3 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <Skeleton className="h-4 w-4 rounded" />
+                    <div className="space-y-1.5">
+                      <Skeleton className="h-4 w-32" />
+                      <Skeleton className="h-3 w-24" />
+                    </div>
+                  </div>
+                  <Skeleton className="h-5 w-9 rounded-full" />
+                </div>
+                <Skeleton className="h-8 w-full" />
+                <div className="space-y-1.5">
+                  <Skeleton className="h-3 w-full" />
+                  <Skeleton className="h-3 w-3/4" />
+                  <Skeleton className="h-3 w-2/3" />
+                </div>
+                <div className="flex justify-between border-t border-zinc-800 pt-3">
+                  <Skeleton className="h-3 w-16" />
+                  <Skeleton className="h-6 w-24" />
+                </div>
+              </CardContent>
+            </Card>
+          ))}
         </div>
       ) : sites.length === 0 ? (
         <Card className="border-zinc-800 bg-zinc-900/60">
-          <CardContent className="py-16 text-center text-sm text-zinc-500">暂无站点, 点击右上角「新建站点」创建第一个站点</CardContent>
+          <CardContent className="py-16">
+            <div className="flex flex-col items-center gap-3 text-center">
+              <Inbox className="h-10 w-10 text-zinc-600" aria-hidden />
+              <p className="text-sm text-zinc-400">还没有站点，点击右上角「新建站点」创建第一个</p>
+              <Button size="sm" variant="outline" className="h-8 gap-1.5 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800" onClick={openCreate}>
+                <Plus className="h-3.5 w-3.5" />
+                新建站点
+              </Button>
+            </div>
+          </CardContent>
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -356,7 +391,7 @@ export function SitesSection() {
                           <div className="mt-0.5 truncate font-mono text-xs text-zinc-500">{s.domain}</div>
                         </div>
                       </div>
-                      <Switch checked={s.status} onCheckedChange={(v) => toggleStatus(s, v)} />
+                      <Switch checked={s.status} onCheckedChange={(v) => toggleStatus(s, v)} aria-label={`启用/禁用站点 ${s.name}`} />
                     </div>
 
                   {theme && (

@@ -1,11 +1,13 @@
 // ============================================================
 // 阅读视图 — 多布局编排器
-// - 数据获取 / 字号·夜间偏好持久化 / SEO 保持不变
+// - 数据获取 / 字号·夜间·行距·阅读宽度偏好持久化 / SEO 保持不变
 // - 布局形态按 theme.read.layout 分发三种阅读原型:
 //     classic 典书版(仿 guichuideng) / immersive 沉浸暗色(仿 uaa) / paginated 分页横滑
 // - 主题缺 read 配置时经 readOf() 回退缺省值, 向后兼容
 // - 书签自动保存 + 续读 toast (localStorage, 隐私模式 try/catch 兜底)
 // - 键盘快捷键: ← 上一章 / → 下一章 (输入框聚焦 / paginated 布局跳过)
+// - 行高/阅读宽度用户可调 (Task 8-B 落地 5-C 备注):
+//     localStorage `heis:read:prefs` = { lineHeight, measure }, 缺省 { 1.8, 820 }
 // ============================================================
 'use client'
 
@@ -20,15 +22,23 @@ import { ReadClassic } from './read-layouts/ReadClassic'
 import { ReadImmersive } from './read-layouts/ReadImmersive'
 import { ReadPaginated } from './read-layouts/ReadPaginated'
 import { ReadPili } from './read-layouts/ReadPili'
+import { DEFAULT_READ_LINE_HEIGHT, DEFAULT_READ_MEASURE } from './read-layouts/shared'
 
 const READER_FONT_KEY = 'public_reader_fontSize'
 const READER_NIGHT_KEY = 'public_reader_night'
+const READER_PREFS_KEY = 'heis:read:prefs'
 const bookmarkKey = (bookId: string) => `heis:bookmark:${bookId}`
 
 interface BookmarkEntry {
   chapterId: string
   chapterTitle: string
   savedAt: number
+}
+
+/** 用户可调阅读偏好 (行高 + 阅读宽度); Task 8-B */
+interface ReadPrefs {
+  lineHeight: number
+  measure: number
 }
 
 /**
@@ -56,6 +66,25 @@ function readStoredNight(): boolean {
     return window.localStorage.getItem(READER_NIGHT_KEY) === '1'
   } catch {
     return false
+  }
+}
+
+/**
+ * 读取用户阅读偏好 (行高 + 阅读宽度); Task 8-B。
+ * SSR 侧返回缺省值, 前台客户端渲染无 hydration 冲突。
+ * 异常 (隐私模式 / 配额满 / JSON 解析失败) 一律回退缺省。
+ */
+function readStoredPrefs(): ReadPrefs {
+  if (typeof window === 'undefined') return { lineHeight: DEFAULT_READ_LINE_HEIGHT, measure: DEFAULT_READ_MEASURE }
+  try {
+    const raw = window.localStorage.getItem(READER_PREFS_KEY)
+    if (!raw) return { lineHeight: DEFAULT_READ_LINE_HEIGHT, measure: DEFAULT_READ_MEASURE }
+    const p = JSON.parse(raw) as Partial<ReadPrefs>
+    const lh = typeof p.lineHeight === 'number' && p.lineHeight >= 1 && p.lineHeight <= 3 ? p.lineHeight : DEFAULT_READ_LINE_HEIGHT
+    const measure = typeof p.measure === 'number' && p.measure >= 400 && p.measure <= 1400 ? p.measure : DEFAULT_READ_MEASURE
+    return { lineHeight: lh, measure }
+  } catch {
+    return { lineHeight: DEFAULT_READ_LINE_HEIGHT, measure: DEFAULT_READ_MEASURE }
   }
 }
 
@@ -89,6 +118,8 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
   // 字号/夜间模式持久化到 localStorage（SSR 侧返回默认值，前台视图均为客户端渲染，无 hydration 冲突）
   const [fontSize, setFontSize] = useState(readStoredFontSize)
   const [night, setNight] = useState(readStoredNight)
+  // 行高/阅读宽度用户偏好持久化 (Task 8-B); 同款 SSR-safe localStorage 模式
+  const [readPrefs, setReadPrefs] = useState<ReadPrefs>(readStoredPrefs)
   const [prevCh, setPrevCh] = useState(chapterId)
   // 书签续读 toast: 从外部进入一本书且当前章节 != 上次保存章节时, 顶部浮现"上次阅读到: X [继续阅读]"
   const [resumeToast, setResumeToast] = useState<{ id: string; title: string } | null>(null)
@@ -181,6 +212,15 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     }
   }, [night])
 
+  // 行高/阅读宽度偏好持久化 (Task 8-B)
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(READER_PREFS_KEY, JSON.stringify(readPrefs))
+    } catch {
+      /* 隐私模式 / 配额满 → 静默 */
+    }
+  }, [readPrefs])
+
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   useSiteSEO({
     title: data ? `${data.chapter.title}_${data.book.name} - ${site.name}` : `阅读 - ${site.name}`,
@@ -217,6 +257,11 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     night,
     onFontSize: (delta: number) => setFontSize((s) => Math.min(24, Math.max(14, s + delta))),
     onToggleNight: () => setNight((n) => !n),
+    // 用户可调行高/阅读宽度 (Task 8-B); 透传给布局, 由其在文内工具条暴露 cycle 按钮
+    lineHeight: readPrefs.lineHeight,
+    measure: readPrefs.measure,
+    onLineHeight: (lh: number) => setReadPrefs((p) => ({ ...p, lineHeight: lh })),
+    onMeasure: (w: number) => setReadPrefs((p) => ({ ...p, measure: w })),
   }
 
   // 续读 toast: 跨布局统一浮顶, 高 z 覆盖沉浸式 fixed 容器; pili 布局有 sticky 顶栏, 下移到 top-16 避免遮挡

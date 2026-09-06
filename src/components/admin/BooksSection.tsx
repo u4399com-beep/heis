@@ -54,7 +54,6 @@ import {
 } from './batch'
 import {
   api,
-  BOOK_STATUS_META,
   coverUrl,
   fmtDateTime,
   fmtNum,
@@ -62,6 +61,7 @@ import {
   type BookListRow,
   type CategoryRow,
 } from './helpers'
+import { StatusBadge } from './StatusBadge'
 
 interface BooksSectionProps {
   /** 跳转到下载区块并预选书籍 */
@@ -146,7 +146,10 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
   }, [load])
 
   useEffect(() => {
-    api.get<CategoryRow[]>('/api/admin/categories').then((cs) => setCategories(Array.isArray(cs) ? cs : [])).catch(() => setCategories([]))
+    api.get<CategoryRow[]>('/api/admin/categories').then((cs) => setCategories(Array.isArray(cs) ? cs : [])).catch((e) => {
+      setCategories([])
+      toast.error(e instanceof Error ? e.message : '加载分类失败')
+    })
   }, [])
 
   const doRecrawl = async () => {
@@ -388,7 +391,6 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
                 </TableHeader>
                 <TableBody>
                   {rows.map((b) => {
-                    const meta = BOOK_STATUS_META[b.status] || BOOK_STATUS_META.unknown
                     return (
                       <TableRow key={b.id} className="border-zinc-800/70">
                         <TableCell className="pr-0">
@@ -426,7 +428,7 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
                           </Badge>
                         </TableCell>
                         <TableCell>
-                          <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] ${meta.className}`}>{meta.label}</span>
+                          <StatusBadge kind="book" status={b.status} spinning={false} compact />
                         </TableCell>
                         <TableCell className="hidden font-mono text-xs text-zinc-400 sm:table-cell">{fmtNum(b._count?.chapters || 0)}</TableCell>
                         <TableCell className="hidden font-mono text-xs text-zinc-400 sm:table-cell">{fmtWords(b.wordCount)}</TableCell>
@@ -459,7 +461,7 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
                               <Download className="h-3 w-3" />
                               TXT
                             </Button>
-                            <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-400/80 hover:text-red-400" onClick={() => setDeleting(b)}>
+                            <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-400/80 hover:text-red-400" aria-label="删除此书籍" onClick={() => setDeleting(b)}>
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           </div>

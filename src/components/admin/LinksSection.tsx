@@ -37,9 +37,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { ConfirmDialog } from './ConfirmDialog'
-import { Link2, Loader2, Pencil, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { Link2, Inbox, Loader2, Pencil, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, safeJsonParse } from './helpers'
+import { Skeleton } from '@/components/ui/skeleton'
 
 // ---------------- 本地常量 (与后端 src/lib/links.ts 语义一致) ----------------
 
@@ -376,14 +377,34 @@ export function LinksSection() {
       )}
 
       {/* 友链表格 */}
-      {loading ? (
-        <div className="flex items-center justify-center py-16 text-sm text-zinc-500">
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          正在加载友链…
-        </div>
+      {loading && links.length === 0 ? (
+        // 首次加载骨架: 6 行 6 列占位 (与表格列布局对齐), 后续刷新不闪 skeleton
+        <Card className="border-zinc-800 bg-zinc-900/60">
+          <div className="space-y-2 p-4">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-3">
+                <Skeleton className="h-4 w-4 shrink-0 rounded" />
+                <Skeleton className="h-4 w-32 max-w-32" />
+                <Skeleton className="h-4 flex-1 max-w-72" />
+                <Skeleton className="h-4 w-12" />
+                <Skeleton className="h-4 w-14" />
+                <Skeleton className="ml-auto h-4 w-20" />
+              </div>
+            ))}
+          </div>
+        </Card>
       ) : links.length === 0 ? (
         <Card className="border-zinc-800 bg-zinc-900/60">
-          <CardContent className="py-16 text-center text-sm text-zinc-500">暂无友情链接, 点击右上角「新增友链」添加第一条</CardContent>
+          <CardContent className="py-16">
+            <div className="flex flex-col items-center gap-3 text-center">
+              <Inbox className="h-10 w-10 text-zinc-600" aria-hidden />
+              <p className="text-sm text-zinc-400">还没有友情链接，点击右上角「新增友链」添加第一条</p>
+              <Button size="sm" variant="outline" className="h-8 gap-1.5 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800" onClick={openCreate}>
+                <Plus className="h-3.5 w-3.5" />
+                新增友链
+              </Button>
+            </div>
+          </CardContent>
         </Card>
       ) : (
         <div className="admin-scroll overflow-x-auto overflow-y-hidden rounded-lg border border-zinc-800">
@@ -429,7 +450,7 @@ export function LinksSection() {
                   </TableCell>
                   <TableCell className="text-xs text-zinc-400">{l.sortOrder}</TableCell>
                   <TableCell>
-                    <button type="button" onClick={() => toggleEnabled(l)} disabled={togglingId === l.id} title="点击切换状态" className="cursor-pointer disabled:cursor-wait">
+                    <button type="button" onClick={() => toggleEnabled(l)} disabled={togglingId === l.id} aria-label={`切换友链状态, 当前${l.enabled ? '启用' : '禁用'}`} className="cursor-pointer disabled:cursor-wait">
                       <Badge className={`border ${l.enabled ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400' : 'border-zinc-600 bg-zinc-700/60 text-zinc-400'}`}>
                         {togglingId === l.id ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : l.enabled ? '启用' : '停用'}
                       </Badge>

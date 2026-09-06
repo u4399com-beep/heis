@@ -20,13 +20,10 @@ import { withAlpha } from '../seo'
 /**
  * 三种阅读布局的统一入参（数据与用户偏好由 ReadView 编排, 布局组件只管形态）。
  *
- * 未来增强(5-C 备注): 用户可调「行高 / 阅读宽度」
- * - 当前仅 fontSize 用户可调, lineHeight 与 measure 仍由主题 readOf(theme) 决定
- * - 计划: 在 ReadLayoutProps 加 lineHeight? / measure? / onLineHeight? / onMeasure?,
- *   ReadView 用 heis:read:prefs ({ fontSize, lineHeight, measure }) 持久化,
- *   缺省回退 readOf(theme).lineHeight / readOf(theme).measure
- * - 各布局的设置入口散落在 classic/immersive/paginated/pili 文内工具条, 非共享 panel;
- *   本轮因 settings 面板未抽到 shared, 跳过实现, 仅留此备忘, 避免强拆分回归
+ * 用户可调「行高 / 阅读宽度」（Task 8-B 落地 5-C 备注）：
+ * - lineHeight? / measure? 由 ReadView 注入, 缺省时各布局回退到 readOf(theme).lineHeight / readOf(theme).measure
+ * - onLineHeight? / onMeasure? 透传回调, 由各布局的设置入口（classic/immersive/paginated 工具条 / pili 顶栏）暴露给用户
+ * - 持久化在 ReadView: localStorage `heis:read:prefs` = `{ lineHeight, measure }`（fontSize 仍走独立 key 不破坏现状）
  */
 export interface ReadLayoutProps {
   data: ChapterData | null
@@ -35,6 +32,14 @@ export interface ReadLayoutProps {
   night: boolean
   onFontSize: (delta: number) => void
   onToggleNight: () => void
+  /** 用户自定义行高（倍数）; undefined 时回退 readOf(theme).lineHeight */
+  lineHeight?: number
+  /** 用户自定义正文栏宽 px; undefined 时回退 readOf(theme).measure */
+  measure?: number
+  /** 行高切换回调（可选; 仅在 ReadView 提供 controls 时透传） */
+  onLineHeight?: (lh: number) => void
+  /** 阅读宽度切换回调（可选; 同上） */
+  onMeasure?: (w: number) => void
 }
 
 /** 纯文本正文兜底：无 <p>/<br> 的内容按换行切段并转义，避免 \n 被 HTML 塌陷成一行 */
@@ -92,6 +97,49 @@ export function useReadingProgress(scrollerRef?: RefObject<HTMLElement | null>, 
 /** 用户字号档（14~24, 默认 17）+ 主题字号基准偏移 → 实际正文 px */
 export function actualFontPx(userPx: number, read: ReadVars): number {
   return Math.round(Math.min(28, Math.max(13, userPx + (read.fontBase - 17))))
+}
+
+/* ---------------- 用户可调「行高 / 阅读宽度」选项 (Task 8-B) ---------------- */
+
+/** 可选行高档位（倍数）; 用户点击行距按钮在档位间循环 */
+export const LINE_HEIGHT_OPTIONS = [1.5, 1.7, 1.9, 2.1] as const
+
+/** 可选阅读宽度档位: label=中文短标签, value=px 值; 用户点击宽度按钮在档位间循环 */
+export const MEASURE_OPTIONS = [
+  { label: '窄', value: 700 },
+  { label: '中', value: 820 },
+  { label: '宽', value: 960 },
+] as const
+
+/** 默认行高（与 READ_DEFAULTS.lineHeight=2 不同; 5-C 备忘为 1.8; 落地选 1.8） */
+export const DEFAULT_READ_LINE_HEIGHT = 1.8
+
+/** 默认阅读宽度 px（5-C 备忘为 820, 与「中」档一致） */
+export const DEFAULT_READ_MEASURE = 820
+
+/** 取下一个行高档位（环形循环）; 输入越界则回退到首个档位 */
+export function nextLineHeight(current: number): number {
+  const idx = LINE_HEIGHT_OPTIONS.indexOf(current as (typeof LINE_HEIGHT_OPTIONS)[number])
+  if (idx < 0) return LINE_HEIGHT_OPTIONS[0]
+  return LINE_HEIGHT_OPTIONS[(idx + 1) % LINE_HEIGHT_OPTIONS.length]
+}
+
+/** 取下一个阅读宽度档位（环形循环）; 输入越界则回退到首个档位 */
+export function nextMeasure(current: number): number {
+  const idx = MEASURE_OPTIONS.findIndex((o) => o.value === current)
+  if (idx < 0) return MEASURE_OPTIONS[0].value
+  return MEASURE_OPTIONS[(idx + 1) % MEASURE_OPTIONS.length].value
+}
+
+/** 阅读宽度的中文短标签（窄/中/宽; 越界值显示原 px 数） */
+export function measureLabel(value: number): string {
+  const opt = MEASURE_OPTIONS.find((o) => o.value === value)
+  return opt ? opt.label : `${value}px`
+}
+
+/** 行高显示用文本（保留 1 位小数） */
+export function lineHeightLabel(value: number): string {
+  return value.toFixed(1)
 }
 
 /** 纸面/氛围纹理（叠加在面板或画布上, 夜间关闭） */
@@ -179,6 +227,10 @@ export function TocDrawer({
   const [loaded, setLoaded] = useState<{ page: number; entries: TocEntry[]; totalPages: number; total: number } | null>(null)
   const [page, setPage] = useState(1)
 
+  // 焦点陷阱: 抽屉打开时记住触发元素, 焦点锁定到面板内, Tab 在首末元素之间循环; 关闭后回焦触发按钮
+  const drawerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
+
   useEffect(() => {
     if (!open || !bookId) return
     let alive = true
@@ -216,6 +268,48 @@ export function TocDrawer({
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
+  // 焦点陷阱: 打开时聚焦首个可聚焦元素, Tab/Shift+Tab 在面板内循环; 关闭后回焦触发按钮
+  useEffect(() => {
+    if (!open) return
+    // 记住触发元素(抽屉打开瞬间的 activeElement), 关闭时归还焦点
+    if (!triggerRef.current) triggerRef.current = document.activeElement as HTMLElement | null
+    const el = drawerRef.current
+    if (!el) return
+    // 抽屉刚渲染, 等下一帧再取可聚焦元素列表, 避免 ref 还未挂到 DOM
+    const raf = window.requestAnimationFrame(() => {
+      const focusable = el.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )
+      if (focusable.length > 0) focusable[0].focus()
+    })
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return
+      const focusable = el.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )
+      if (focusable.length === 0) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+    el.addEventListener('keydown', handler)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      el.removeEventListener('keydown', handler)
+      // 关闭: 焦点归还触发元素
+      if (triggerRef.current && typeof triggerRef.current.focus === 'function') {
+        triggerRef.current.focus()
+        triggerRef.current = null
+      }
+    }
+  }, [open])
+
   const goChapter = useCallback(
     (id: string) => {
       onClose()
@@ -232,7 +326,7 @@ export function TocDrawer({
   const activeBg = withAlpha(v.primary, dark ? 0.28 : 0.12)
 
   return (
-    <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label="章节目录">
+    <div ref={drawerRef} className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label="章节目录">
       {/* 遮罩 */}
       <button
         type="button"

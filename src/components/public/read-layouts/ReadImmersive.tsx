@@ -15,15 +15,22 @@ import {
   TocDrawer,
   actualFontPx,
   contentToHtml,
+  lineHeightLabel,
+  measureLabel,
+  nextLineHeight,
+  nextMeasure,
   textureStyle,
   useReadingProgress,
   type ReadLayoutProps,
 } from './shared'
 
-export function ReadImmersive({ data, loading, fontSize, night, onFontSize, onToggleNight }: ReadLayoutProps) {
+export function ReadImmersive({ data, loading, fontSize, night, onFontSize, onToggleNight, lineHeight, measure, onLineHeight, onMeasure }: ReadLayoutProps) {
   const { theme, navigate } = usePublic()
   const v = theme.vars
   const read = readOf(theme)
+  // 用户可调行高/宽度; 缺省回退主题默认 (Task 8-B)
+  const effLh = lineHeight ?? read.lineHeight
+  const effMeasure = measure ?? read.measure
   const scrollerRef = useRef<HTMLDivElement>(null)
   const [drawer, setDrawer] = useState(false)
   const [chromeHidden, setChromeHidden] = useState(false)
@@ -146,13 +153,13 @@ export function ReadImmersive({ data, loading, fontSize, night, onFontSize, onTo
                 <span className="mt-5 block h-px w-full" style={{ background: hairline }} aria-hidden />
               </header>
 
-              {/* 大字号高行距正文（uaa DNA）, 内容来自后端清洗白名单 */}
+              {/* 大字号高行距正文（uaa DNA）, 内容来自后端清洗白名单; 行高/宽度用户可调 (Task 8-B) */}
               <div
                 style={{
                   color: textColor,
                   fontSize: fontPx,
-                  lineHeight: read.lineHeight,
-                  maxWidth: read.measure,
+                  lineHeight: effLh,
+                  maxWidth: effMeasure,
                   margin: '0 auto',
                 }}
               >
@@ -277,6 +284,30 @@ export function ReadImmersive({ data, loading, fontSize, night, onFontSize, onTo
         >
           {night ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
         </button>
+        {/* 行距 cycle: 1.5 / 1.7 / 1.9 / 2.1 (Task 8-B) */}
+        {onLineHeight && (
+          <button
+            type="button"
+            onClick={() => onLineHeight(nextLineHeight(effLh))}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-xs font-medium tabular-nums transition-opacity hover:opacity-75"
+            style={{ color: textColor }}
+            aria-label={`行距 ${lineHeightLabel(effLh)}, 点击切换至 ${lineHeightLabel(nextLineHeight(effLh))}`}
+          >
+            {lineHeightLabel(effLh)}
+          </button>
+        )}
+        {/* 阅读宽度 cycle: 窄 / 中 / 宽 (Task 8-B) */}
+        {onMeasure && (
+          <button
+            type="button"
+            onClick={() => onMeasure(nextMeasure(effMeasure))}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-xs font-medium transition-opacity hover:opacity-75"
+            style={{ color: textColor }}
+            aria-label={`阅读宽度 ${measureLabel(effMeasure)}, 点击切换至 ${measureLabel(nextMeasure(effMeasure))}`}
+          >
+            {measureLabel(effMeasure)}
+          </button>
+        )}
       </div>
 
       <TocDrawer open={drawer} onClose={() => setDrawer(false)} bookId={bk?.id} activeChapterId={ch?.id} variant="immersive" />

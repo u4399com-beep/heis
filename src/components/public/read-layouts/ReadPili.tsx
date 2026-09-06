@@ -17,14 +17,21 @@ import {
   TocDrawer,
   actualFontPx,
   contentToHtml,
+  lineHeightLabel,
+  measureLabel,
+  nextLineHeight,
+  nextMeasure,
   useReadingProgress,
   type ReadLayoutProps,
 } from './shared'
 
-export function ReadPili({ data, loading, fontSize, night, onFontSize, onToggleNight }: ReadLayoutProps) {
+export function ReadPili({ data, loading, fontSize, night, onFontSize, onToggleNight, lineHeight, measure, onLineHeight, onMeasure }: ReadLayoutProps) {
   const { theme, navigate } = usePublic()
   const v = theme.vars
   const read = readOf(theme)
+  // 用户可调行高/宽度; 缺省回退主题默认 (Task 8-B)
+  const effLh = lineHeight ?? read.lineHeight
+  const effMeasure = measure ?? read.measure
   const [drawer, setDrawer] = useState(false)
   const progress = useReadingProgress(undefined, data?.chapter.id)
 
@@ -102,16 +109,40 @@ export function ReadPili({ data, loading, fontSize, night, onFontSize, onToggleN
             >
               {night ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
             </button>
+            {/* 行距 cycle: 1.5 / 1.7 / 1.9 / 2.1 (Task 8-B) */}
+            {onLineHeight && (
+              <button
+                type="button"
+                onClick={() => onLineHeight(nextLineHeight(effLh))}
+                className="inline-flex h-11 w-11 items-center justify-center text-xs font-medium tabular-nums transition-opacity hover:opacity-70"
+                style={{ color: textColor }}
+                aria-label={`行距 ${lineHeightLabel(effLh)}, 点击切换至 ${lineHeightLabel(nextLineHeight(effLh))}`}
+              >
+                {lineHeightLabel(effLh)}
+              </button>
+            )}
+            {/* 阅读宽度 cycle: 窄 / 中 / 宽 (Task 8-B) */}
+            {onMeasure && (
+              <button
+                type="button"
+                onClick={() => onMeasure(nextMeasure(effMeasure))}
+                className="inline-flex h-11 w-11 items-center justify-center text-xs font-medium transition-opacity hover:opacity-70"
+                style={{ color: textColor }}
+                aria-label={`阅读宽度 ${measureLabel(effMeasure)}, 点击切换至 ${measureLabel(nextMeasure(effMeasure))}`}
+              >
+                {measureLabel(effMeasure)}
+              </button>
+            )}
           </div>
         </div>
       </header>
 
-      {/* 正文大栏(原站 read-main-wrap 900px DNA, 主题 measure 控制) */}
+      {/* 正文大栏(原站 read-main-wrap 900px DNA, 主题 measure 控制; 行高/宽度用户可调 Task 8-B) */}
       <main className="w-full flex-1 px-3 pb-28 pt-6 sm:px-6">
         <article
           className="mx-auto px-5 py-7 sm:px-10 sm:py-9"
           style={{
-            maxWidth: Math.max(read.measure, 640) + 80,
+            maxWidth: Math.max(effMeasure, 640) + 80,
             color: textColor,
             background: cardBg,
             border: `1px solid ${cardBorder}`,
@@ -124,7 +155,7 @@ export function ReadPili({ data, loading, fontSize, night, onFontSize, onToggleN
           {loading || !ch || !bk ? (
             <div className="space-y-4 py-2">
               <Sk className="mx-auto h-7 w-1/2" style={{ backgroundColor: night ? 'rgba(255,255,255,0.12)' : '#e0d9c8' }} />
-              <div className="mx-auto space-y-4" style={{ maxWidth: read.measure }}>
+              <div className="mx-auto space-y-4" style={{ maxWidth: effMeasure }}>
                 {Array.from({ length: 10 }).map((_, i) => (
                   <Sk key={i} className="h-4 w-full" style={{ backgroundColor: night ? 'rgba(255,255,255,0.12)' : '#e0d9c8', opacity: 1 - i * 0.07 }} />
                 ))}
@@ -141,12 +172,12 @@ export function ReadPili({ data, loading, fontSize, night, onFontSize, onToggleN
                 </p>
               </header>
 
-              {/* 正文: 段首缩进 + 主题行高/字号, 内容来自后端清洗白名单 */}
+              {/* 正文: 段首缩进 + 主题行高/字号, 内容来自后端清洗白名单; 行高/宽度用户可调 (Task 8-B) */}
               <div
                 style={{
                   fontSize: fontPx,
-                  lineHeight: read.lineHeight,
-                  maxWidth: read.measure,
+                  lineHeight: effLh,
+                  maxWidth: effMeasure,
                   margin: '0 auto',
                   color: textColor,
                 }}

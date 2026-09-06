@@ -180,7 +180,10 @@ export function BookDetail({ bookId, onClose, onChanged }: BookDetailProps) {
     setVolCollapsed(new Set())
     loadBook(bookId)
     loadToc(bookId, 1)
-    api.get<CategoryRow[]>('/api/admin/categories').then((cs) => setCategories(Array.isArray(cs) ? cs : [])).catch(() => setCategories([]))
+    api.get<CategoryRow[]>('/api/admin/categories').then((cs) => setCategories(Array.isArray(cs) ? cs : [])).catch((e) => {
+      setCategories([])
+      toast.error(e instanceof Error ? e.message : '加载分类失败')
+    })
   }, [bookId, loadBook, loadToc])
 
   const patchForm = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }))
@@ -448,6 +451,7 @@ export function BookDetail({ bookId, onClose, onChanged }: BookDetailProps) {
                         type="button"
                         className="rounded-full p-0.5 text-zinc-600 hover:bg-red-500/20 hover:text-red-400"
                         onClick={() => removeTag(t.tag)}
+                        aria-label={`移除标签 ${t.tag}`}
                       >
                         <X className="h-3 w-3" />
                       </button>

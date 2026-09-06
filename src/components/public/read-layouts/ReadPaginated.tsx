@@ -17,14 +17,22 @@ import {
   TocDrawer,
   actualFontPx,
   contentToHtml,
+  lineHeightLabel,
+  measureLabel,
+  nextLineHeight,
+  nextMeasure,
   textureStyle,
   type ReadLayoutProps,
 } from './shared'
 
-export function ReadPaginated({ data, loading, fontSize, night, onFontSize, onToggleNight }: ReadLayoutProps) {
+export function ReadPaginated({ data, loading, fontSize, night, onFontSize, onToggleNight, lineHeight, measure, onLineHeight, onMeasure }: ReadLayoutProps) {
   const { theme, navigate } = usePublic()
   const v = theme.vars
   const read = readOf(theme)
+  // 用户可调行高/宽度; 缺省回退主题默认 (Task 8-B)
+  // 注意: 本地 remeasure 回调与 prop `measure` 同名, 本地重命名为 remeasure 避免遮蔽
+  const effLh = lineHeight ?? read.lineHeight
+  const effMeasure = measure ?? read.measure
   const stageRef = useRef<HTMLDivElement>(null)
   const [pageIdx, setPageIdx] = useState(0)
   const [pageCount, setPageCount] = useState(1)
@@ -45,7 +53,7 @@ export function ReadPaginated({ data, loading, fontSize, night, onFontSize, onTo
   const fontPx = actualFontPx(fontSize, read)
 
   /** 页数测量：scrollWidth / clientWidth（列宽+列距已含在内容排布里） */
-  const measure = useCallback(() => {
+  const remeasure = useCallback(() => {
     const el = stageRef.current
     if (!el || el.clientWidth === 0) return
     const pages = Math.max(1, Math.round(el.scrollWidth / el.clientWidth))
@@ -58,17 +66,17 @@ export function ReadPaginated({ data, loading, fontSize, night, onFontSize, onTo
     if (Math.abs(el.scrollLeft - target) > 2) el.scrollTo({ left: target })
   }, [])
 
-  // 数据/字号变化后等一帧排版完成再测, 并监听窗口尺寸
+  // 数据/字号变化后等一帧排版完成再测, 并监听窗口尺寸; 行高/宽度变化 (Task 8-B) 亦重测页数
   useEffect(() => {
-    const raf = window.requestAnimationFrame(measure)
-    const t = window.setTimeout(measure, 220)
-    window.addEventListener('resize', measure)
+    const raf = window.requestAnimationFrame(remeasure)
+    const t = window.setTimeout(remeasure, 220)
+    window.addEventListener('resize', remeasure)
     return () => {
       window.cancelAnimationFrame(raf)
       window.clearTimeout(t)
-      window.removeEventListener('resize', measure)
+      window.removeEventListener('resize', remeasure)
     }
-  }, [measure, data?.chapter.id, fontSize, loading])
+  }, [remeasure, data?.chapter.id, fontSize, effLh, effMeasure, loading])
 
   // 吸附定时器随卸载清理: 卸载后 160ms 定时器仍会对 detached 舞台 scrollTo(无害空转, 卫生级)
   useEffect(() => {
@@ -193,6 +201,32 @@ export function ReadPaginated({ data, loading, fontSize, night, onFontSize, onTo
             {night ? <Sun className="h-3.5 w-3.5" aria-hidden /> : <Moon className="h-3.5 w-3.5" aria-hidden />}
             {night ? '日间' : '夜间'}
           </button>
+          {/* 行距 cycle: 1.5 / 1.7 / 1.9 / 2.1 (Task 8-B) */}
+          {onLineHeight && (
+            <button
+              type="button"
+              onClick={() => onLineHeight(nextLineHeight(effLh))}
+              className={pill}
+              style={{ border: `1px solid ${lineColor}`, color: v.text, borderRadius: v.radius, background: withAlpha(v.surfaceAlt, night ? 0.15 : 0.6) }}
+              aria-label={`行距 ${lineHeightLabel(effLh)}, 点击切换至 ${lineHeightLabel(nextLineHeight(effLh))}`}
+            >
+              <span className="opacity-60">行距</span>
+              {lineHeightLabel(effLh)}
+            </button>
+          )}
+          {/* 阅读宽度 cycle: 窄 / 中 / 宽 (Task 8-B) */}
+          {onMeasure && (
+            <button
+              type="button"
+              onClick={() => onMeasure(nextMeasure(effMeasure))}
+              className={pill}
+              style={{ border: `1px solid ${lineColor}`, color: v.text, borderRadius: v.radius, background: withAlpha(v.surfaceAlt, night ? 0.15 : 0.6) }}
+              aria-label={`阅读宽度 ${measureLabel(effMeasure)}, 点击切换至 ${measureLabel(nextMeasure(effMeasure))}`}
+            >
+              <span className="opacity-60">宽度</span>
+              {measureLabel(effMeasure)}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setDrawer(true)}
@@ -245,18 +279,18 @@ export function ReadPaginated({ data, loading, fontSize, night, onFontSize, onTo
           aria-label={`章节正文, 共 ${pageCount} 页, 当前第 ${pageIdx + 1} 页`}
           className="reader-cols h-full w-full overflow-x-auto overflow-y-hidden outline-none [scrollbar-width:thin]"
           style={{
-            columnWidth: read.measure,
+            columnWidth: effMeasure,
             columnGap: 56,
             columnFill: 'auto',
             color: textColor,
             fontSize: fontPx,
-            lineHeight: read.lineHeight,
+            lineHeight: effLh,
             ...textureStyle(read.texture, read.texture === 'vignette' && !night),
           }}
         >
           <div className="h-full py-6 pl-6 pr-10 sm:py-8 sm:pl-8 sm:pr-12">
             {loading || !ch || !bk ? (
-              <div className="space-y-4" style={{ maxWidth: read.measure }}>
+              <div className="space-y-4" style={{ maxWidth: effMeasure }}>
                 {Array.from({ length: 14 }).map((_, i) => (
                   <Sk key={i} className="h-4 w-full" style={{ opacity: 1 - i * 0.05 }} />
                 ))}

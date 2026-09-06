@@ -45,11 +45,10 @@ import {
   fmtDateTime,
   PHASE_META,
   safeJsonParse,
-  TASK_STATUS_META,
   type TaskProgress,
   type TaskRow,
-  type TaskStatus,
 } from './helpers'
+import { StatusBadge } from './StatusBadge'
 
 // 状态筛选白名单(与后端 TASK_STATUSES 一致)
 const STATUS_FILTER_VALUES = ['all', 'pending', 'running', 'paused', 'stopped', 'done', 'error'] as const
@@ -338,7 +337,6 @@ export function TasksSection() {
                 </TableHeader>
                 <TableBody>
                   {rows.map((t) => {
-                    const meta = TASK_STATUS_META[t.status as TaskStatus] || TASK_STATUS_META.pending
                     const prog = safeJsonParse<TaskProgress>(t.progress, {})
                     const canStart = t.status !== 'running'
                     const canPause = t.status === 'running'
@@ -397,10 +395,7 @@ export function TasksSection() {
                           {t.intervalMin}~{t.intervalMax} ms
                         </TableCell>
                         <TableCell>
-                          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${meta.className}`}>
-                            {t.status === 'running' && <Loader2 className="h-3 w-3 animate-spin" />}
-                            {meta.label}
-                          </span>
+                          <StatusBadge kind="task" status={t.status} />
                         </TableCell>
                         <TableCell className="hidden text-xs text-zinc-500 xl:table-cell">{fmtDateTime(t.updatedAt)}</TableCell>
                         <TableCell className="text-right">
@@ -518,6 +513,7 @@ function IconBtn({
       variant="ghost"
       size="sm"
       title={title}
+      aria-label={title}
       disabled={disabled}
       onClick={onClick}
       className={`h-7 w-7 p-0 ${className}`}
