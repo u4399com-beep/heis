@@ -17,6 +17,25 @@
 
 ---
 
+## 快速参考
+
+| 项目 | 命令/地址 |
+| --- | --- |
+| 一键安装 | `bash install.sh` |
+| 不自动填充 | `AUTO_FILL=0 bash install.sh` 或 `bash install.sh --no-autofill` |
+| 卸载 | `bash install.sh --uninstall` |
+| 帮助 | `bash install.sh --help` |
+| 后台管理 | `http://localhost:3000/` |
+| 前台站点 | `http://localhost:3000/?view=home` |
+| 数据库文件 | `db/custom.db` |
+| 封面/下载 | `data/` |
+| 日志 | `docker compose logs -f` 或 `docker logs <container>` |
+| 备份 | `cp -r db data db-backup-$(date +%F)` |
+| 升级 | `git pull && bash install.sh` (脚本会自动备份) |
+| 版本 | `git rev-parse --short HEAD` |
+
+---
+
 ## 一、这套部署是什么
 
 | 组成 | 说明 |

@@ -626,8 +626,9 @@ async function fetchHttp(url: string, cfg: FetchConfig, ua: string, proxy = '', 
   // 超时防御: 规则配置里 timeout 可能是 0/null/负数, setTimeout(fn, 0) 会立即中止请求
   const timeoutMs = cfg.timeout && cfg.timeout > 0 ? cfg.timeout : 20000
   const controller = new AbortController()
-  // ee-d: 本计时器是“超时型 AbortError”的唯一来源(stop 不中止在途——abortControllers 声明后从未使用),
-  // 打标后 runner/gateFetch 可区分“源站超时”与“停止/换代在途中止”, 前者计失败嗂 hostGate, 后者才享 x-a 豁免
+  // ee-d: 本计时器是"超时型 AbortError"的唯一来源(stop 不中止在途——TaskRuntime.abortControllers
+  // 字段已在 5-A 移除, stop 仅靠状态标志让旧循环自行退出, 不打断在途请求), 打标后 runner/gateFetch
+  // 可区分"源站超时"与"停止/换代在途中止", 前者计失败嗂 hostGate, 后者才享 x-a 豁免
   let timedOut = false
   const timer = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
   // 出口代理(dd-a): ''=直连; bun fetch 原生 RequestInit.proxy 仅支持 http/https,
@@ -1634,16 +1635,42 @@ export async function fetchBinary(
       try { void res.body?.cancel().catch(() => {}) } catch { /* ignore */ }
       return null
     }
+    const contentType = res.headers.get('content-type') || ''
+    // Content-Length 头早退: 已知超大直接 cancel body 释放连接, 不进入流式读取
     const lenHeader = Number(res.headers.get('content-length') || 0)
     if (lenHeader > MAX_BINARY_BYTES) {
-      // 超限早退时取消响应体: 不消费 body 会占住连接直到服务端断开
       try { await res.body?.cancel() } catch { /* ignore */ }
       return null
     }
-    // 计时器覆盖到响应体读完: 原先 clearTimeout 在 body 读取前, body 传输挂死时无超时兜底
-    const buf = Buffer.from(await res.arrayBuffer())
-    if (buf.length > MAX_BINARY_BYTES) return null
-    return { buf, contentType: res.headers.get('content-type') || '' }
+    // 5-A OOM 守门: 流式读取 + 累计字节超 25MB 立即 cancel。
+    // 原实现 Buffer.from(await res.arrayBuffer()) 先把整个响应装进内存再 post-check,
+    // Content-Length 缺失/不实的恶意服务器可流式发送数百 MB 才到 post-check, 进程 OOM。
+    let buf: Buffer
+    if (res.body) {
+      const reader = res.body.getReader()
+      const chunks: Buffer[] = []
+      let total = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value) {
+          total += value.byteLength
+          if (total > MAX_BINARY_BYTES) {
+            // 抛错前先 cancel 释放底层 socket; 外层 catch 统一转 null(与原 buf.length 检查口径一致)
+            await reader.cancel().catch(() => {})
+            throw new Error('response too large')
+          }
+          chunks.push(Buffer.from(value))
+        }
+      }
+      buf = Buffer.concat(chunks)
+      // 成功读完后复核 Content-Length(若头存在且不实, 仍按实际字节数返回, 不再二次校验)
+    } else {
+      // res.body null(部分运行时): 回退到 arrayBuffer 一次读; Content-Length 早退已挡住大头
+      buf = Buffer.from(await res.arrayBuffer())
+      if (buf.length > MAX_BINARY_BYTES) return null
+    }
+    return { buf, contentType }
   } catch {
     return null
   } finally {

@@ -167,7 +167,7 @@ export function BatchActionButton({
       title={title}
       disabled={running || disabled}
       onClick={onClick}
-      className={`h-7 gap-1 border-zinc-700 bg-zinc-950 px-2.5 text-xs hover:bg-zinc-800 ${className}`}
+      className={`h-9 gap-1 border-zinc-700 bg-zinc-950 px-2.5 text-xs hover:bg-zinc-800 ${className}`}
     >
       {running && <Loader2 className="h-3 w-3 animate-spin" />}
       {children}

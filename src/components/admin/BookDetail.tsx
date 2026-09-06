@@ -317,7 +317,7 @@ export function BookDetail({ bookId, onClose, onChanged }: BookDetailProps) {
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 px-2 text-[11px] text-violet-400 hover:text-violet-300"
+          className="h-9 px-2 text-[11px] text-violet-400 hover:text-violet-300"
           onClick={() => openChapter(c)}
         >
           查看
@@ -473,13 +473,14 @@ export function BookDetail({ bookId, onClose, onChanged }: BookDetailProps) {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-7 w-7 p-0 border-zinc-700 bg-zinc-900 text-zinc-300"
+                    className="h-9 w-9 p-0 border-zinc-700 bg-zinc-900 text-zinc-300"
                     disabled={tocPage <= 1 || tocLoading}
                     onClick={() => {
                       const p = tocPage - 1
                       setTocPage(p)
                       if (bookId) loadToc(bookId, p)
                     }}
+                    aria-label="上一页"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                   </Button>
@@ -489,13 +490,14 @@ export function BookDetail({ bookId, onClose, onChanged }: BookDetailProps) {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-7 w-7 p-0 border-zinc-700 bg-zinc-900 text-zinc-300"
+                    className="h-9 w-9 p-0 border-zinc-700 bg-zinc-900 text-zinc-300"
                     disabled={tocPage >= tocTotalPages || tocLoading}
                     onClick={() => {
                       const p = tocPage + 1
                       setTocPage(p)
                       if (bookId) loadToc(bookId, p)
                     }}
+                    aria-label="下一页"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
                   </Button>

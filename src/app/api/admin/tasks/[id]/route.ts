@@ -91,6 +91,8 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
       if (e?.code === 'P2025') return fail('任务不存在, 请刷新后重试', 404)
       throw e
     }
+    // 5-A: 删除成功后回收进程内 runtime/控制链/定时器/日志计数器, 防 runtimes Map 无界增长
+    TaskRunner.instance.forgetRuntime(id)
     return ok()
   })
 }

@@ -72,3 +72,11 @@ tmp-shots/
 
 # tt 轮: .env.example 模板保留入库(.env* 规则的例外)
 !.env.example
+
+# 沙箱本地工件(ac 轮持续开发环境): 不入版本库
+/zscripts/
+/.zscripts/
+/Caddyfile
+/agent-ctx/
+/skills/
+/worklog.md

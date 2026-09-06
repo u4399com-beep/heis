@@ -75,7 +75,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
       value: stats?.chapters ?? 0,
       sub: `总字数 ${fmtWords(stats?.totalWords)}`,
       icon: FileStack,
-      tone: 'text-sky-400',
+      tone: 'text-teal-400',
       section: 'books',
     },
     { key: 'rules', label: '采集规则', value: stats?.rules ?? 0, icon: FileCode2, tone: 'text-amber-400', section: 'rules' },

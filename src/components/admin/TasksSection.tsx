@@ -3,11 +3,19 @@
 // ============================================================
 // 采集任务区块 — 任务表格 + 启动/暂停/停止 + 编辑 + 监控入口
 // 批量操作: 全选/行复选框 + 批量启动/暂停/停止/删除(单失败不中断附 skipped)
+// 5-B: 状态筛选 + take=100 限长 + 「清空所有已完成」一键(ConfirmDialog) + 仅运行中轮询
 // ============================================================
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
@@ -43,9 +51,27 @@ import {
   type TaskStatus,
 } from './helpers'
 
+// 状态筛选白名单(与后端 TASK_STATUSES 一致)
+const STATUS_FILTER_VALUES = ['all', 'pending', 'running', 'paused', 'stopped', 'done', 'error'] as const
+type StatusFilter = (typeof STATUS_FILTER_VALUES)[number]
+
+const STATUS_FILTER_OPTIONS: { value: StatusFilter; label: string }[] = [
+  { value: 'all', label: '全部状态' },
+  { value: 'pending', label: '等待中' },
+  { value: 'running', label: '运行中' },
+  { value: 'paused', label: '已暂停' },
+  { value: 'stopped', label: '已停止' },
+  { value: 'done', label: '已完成' },
+  { value: 'error', label: '出错' },
+]
+
+// 列表初始拉取上限(后端 5-A 暂未支持 take, 客户端再 slice 兜底; 后端实现后自然生效)
+const TASKS_TAKE = 100
+
 export function TasksSection() {
   const [rows, setRows] = useState<TaskRow[]>([])
   const [loading, setLoading] = useState(true)
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<TaskRow | null>(null)
   const [deleting, setDeleting] = useState<TaskRow | null>(null)
@@ -61,6 +87,10 @@ export function TasksSection() {
   const seqRef = useRef(0)
   const aliveRef = useRef(true)
 
+  // ---- 清空所有已完成 + 已停止任务 ----
+  const [clearDoneConfirm, setClearDoneConfirm] = useState(false)
+  const [clearingDone, setClearingDone] = useState(false)
+
   // 卸载后停止异步 setState
   useEffect(() => {
     return () => {
@@ -72,27 +102,50 @@ export function TasksSection() {
     const seq = ++seqRef.current
     if (!silent) setLoading(true)
     try {
-      const data = await api.get<TaskRow[]>('/api/admin/tasks')
+      // 5-B: take=100 限长 + 状态过滤(后端忽略 take, 客户端再 slice 兜底)
+      const data = await api.get<TaskRow[]>('/api/admin/tasks', {
+        take: TASKS_TAKE,
+        status: statusFilter === 'all' ? undefined : statusFilter,
+      })
       if (!aliveRef.current || seq !== seqRef.current) return
-      setRows(Array.isArray(data) ? data : [])
+      const list = Array.isArray(data) ? data : []
+      setRows(list.slice(0, TASKS_TAKE))
     } catch (e) {
       if (!silent && aliveRef.current && seq === seqRef.current) toast.error(e instanceof Error ? e.message : '加载任务失败')
     } finally {
       if (!silent && aliveRef.current && seq === seqRef.current) setLoading(false)
     }
-  }, [])
+  }, [statusFilter])
+
+  // 状态筛选变化时重新加载
+  useEffect(() => {
+    load()
+  }, [load])
+
+  // 5-B: 仅当有运行中或暂停中任务时才 3s 轮询(暂停中可被恢复)
+  const hasActive = useMemo(
+    () => rows.some((r) => r.status === 'running' || r.status === 'paused'),
+    [rows],
+  )
 
   // 列表 3s 轮询: 监控视图打开期间暂停(TaskMonitor 自带 2s 监控轮询, 双轮询叠加属空转), 返回列表自动恢复
   // 注: 组件内条件 return(TaskMonitor 替换渲染)位于全部 hooks 之后, 本 effect 以依赖切换实现暂停, 不引入 hooks 违规
   useEffect(() => {
     if (monitorId) return
-    load()
+    if (!hasActive) {
+      // 无运行/暂停中任务: 清掉残留计时器, 不再轮询
+      if (pollRef.current) {
+        clearInterval(pollRef.current)
+        pollRef.current = null
+      }
+      return
+    }
     pollRef.current = setInterval(() => load(true), 3000)
     return () => {
       if (pollRef.current) clearInterval(pollRef.current)
       pollRef.current = null
     }
-  }, [load, monitorId])
+  }, [load, monitorId, hasActive])
 
   const control = async (task: TaskRow, action: 'start' | 'pause' | 'stop') => {
     setActing(task.id + action)
@@ -133,6 +186,40 @@ export function TasksSection() {
     }
   }
 
+  // ---- 5-B: 清空所有已完成(done)+ 已停止(stopped)任务 ----
+  const clearDoneTasks = async () => {
+    setClearDoneConfirm(false)
+    setClearingDone(true)
+    try {
+      // 后端不支持 take, 这里传大数兜底; 后端实现后自然生效
+      const [doneRows, stoppedRows] = await Promise.all([
+        api.get<TaskRow[]>('/api/admin/tasks', { status: 'done', take: 10000 }),
+        api.get<TaskRow[]>('/api/admin/tasks', { status: 'stopped', take: 10000 }),
+      ])
+      const ids = [
+        ...(Array.isArray(doneRows) ? doneRows : []),
+        ...(Array.isArray(stoppedRows) ? stoppedRows : []),
+      ].map((r) => r.id)
+      if (ids.length === 0) {
+        toast.info('没有可清空的已完成 / 已停止任务')
+        return
+      }
+      const res = await runBatch(
+        '/api/admin/tasks/batch',
+        { action: 'delete', ids },
+        (r) => `已清空 ${r.affected ?? 0} 个已完成 / 已停止任务`,
+      )
+      if (res) {
+        batch.clearSelection()
+        await load(true)
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '清空失败')
+    } finally {
+      setClearingDone(false)
+    }
+  }
+
   if (monitorId) {
     return <TaskMonitor taskId={monitorId} onBack={() => setMonitorId(null)} />
   }
@@ -152,7 +239,30 @@ export function TasksSection() {
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500">随机线程范围 + 随机间隔范围, 支持运行中在线调节参数</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
+            <SelectTrigger className="h-9 w-28 border-zinc-700 bg-zinc-950 text-sm" aria-label="状态筛选">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {STATUS_FILTER_OPTIONS.map((o) => (
+                <SelectItem key={o.value} value={o.value} className="text-sm">
+                  {o.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+            disabled={clearingDone}
+            onClick={() => setClearDoneConfirm(true)}
+            title="一键清空已完成(done)与已停止(stopped)任务"
+          >
+            {clearingDone ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+            清空已完成
+          </Button>
           <Button variant="outline" size="sm" className="h-9 gap-1.5 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800" onClick={() => load()}>
             <RefreshCw className="h-3.5 w-3.5" />
             刷新
@@ -198,7 +308,11 @@ export function TasksSection() {
               正在加载任务…
             </div>
           ) : rows.length === 0 ? (
-            <div className="py-16 text-center text-sm text-zinc-500">暂无采集任务, 点击右上角「新建任务」开始采集</div>
+            <div className="py-16 text-center text-sm text-zinc-500">
+              {statusFilter === 'all'
+                ? '暂无采集任务, 点击右上角「新建任务」开始采集'
+                : `当前筛选(${STATUS_FILTER_OPTIONS.find((o) => o.value === statusFilter)?.label || ''})下无任务`}
+            </div>
           ) : (
             <div className="admin-scroll overflow-x-auto">
               <Table>
@@ -369,6 +483,17 @@ export function TasksSection() {
         description={`将删除任务「${deleting?.name}」及其全部日志。若任务正在运行, 建议先停止再删除。`}
         confirmText="删除"
         onConfirm={doDelete}
+      />
+
+      {/* 清空所有已完成 + 已停止任务确认 */}
+      <ConfirmDialog
+        open={clearDoneConfirm}
+        onOpenChange={setClearDoneConfirm}
+        title="确认清空所有已完成(done)和已停止(stopped)的任务?"
+        description="此操作不可撤销。将删除全部已完成与已停止任务及其日志, 运行中/暂停中/等待中任务不受影响。"
+        confirmText="清空"
+        loading={clearingDone}
+        onConfirm={clearDoneTasks}
       />
     </div>
   )

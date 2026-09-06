@@ -215,60 +215,62 @@ export function CategoriesSection() {
               正在加载…
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="border-zinc-800 hover:bg-transparent">
-                  <TableHead className="w-9 pr-0">
-                    <BatchCheckbox
-                      checked={batch.allSelected}
-                      indeterminate={batch.indeterminate}
-                      onCheckedChange={batch.toggleAll}
-                      ariaLabel="全选分类"
-                    />
-                  </TableHead>
-                  <TableHead className="text-xs text-zinc-500">分类名称</TableHead>
-                  <TableHead className="text-xs text-zinc-500">书籍数量</TableHead>
-                  <TableHead className="hidden text-xs text-zinc-500 md:table-cell">创建时间</TableHead>
-                  <TableHead className="text-right text-xs text-zinc-500">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.length === 0 ? (
-                  <TableRow className="border-zinc-800/70">
-                    <TableCell colSpan={5} className="py-12 text-center text-sm text-zinc-500">
-                      暂无分类, 点击右上角「新建分类」添加
-                    </TableCell>
+            <div className="admin-scroll overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-zinc-800 hover:bg-transparent">
+                    <TableHead className="w-9 pr-0">
+                      <BatchCheckbox
+                        checked={batch.allSelected}
+                        indeterminate={batch.indeterminate}
+                        onCheckedChange={batch.toggleAll}
+                        ariaLabel="全选分类"
+                      />
+                    </TableHead>
+                    <TableHead className="text-xs text-zinc-500">分类名称</TableHead>
+                    <TableHead className="text-xs text-zinc-500">书籍数量</TableHead>
+                    <TableHead className="hidden text-xs text-zinc-500 md:table-cell">创建时间</TableHead>
+                    <TableHead className="text-right text-xs text-zinc-500">操作</TableHead>
                   </TableRow>
-                ) : (
-                  rows.map((c) => (
-                    <TableRow key={c.id} className="border-zinc-800/70">
-                      <TableCell className="pr-0">
-                        <BatchCheckbox
-                          checked={batch.selected.has(c.id)}
-                          onCheckedChange={() => batch.toggle(c.id)}
-                          ariaLabel={`选择分类「${c.name}」`}
-                        />
-                      </TableCell>
-                      <TableCell className="font-medium text-zinc-200">{c.name}</TableCell>
-                      <TableCell className="font-mono text-xs text-zinc-400">{c._count?.books || 0}</TableCell>
-                      <TableCell className="hidden text-xs text-zinc-500 md:table-cell">{fmtDateTime(c.createdAt)}</TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs text-zinc-400 hover:text-zinc-100" onClick={() => openEdit(c)}>
-                            <Pencil className="h-3 w-3" />
-                            编辑
-                          </Button>
-                          <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs text-red-400/80 hover:text-red-400" onClick={() => setDeleting(c)}>
-                            <Trash2 className="h-3 w-3" />
-                            删除
-                          </Button>
-                        </div>
+                </TableHeader>
+                <TableBody>
+                  {rows.length === 0 ? (
+                    <TableRow className="border-zinc-800/70">
+                      <TableCell colSpan={5} className="py-12 text-center text-sm text-zinc-500">
+                        暂无分类, 点击右上角「新建分类」添加
                       </TableCell>
                     </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
+                  ) : (
+                    rows.map((c) => (
+                      <TableRow key={c.id} className="border-zinc-800/70">
+                        <TableCell className="pr-0">
+                          <BatchCheckbox
+                            checked={batch.selected.has(c.id)}
+                            onCheckedChange={() => batch.toggle(c.id)}
+                            ariaLabel={`选择分类「${c.name}」`}
+                          />
+                        </TableCell>
+                        <TableCell className="font-medium text-zinc-200">{c.name}</TableCell>
+                        <TableCell className="font-mono text-xs text-zinc-400">{c._count?.books || 0}</TableCell>
+                        <TableCell className="hidden text-xs text-zinc-500 md:table-cell">{fmtDateTime(c.createdAt)}</TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex justify-end gap-1">
+                            <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs text-zinc-400 hover:text-zinc-100" onClick={() => openEdit(c)}>
+                              <Pencil className="h-3 w-3" />
+                              编辑
+                            </Button>
+                            <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs text-red-400/80 hover:text-red-400" onClick={() => setDeleting(c)}>
+                              <Trash2 className="h-3 w-3" />
+                              删除
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </CardContent>
       </Card>
@@ -280,8 +282,9 @@ export function CategoriesSection() {
             <DialogDescription className="text-xs text-zinc-500">分类名称全局唯一</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-400">名称 *</Label>
+            <Label htmlFor="create-category-name" className="text-xs text-zinc-400">名称 *</Label>
             <Input
+              id="create-category-name"
               className="h-9 border-zinc-700 bg-zinc-950 text-sm"
               placeholder="例: 玄幻奇幻"
               value={name}

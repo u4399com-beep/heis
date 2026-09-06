@@ -463,9 +463,14 @@ export function SitesSection() {
               <Input
                 type="number"
                 min={0}
+                max={10000}
                 className="h-9 border-zinc-700 bg-zinc-950 text-sm"
                 value={form.offset}
-                onChange={(e) => setForm({ ...form, offset: Math.max(0, Number(e.target.value) || 0) })}
+                onChange={(e) => setForm({ ...form, offset: Math.min(10000, Math.max(0, Number(e.target.value) || 0)) })}
+                onBlur={(e) => {
+                  const clamped = Math.min(10000, Math.max(0, Math.trunc(Number(e.target.value)) || 0))
+                  if (clamped !== form.offset) setForm({ ...form, offset: clamped })
+                }}
               />
             </div>
             <div className="space-y-1.5 sm:col-span-2">

@@ -16,9 +16,3 @@ export async function readBody<T = any>(req: Request): Promise<T> {
     return {} as T
   }
 }
-
-export function num(v: any, def: number): number {
-  if (v === null || v === undefined || v === '') return def
-  const n = Number(v)
-  return isNaN(n) ? def : n
-}

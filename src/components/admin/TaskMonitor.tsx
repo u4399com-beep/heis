@@ -397,7 +397,7 @@ export function TaskMonitor({ taskId, onBack }: TaskMonitorProps) {
               <StatChip label="新建书籍" value={stats.booksCreated || 0} tone="text-emerald-400 border-emerald-500/30 bg-emerald-500/10" />
               <StatChip label="更新书籍" value={stats.booksUpdated || 0} tone="text-teal-400 border-teal-500/30 bg-teal-500/10" />
               <StatChip label="新增章节" value={stats.chaptersCreated || 0} tone="text-violet-400 border-violet-500/30 bg-violet-500/10" />
-              <StatChip label="更新章节" value={stats.chaptersUpdated || 0} tone="text-sky-400 border-sky-500/30 bg-sky-500/10" />
+              <StatChip label="更新章节" value={stats.chaptersUpdated || 0} tone="text-teal-400 border-teal-500/30 bg-teal-500/10" />
               <StatChip label="封面" value={stats.coversSaved || 0} tone="text-amber-400 border-amber-500/30 bg-amber-500/10" />
               <StatChip label="下拉词" value={stats.suggestWords || 0} tone="text-rose-400 border-rose-500/30 bg-rose-500/10" />
               <StatChip label="错误" value={stats.errors || 0} tone="text-red-400 border-red-500/30 bg-red-500/10" />

@@ -9,6 +9,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { ExternalLink, Loader2, Palette, RefreshCw, Star } from 'lucide-react'
 import { toast } from 'sonner'
+import { ConfirmDialog } from './ConfirmDialog'
 import { api, type SiteRow } from './helpers'
 
 interface ThemeRow {
@@ -116,6 +117,8 @@ export function ThemesSection({ onPreviewSite }: ThemesSectionProps) {
   const [sites, setSites] = useState<SiteRow[]>([])
   const [loading, setLoading] = useState(true)
   const [applying, setApplying] = useState<string>('')
+  // 5-B: 设为默认前先 ConfirmDialog 二次确认(避免一键改全站访客视图)
+  const [defaultConfirm, setDefaultConfirm] = useState<ThemeRow | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -145,6 +148,7 @@ export function ThemesSection({ onPreviewSite }: ThemesSectionProps) {
     try {
       await api.put(`/api/admin/sites/${defaultSite.id}`, { themeId: theme.id })
       toast.success(`已将默认站点「${defaultSite.name}」的主题设为「${theme.name}」`)
+      setDefaultConfirm(null)
       load()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '设置失败')
@@ -227,7 +231,7 @@ export function ThemesSection({ onPreviewSite }: ThemesSectionProps) {
                       size="sm"
                       variant="outline"
                       className="h-8 flex-1 gap-1.5 border-amber-500/40 bg-amber-500/10 text-xs text-amber-400 hover:bg-amber-500/20"
-                      onClick={() => applyDefault(t)}
+                      onClick={() => setDefaultConfirm(t)}
                       disabled={applying === t.id}
                     >
                       {applying === t.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Star className="h-3 w-3" />}
@@ -240,6 +244,30 @@ export function ThemesSection({ onPreviewSite }: ThemesSectionProps) {
           ))}
         </div>
       )}
+
+      {/* 5-B: 设为默认前二次确认(全站访客视图即将切换) */}
+      <ConfirmDialog
+        open={!!defaultConfirm}
+        onOpenChange={(v) => !v && setDefaultConfirm(null)}
+        title="确认将此主题设为默认?"
+        description={
+          <>
+            确认将主题「{defaultConfirm?.name || ''}」设为默认站点主题? 所有新访客将看到此主题。
+            {defaultSite && (
+              <>
+                <br />
+                当前默认站点: 「{defaultSite.name}」。
+              </>
+            )}
+          </>
+        }
+        confirmText="确认设为默认"
+        tone="amber"
+        loading={!!applying}
+        onConfirm={() => {
+          if (defaultConfirm) void applyDefault(defaultConfirm)
+        }}
+      />
     </div>
   )
 }

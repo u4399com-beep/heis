@@ -12,9 +12,8 @@
 // scripts/ratelimit-site.ts(默认 http://127.0.0.1:3040, standard 档)。
 export const dynamic = 'force-dynamic'
 
-import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { fail, readBody } from '@/lib/api'
+import { ok, fail, readBody } from '@/lib/api'
 import { withGuard, httpUrl } from '../../../../_lib/http'
 import { parseRuleConfig } from '@/lib/crawl/types'
 import { calibrateRule, type CalibrationResult, type CalibrationTrace, type CalibrateProfile } from '@/lib/crawl/calibrate'
@@ -96,7 +95,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if ('error' in opts) return fail(opts.error, 400)
     const existing = jobMap().get(id)
     if (existing?.status === 'running') {
-      return NextResponse.json({ ok: false, error: '校准进行中', message: '校准进行中' }, { status: 409 })
+      return fail('校准进行中', 409)
     }
     const job: CalibJob = {
       status: 'running',
@@ -109,7 +108,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
     jobMap().set(id, job)
     void runCalibration(id, rule.config, opts, job) // 后台执行, 立即返回
-    return NextResponse.json({ ok: true, jobId: id, status: 'running' }, { status: 202 })
+    // 5-A: ok() 默认 200; 前端 httpOk() 包含 200 与 202, status 字段语义保留
+    return ok({ jobId: id, status: 'running' })
   })
 }
 
@@ -126,10 +126,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       } catch {
         /* 持久化值解析失败不影响状态查询 */
       }
-      return NextResponse.json({ ok: true, status: 'idle', last })
+      // 5-A: ok() 统一信封; 前端 unwrap() 读 data 子对象, 兼容原裸对象形态
+      return ok({ status: 'idle', last })
     }
-    return NextResponse.json({
-      ok: true,
+    return ok({
       status: job.status,
       result: job.result ?? null,
       // zz-a4: running 态渐进返回已完成的探测档(UI 实时轨迹表); done 态 result.trace 完整
@@ -147,6 +147,6 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
     const { id } = await params
     const job = jobMap().get(id)
     if (job?.status === 'running') job.abortFlag.value = true
-    return NextResponse.json({ ok: true })
+    return ok()
   })
 }

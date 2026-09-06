@@ -142,7 +142,7 @@ export default function AdminApp({ onPreviewSite }: { onPreviewSite?: (themeId?:
               key={n.key}
               type="button"
               onClick={() => setSection(n.key)}
-              className={`flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition-colors ${
+              className={`flex h-11 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs transition-colors ${
                 section === n.key ? 'bg-violet-500/15 text-violet-300' : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
               }`}
             >

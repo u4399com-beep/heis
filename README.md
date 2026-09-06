@@ -29,9 +29,14 @@
 前置：一台能装 Docker 的 Linux 服务器（或 macOS + Docker Desktop）；首次构建约需 **4GB 内存 / 4GB 磁盘**。
 
 ```bash
-git clone https://github.com/u4399com-beep/heis.git novel-system
-cd novel-system
+# 一键安装(默认开启自动填充, 装完约 20-40 分钟有书)
+git clone https://github.com/u4399com-beep/heis.git novel-system && cd novel-system
 bash install.sh
+
+# 不想自动填充:  bash install.sh --no-autofill
+# 卸载:          bash install.sh --uninstall
+# 帮助:          bash install.sh --help
+# 装完访问:       http://localhost:3000/ (后台)  ·  http://localhost:3000/?view=home (前台)
 ```
 
 脚本会自动：检测 Docker（缺失时询问并自动安装；国内网络自动切换阿里云/清华/中科大镜像站）→ 配置 Docker Hub 拉取加速器与构建期依赖源加速（可关），基础镜像直指国内可达镜像站并构建前预拉兜底（失败自动换站重试，官方名经加速器拉取兜底）→ 预检端口 → `docker compose up -d --build` → 等健康检查通过（最长 5 分钟）→ 打印访问地址。重复执行安全（幂等），数据不受影响。无需预装 git：脚本检测到缺失会自动补装（apt/dnf/yum），git 不可用时自动改走 GitHub 压缩包下载兜底（详见 [DEPLOY.md](./DEPLOY.md) FAQ 第 14 条）；系统缺 gpg 时自动补装或走免 gpg 的 `.asc` 密钥方式（详见 [DEPLOY.md](./DEPLOY.md) FAQ 第 15 条）。国内部署全链路说明见 [DEPLOY.md](./DEPLOY.md) FAQ 第 11 条。部署完成后，还可在管理后台「采集规则」页对每条规则一键「极限校准」——对着模拟源站的三档封禁策略实测安全并发与速率，推荐参数（同站并发上限等）一键写回规则（用法见 [DEPLOY.md](./DEPLOY.md) 第六节）。

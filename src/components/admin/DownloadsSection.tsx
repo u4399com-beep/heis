@@ -420,83 +420,85 @@ export function DownloadsSection({ preselectBookId, onConsumedPreselect }: Downl
             {jobs.length === 0 ? (
               <div className="py-16 text-center text-sm text-zinc-500">暂无生成任务, 从左侧表单发起第一次生成</div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow className="border-zinc-800 hover:bg-transparent">
-                    <TableHead className="w-9 pr-0">
-                      <BatchCheckbox
-                        checked={batch.allSelected}
-                        indeterminate={batch.indeterminate}
-                        onCheckedChange={batch.toggleAll}
-                        ariaLabel="全选下载任务"
-                      />
-                    </TableHead>
-                    <TableHead className="text-xs text-zinc-500">书籍</TableHead>
-                    <TableHead className="text-xs text-zinc-500">状态</TableHead>
-                    <TableHead className="text-xs text-zinc-500">大小</TableHead>
-                    <TableHead className="hidden text-xs text-zinc-500 sm:table-cell">时间</TableHead>
-                    <TableHead className="text-right text-xs text-zinc-500">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {jobs.map((j) => {
-                    const meta = JOB_STATUS[j.status] || JOB_STATUS.pending
-                    const opts = safeJsonParse<DownloadJobOptions>(j.options, {})
-                    return (
-                      <TableRow key={j.id} className="border-zinc-800/70">
-                        <TableCell className="pr-0">
-                          <BatchCheckbox
-                            checked={batch.selected.has(j.id)}
-                            onCheckedChange={() => batch.toggle(j.id)}
-                            ariaLabel={`选择《${j.book?.name || '下载任务'}》的生成记录`}
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <div className="max-w-[180px] truncate text-sm text-zinc-200" title={j.book?.name}>
-                            {j.book?.name || '-'}
-                          </div>
-                          <div className="text-[11px] text-zinc-600">
-                            {opts.obfuscate ? `混淆:${opts.obfuscateMode || '-'} ` : ''}
-                            {opts.insertAds ? '广告' : ''}
-                            {opts.siteInfo ? ' 站点信息' : ''}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] ${meta.className}`}>
-                            {(j.status === 'pending' || j.status === 'running') && <Loader2 className="h-3 w-3 animate-spin" />}
-                            {meta.label}
-                          </span>
-                          {j.status === 'error' && (
-                            <div className="mt-1 max-w-[160px] truncate text-[10px] text-red-400/80" title={j.error || ''}>
-                              {j.error || ''}
+              <div className="admin-scroll overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-zinc-800 hover:bg-transparent">
+                      <TableHead className="w-9 pr-0">
+                        <BatchCheckbox
+                          checked={batch.allSelected}
+                          indeterminate={batch.indeterminate}
+                          onCheckedChange={batch.toggleAll}
+                          ariaLabel="全选下载任务"
+                        />
+                      </TableHead>
+                      <TableHead className="text-xs text-zinc-500">书籍</TableHead>
+                      <TableHead className="text-xs text-zinc-500">状态</TableHead>
+                      <TableHead className="text-xs text-zinc-500">大小</TableHead>
+                      <TableHead className="hidden text-xs text-zinc-500 sm:table-cell">时间</TableHead>
+                      <TableHead className="text-right text-xs text-zinc-500">操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {jobs.map((j) => {
+                      const meta = JOB_STATUS[j.status] || JOB_STATUS.pending
+                      const opts = safeJsonParse<DownloadJobOptions>(j.options, {})
+                      return (
+                        <TableRow key={j.id} className="border-zinc-800/70">
+                          <TableCell className="pr-0">
+                            <BatchCheckbox
+                              checked={batch.selected.has(j.id)}
+                              onCheckedChange={() => batch.toggle(j.id)}
+                              ariaLabel={`选择《${j.book?.name || '下载任务'}》的生成记录`}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <div className="max-w-[180px] truncate text-sm text-zinc-200" title={j.book?.name}>
+                              {j.book?.name || '-'}
                             </div>
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-zinc-400">{j.size ? fmtBytes(j.size) : '-'}</TableCell>
-                        <TableCell className="hidden text-xs text-zinc-500 sm:table-cell">{fmtDateTime(j.createdAt)}</TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-0.5">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 gap-1 px-2 text-xs text-emerald-400 hover:text-emerald-300"
-                              disabled={j.status !== 'done'}
-                              title={j.status === 'done' ? '新窗口下载' : '生成完成后可下载'}
-                              onClick={() => downloadFile(j.id)}
-                            >
-                              <Download className="h-3 w-3" />
-                              下载
-                            </Button>
-                            <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-400/80 hover:text-red-400" onClick={() => setDeleting(j)}>
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
+                            <div className="text-[11px] text-zinc-600">
+                              {opts.obfuscate ? `混淆:${opts.obfuscateMode || '-'} ` : ''}
+                              {opts.insertAds ? '广告' : ''}
+                              {opts.siteInfo ? ' 站点信息' : ''}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] ${meta.className}`}>
+                              {(j.status === 'pending' || j.status === 'running') && <Loader2 className="h-3 w-3 animate-spin" />}
+                              {meta.label}
+                            </span>
+                            {j.status === 'error' && (
+                              <div className="mt-1 max-w-[160px] truncate text-[10px] text-red-400/80" title={j.error || ''}>
+                                {j.error || ''}
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-zinc-400">{j.size ? fmtBytes(j.size) : '-'}</TableCell>
+                          <TableCell className="hidden text-xs text-zinc-500 sm:table-cell">{fmtDateTime(j.createdAt)}</TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex justify-end gap-0.5">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 gap-1 px-2 text-xs text-emerald-400 hover:text-emerald-300"
+                                disabled={j.status !== 'done'}
+                                title={j.status === 'done' ? '新窗口下载' : '生成完成后可下载'}
+                                onClick={() => downloadFile(j.id)}
+                              >
+                                <Download className="h-3 w-3" />
+                                下载
+                              </Button>
+                              <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-400/80 hover:text-red-400" onClick={() => setDeleting(j)}>
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
             )}
           </CardContent>
         </Card>

@@ -40,6 +40,8 @@ export async function POST(req: Request) {
           // jj-e: 删除前取消已排定的自动刷新定时器(防幽灵 timer 触发后撞 404)
           TaskRunner.instance.cancelAutoRefresh(id)
           await db.task.delete({ where: { id } })
+          // 5-A: 删除成功后回收进程内 runtime/控制链/定时器/日志计数器, 防 runtimes Map 无界增长
+          TaskRunner.instance.forgetRuntime(id)
           affected++
         } catch (e: any) {
           // tt-b: e.message 含 Prisma 查询原文/路径, 不得入信封 → errText 消毒
@@ -63,8 +65,13 @@ export async function POST(req: Request) {
       }
       try {
         // 启动前重置终态(状态机: done/error/stopped → pending 后由 runner 置 running)
+        // 5-A: 与单条 control 路由同口径 — 条件 updateMany 原子写防并发覆写窗口
+        // (读快照→写之间存在窗口把已被并发请求推进到 running/paused 的状态覆写回 pending)
         if (act === 'start' && FINAL_STATUSES.includes(t.status)) {
-          await db.task.update({ where: { id }, data: { status: 'pending' } })
+          await db.task.updateMany({
+            where: { id, status: { in: FINAL_STATUSES } },
+            data: { status: 'pending' },
+          })
         }
         // 运行/暂停/停止的状态机校验在 TaskRunner.control 内(运行中 start 拒绝 / 未运行 pause 拒绝 / stop 幂等)
         const res = await TaskRunner.instance.control(id, act)

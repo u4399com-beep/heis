@@ -13,6 +13,9 @@ import { fetchFooterLinks, type FooterLinksData } from './data'
 export function SiteFooter() {
   const { site, theme, navigate } = usePublic()
   const v = theme.vars
+  // 5-B: 跨年期间 SSR 与客户端 hydration 可能不一致(服务端 2024 / 客户端 2025),
+  // 直接 new Date().getFullYear() 触发 hydration mismatch; suppressHydrationWarning
+  // 容忍首次渲染差异, 客户端 React 自动对齐到本机时区年份(用户感知为零)
   const year = new Date().getFullYear()
 
   // 友链/链轮 — 客户端拉取, 失败静默降级不渲染模块
@@ -131,7 +134,7 @@ export function SiteFooter() {
           </nav>
         )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]" style={{ color: v.textMuted, borderTop: `1px dashed ${withAlpha(v.border, 0.7)}`, paddingTop: 12 }}>
-          <span className="inline-flex items-center gap-1">
+          <span className="inline-flex items-center gap-1" suppressHydrationWarning>
             <Landmark className="h-3 w-3" aria-hidden />
             © {year} {site.name} · {site.domain} · 保留所有权利
           </span>

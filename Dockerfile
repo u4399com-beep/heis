@@ -23,8 +23,9 @@
 # ============================================================
 
 # 基础镜像可经构建参数直指国内镜像站(vv, 见头注); 官方默认 = 海外行为零回归
-ARG BUN_IMAGE=oven/bun:1
-ARG NODE_IMAGE=node:22-slim
+# 5-D: pin 到 minor 版本提升复现性(bun-types@1.3.6 提示 bun 1.3.x; node 22.11 为 LTS minor)
+ARG BUN_IMAGE=oven/bun:1.3
+ARG NODE_IMAGE=node:22.11-slim
 
 # ---------- 阶段 1: 构建 ----------
 FROM ${BUN_IMAGE} AS builder
@@ -130,5 +131,10 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
  && mkdir -p /app/db /app/data/covers /app/data/downloads /app/data/novels /app/logs
 
 EXPOSE 3000
+
+# 5-D: 镜像内置 HEALTHCHECK(裸 docker run 也探活), 与 docker-compose.yml healthcheck 同口径
+# node:22-slim 不含 curl/wget, 用 node fetch 探活 /api/admin/stats(返回 200 即服务可用)
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:3000/api/admin/stats').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

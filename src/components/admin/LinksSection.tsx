@@ -386,7 +386,7 @@ export function LinksSection() {
           <CardContent className="py-16 text-center text-sm text-zinc-500">暂无友情链接, 点击右上角「新增友链」添加第一条</CardContent>
         </Card>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-zinc-800">
+        <div className="admin-scroll overflow-x-auto overflow-y-hidden rounded-lg border border-zinc-800">
           <Table>
             <TableHeader>
               <TableRow className="border-zinc-800 bg-zinc-900/80 hover:bg-zinc-900/80">

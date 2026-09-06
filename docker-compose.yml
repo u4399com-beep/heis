@@ -18,8 +18,8 @@ services:
       # 基础镜像直指镜像站是 BuildKit 拉取的最稳路径(vv, 对 daemon.json 加速器兼容不稳)
       args:
         - NPM_REGISTRY=${NPM_REGISTRY:-}
-        - BUN_IMAGE=${BUN_IMAGE:-oven/bun:1}
-        - NODE_IMAGE=${NODE_IMAGE:-node:22-slim}
+        - BUN_IMAGE=${BUN_IMAGE:-oven/bun:1.3}
+        - NODE_IMAGE=${NODE_IMAGE:-node:22.11-slim}
     image: novel-system:latest
     container_name: novel-system
     ports:
@@ -46,6 +46,13 @@ services:
       - ./data:/app/data
     # 开机自启 / 崩溃自动拉起(手动 stop 除外)
     restart: unless-stopped
+    # 资源限制(5-D): 日志轮转 + 内存上限, 防采集任务失控吃光宿主机资源
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 2g
     healthcheck:
       # 运行镜像保持精简不带 curl/wget, 用镜像内自带的 node fetch 探活首页 /
       # (等价于 curl -f http://127.0.0.1:3000/)

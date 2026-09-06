@@ -11,9 +11,8 @@
 // 聚合 job 与单规则 job 共用 globalThis 单例 Map(键 '__all__' vs ruleId)。
 export const dynamic = 'force-dynamic'
 
-import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { readBody } from '@/lib/api'
+import { ok, fail, readBody } from '@/lib/api'
 import { withGuard, httpUrl } from '../../../_lib/http'
 import { parseRuleConfig } from '@/lib/crawl/types'
 import { calibrateRule, type CalibrationResult, type CalibrationTrace, type CalibrateProfile } from '@/lib/crawl/calibrate'
@@ -107,10 +106,10 @@ export async function POST(req: Request) {
   return withGuard(async () => {
     const body = await readBody(req).catch(() => ({}))
     const opts = parseOpts(body)
-    if ('error' in opts) return NextResponse.json({ ok: false, error: opts.error, message: opts.error }, { status: 400 })
+    if ('error' in opts) return fail(opts.error, 400)
     const existing = jobMap().get(BATCH_JOB_ID)
     if (existing?.status === 'running') {
-      return NextResponse.json({ ok: false, error: '校准进行中', message: '校准进行中' }, { status: 409 })
+      return fail('校准进行中', 409)
     }
     const rules = await db.rule.findMany({
       where: { enabled: true },
@@ -118,8 +117,8 @@ export async function POST(req: Request) {
       select: { id: true, config: true },
     })
     if (rules.length === 0) {
-      return NextResponse.json({
-        ok: true,
+      // 5-A: 与全局 fail()/ok() 契约一致(data 信封); 前端 unwrap() 兼容两套形态
+      return ok({
         status: 'idle',
         total: 0,
         currentIndex: 0,
@@ -142,7 +141,8 @@ export async function POST(req: Request) {
     }
     jobMap().set(BATCH_JOB_ID, job)
     void runBatch(job) // 后台串行执行, 立即返回
-    return NextResponse.json({ ok: true, jobId: BATCH_JOB_ID, status: 'running', currentIndex: 0, total: rules.length }, { status: 202 })
+    // 5-A: ok() 默认 200; 前端 httpOk() 包含 200 与 202, status 字段语义保留
+    return ok({ jobId: BATCH_JOB_ID, status: 'running', currentIndex: 0, total: rules.length })
   })
 }
 
@@ -150,10 +150,10 @@ export async function GET() {
   return withGuard(async () => {
     const job = jobMap().get(BATCH_JOB_ID)
     if (!job) {
-      return NextResponse.json({ ok: true, status: 'idle', currentIndex: 0, total: 0, results: null })
+      return ok({ status: 'idle', currentIndex: 0, total: 0, results: null })
     }
-    return NextResponse.json({
-      ok: true,
+    // 5-A: ok() 统一信封; 前端 unwrap() 读 data 子对象, 兼容原裸对象形态
+    return ok({
       status: job.status,
       currentIndex: job.currentIndex,
       total: job.totalRuleIds.length,
@@ -173,6 +173,6 @@ export async function DELETE() {
   return withGuard(async () => {
     const job = jobMap().get(BATCH_JOB_ID)
     if (job?.status === 'running') job.abortFlag.value = true
-    return NextResponse.json({ ok: true })
+    return ok()
   })
 }

@@ -173,6 +173,46 @@ export function ReadClassic({ data, loading, fontSize, night, onFontSize, onTogg
               </p>
             </header>
 
+            {/* 顶部章节导航(与底部三键镜像, 便于读者换章无需滚到底) */}
+            <nav
+              className="mb-6 flex flex-wrap items-center justify-center gap-2 border-b border-dashed pb-4 sm:gap-3"
+              style={{ borderColor: lineColor }}
+              aria-label="章节导航（顶部）"
+            >
+              <button
+                type="button"
+                disabled={!data?.prev}
+                onClick={() => data?.prev && navigate({ view: 'read', chapterId: data.prev.id })}
+                className={navBtn}
+                style={{ border: `1px solid ${lineColor}`, borderRadius: v.radius, color: data?.prev ? v.primary : metaColor, background: withAlpha(v.surfaceAlt, night ? 0.15 : 0.55) }}
+                aria-label="上一章"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden />
+                上一章
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawer(true)}
+                className={navBtn}
+                style={{ border: `1px solid ${v.primary}`, borderRadius: v.radius, color: v.primary, background: withAlpha(v.primary, theme.dark ? 0.16 : 0.08) }}
+                aria-label="打开目录"
+              >
+                <ListTree className="h-4 w-4" aria-hidden />
+                目录
+              </button>
+              <button
+                type="button"
+                disabled={!data?.next}
+                onClick={() => data?.next && navigate({ view: 'read', chapterId: data.next.id })}
+                className={navBtn}
+                style={{ border: `1px solid ${lineColor}`, borderRadius: v.radius, color: data?.next ? v.primary : metaColor, background: withAlpha(v.surfaceAlt, night ? 0.15 : 0.55) }}
+                aria-label="下一章"
+              >
+                下一章
+                <ChevronRight className="h-4 w-4" aria-hidden />
+              </button>
+            </nav>
+
             {/* 正文：主题化行宽/行高/缩进/对齐, 内容来自后端清洗白名单 */}
             <div
               className="text-justify"
@@ -243,6 +283,28 @@ export function ReadClassic({ data, loading, fontSize, night, onFontSize, onTogg
                 回顶部
               </button>
             </nav>
+
+            {/* 键盘快捷键提示（典书版底部, 不打扰阅读） */}
+            <p className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-[11px]" style={{ color: metaColor }}>
+              <span>键盘快捷键</span>
+              <kbd
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[10px] leading-none"
+                style={{ border: `1px solid ${lineColor}`, background: withAlpha(v.surfaceAlt, night ? 0.15 : 0.55), color: v.text }}
+                aria-hidden
+              >
+                ←
+              </kbd>
+              <span>上一章</span>
+              <span aria-hidden>·</span>
+              <kbd
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[10px] leading-none"
+                style={{ border: `1px solid ${lineColor}`, background: withAlpha(v.surfaceAlt, night ? 0.15 : 0.55), color: v.text }}
+                aria-hidden
+              >
+                →
+              </kbd>
+              <span>下一章</span>
+            </p>
           </>
         )}
       </article>

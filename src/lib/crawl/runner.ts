@@ -25,7 +25,6 @@ interface TaskRuntime {
   running: boolean
   /** 运行代数: 每次全新 start 自增; 旧一轮循环检测到漂移即自行退出 */
   epoch: number
-  abortControllers?: Set<AbortController>
 }
 
 interface TaskProgress {
@@ -80,6 +79,8 @@ export class TaskRunner {
   private refreshTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** rr-c2: control 每 task 串行化链(键=taskId, 值=队尾 promise; 尾 settles 后自删防无界增长) */
   private controlChains = new Map<string, Promise<unknown>>()
+  /** 日志计数器(5-A): 仅当计数到 50 的倍数时跑 trim 检查, 把 4 次 DB roundtrip 摊销 50 倍 */
+  private logCounters = new Map<string, number>()
 
   static get instance(): TaskRunner {
     if (!globalForRunner.__novelTaskRunner) {
@@ -120,6 +121,14 @@ export class TaskRunner {
     }
   }
 
+  /** 任务删除后回收进程内 runtime/控制链/定时器/日志计数器(5-A): 防 runtimes Map 无界增长 */
+  forgetRuntime(taskId: string) {
+    this.runtimes.delete(taskId)
+    this.controlChains.delete(taskId)
+    this.cancelAutoRefresh(taskId)
+    this.logCounters.delete(taskId)
+  }
+
   isRunning(taskId: string): boolean {
     return this.runtimes.get(taskId)?.running || false
   }
@@ -154,17 +163,24 @@ export class TaskRunner {
   async log(taskId: string, level: 'info' | 'success' | 'warn' | 'error', message: string) {
     try {
       await db.taskLog.create({ data: { taskId, level, message: message.slice(0, 1500) } })
-      // 限制日志量: 保留最近3000条
-      const count = await db.taskLog.count({ where: { taskId } })
-      if (count > 3000) {
-        const oldest = await db.taskLog.findMany({
-          where: { taskId },
-          orderBy: { id: 'asc' },
-          take: count - 3000,
-          select: { id: true },
-        })
-        if (oldest.length) {
-          await db.taskLog.deleteMany({ where: { id: { in: oldest.map((o) => o.id) } } })
+      // 限制日志量: 保留最近3000条。
+      // 5-A 性能: 原实现每条 log 都跑 count+findMany+deleteMany 4 次 DB roundtrip, 活跃任务
+      // (每秒数条 log)在 SQLite 单写串行下严重拖慢整库。改为按 50 次摊销: 仅在 counter
+      // 为 50 的倍数时跑 trim 检查, 平均每条 log 仅 ~0.08 次 DB roundtrip (4/50), 50 倍降幅。
+      const counter = (this.logCounters.get(taskId) || 0) + 1
+      this.logCounters.set(taskId, counter)
+      if (counter % 50 === 0) {
+        const count = await db.taskLog.count({ where: { taskId } })
+        if (count > 3000) {
+          const oldest = await db.taskLog.findMany({
+            where: { taskId },
+            orderBy: { id: 'asc' },
+            take: count - 3000,
+            select: { id: true },
+          })
+          if (oldest.length) {
+            await db.taskLog.deleteMany({ where: { id: { in: oldest.map((o) => o.id) } } })
+          }
         }
       }
     } catch { /* ignore */ }
@@ -216,6 +232,8 @@ export class TaskRunner {
         await this.log(taskId, 'success', `▶ 任务启动 [${task.name}] 模式:${task.mode === 'single' ? '单本' : '范围'} 重采:${task.recrawlMode === 'full' ? '完全覆盖' : '增量更新'} 存储:${task.storageMode === 'db' ? '数据库' : 'TXT文件'} 线程:${task.threadMin}~${task.threadMax} 间隔:${task.intervalMin}~${task.intervalMax}ms`)
         // 异步执行, 不阻塞API
         this.executeTask(taskId).catch(async (e) => {
+          // 5-A: 服务端日志留一份原始堆栈(原仅落 taskLog, 服务端控制台无副本, 排查需翻 DB)
+          console.error('[runner] task crash:', e)
           await this.log(taskId, 'error', `任务异常终止: ${e?.message || e}`)
           await db.task.update({ where: { id: taskId }, data: { status: 'error' } }).catch(() => {})
         })

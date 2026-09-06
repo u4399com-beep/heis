@@ -22,6 +22,12 @@
 #   4) 远程一键(管道执行):    curl -fsSL <脚本直链>/install.sh | REPO_URL=<仓库地址> bash
 #      注意: 管道模式下无法交互提问, 若缺少 Docker 会直接给出安装指引后退出。
 #
+# 子命令(flag):
+#   --help, -h        打印本帮助并退出
+#   --uninstall       停止并移除容器, 询问是否删数据与镜像
+#   --no-rebuild      仅 docker compose up -d, 不带 --build(配合已构建好的镜像)
+#   --no-autofill     等价 AUTO_FILL=0, 不自动导入规则/任务
+#
 # 可配置环境变量:
 #   USE_CN_MIRROR          空=自动探测; 1=强制国内镜像; 0=禁用(全走海外官方源)
 #   REGISTRY_MIRRORS       逗号分隔的 Docker Hub 加速器清单(覆盖默认)
@@ -30,11 +36,30 @@
 #                          构建期镜像源(自动模式会导出默认值, 也可手动覆盖)
 #   BUN_IMAGE / NODE_IMAGE / PYTHON_IMAGE
 #                          基础镜像直指镜像站(国内模式自动探测注入; BuildKit 拉取最稳路径)
+#   REBUILD                1=带 --build(默认); 0=仅 up -d(等价 --no-rebuild)
+#   NO_BACKUP              1=跳过升级前自动 DB 备份(默认备份 db/ 保留最近 3 份)
 #   AUTO_FILL / AUTO_FILL_RULES / HOST_PORT / WAIT_TIMEOUT / REPO_URL / INSTALL_DIR
 #
 # 退出码: 0 成功; 非 0 失败(会打印中文排查清单)
 # ============================================================
 set -euo pipefail
+
+# ---------- 早期 flag 解析(必须在任何工作前, --help 立即响应) ----------
+# REBUILD: 1=带 --build(默认); 0=仅 up -d(配合已构建好的镜像, 等价 --no-rebuild)
+REBUILD="${REBUILD:-1}"
+case "${1:-}" in
+  --help|-h)
+    # 打印脚本顶部 doc comment 块(2~44 行)作为帮助
+    sed -n '2,44p' "$0"
+    exit 0
+    ;;
+  --no-rebuild)
+    REBUILD=0
+    ;;
+  --no-autofill)
+    AUTO_FILL=0
+    ;;
+esac
 
 # ---------- 可配置项(均可用环境变量覆盖) ----------
 REPO_URL="${REPO_URL:-}"            # 克隆仓库地址(不填则用 DEFAULT_REPO_URL)
@@ -53,8 +78,8 @@ NPM_REGISTRY="${NPM_REGISTRY:-}"          # 例: https://registry.npmmirror.com
 PIP_INDEX_URL="${PIP_INDEX_URL:-}"        # 例: https://mirrors.aliyun.com/pypi/simple/
 DEBIAN_MIRROR="${DEBIAN_MIRROR:-}"        # 例: mirrors.aliyun.com (主机名段, 不带 scheme/路径)
 PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST:-}" # 例: https://npmmirror.com/mirrors/playwright
-BUN_IMAGE="${BUN_IMAGE:-}"                # 例: docker.m.daocloud.io/oven/bun:1
-NODE_IMAGE="${NODE_IMAGE:-}"              # 例: docker.m.daocloud.io/library/node:22-slim
+BUN_IMAGE="${BUN_IMAGE:-}"                # 例: docker.m.daocloud.io/oven/bun:1.3
+NODE_IMAGE="${NODE_IMAGE:-}"              # 例: docker.m.daocloud.io/library/node:22.11-slim
 PYTHON_IMAGE="${PYTHON_IMAGE:-}"          # 例: docker.m.daocloud.io/library/python:3.12-slim
 
 # Docker 安装源候选(官方优先, 失败自动降级国内镜像)
@@ -65,7 +90,7 @@ DOCKER_CE_MIRRORS=(
 )
 
 # Docker Hub 镜像加速 host 候选(基础镜像直指拉取用, 与 REGISTRY_MIRROR_DEFAULTS 同站去 scheme)
-# 存活性实测(vv 收官轮, 真网双探 /v2/ 与 node:22-slim manifest):
+# 存活性实测(vv 收官轮, 真网双探 /v2/ 与 node:22.11-slim manifest):
 #   401=标准 registry 质询(最可信) 403=有响应(可能挡 curl UA) 302=重定向型代理; 000=不可达剔除
 #   剔除 docker.rainbond.cc(全超时); 新增 docker.aityp.com / docker.hlmirror.com
 REGISTRY_HOST_CANDIDATES=(
@@ -118,19 +143,22 @@ warn() { printf '%s\n' "${C_Y}[注意]${C_0} $*"; }
 err()  { printf '%s\n' "${C_R}[错误]${C_0} $*" >&2; }
 
 # 失败兜底: 零基础用户也能拿着清单去排查
+# trap on_error EXIT 模式: 任何退出(含显式 exit 1)均触发, 内部以 $? 区分成败
 on_error() {
-  local ec=$?
-  err "安装失败 (退出码 ${ec})。常见原因排查清单:"
-  err "  1) Docker 守护进程未运行 → 尝试: sudo systemctl start docker (macOS 打开 Docker Desktop)"
-  err "  2) 无权限操作 Docker     → 尝试: sudo bash install.sh , 或把当前用户加入 docker 组后重新登录"
-  err "  3) 端口 ${HOST_PORT} 被占用 → 修改 docker-compose.yml 中 ports 左侧端口"
-  err "  4) 构建内存/磁盘不足     → 首次构建约需 4GB 内存(2GB 会 OOM)、4GB 磁盘; 关闭大程序后重试"
-  err "  5) 国内网络问题          → 本脚本已自动切换国内镜像源; 若仍失败请检查代理/防火墙,"
-  err "     或用 USE_CN_MIRROR=1 强制国内源重试, 加速器清单可用 REGISTRY_MIRRORS=地址1,地址2 覆盖"
-  err "     基础镜像拉取仍超时可手动指定: BUN_IMAGE=<镜像站>/oven/bun:1 NODE_IMAGE=<镜像站>/library/node:22-slim bash install.sh"
-  err "  6) 更多见项目内 DEPLOY.md『常见问题』"
+  local code=$?
+  if [ "$code" -ne 0 ]; then
+    err "安装失败 (退出码 ${code})。常见原因排查清单:"
+    err "  1) Docker 守护进程未运行 → 尝试: sudo systemctl start docker (macOS 打开 Docker Desktop)"
+    err "  2) 无权限操作 Docker     → 尝试: sudo bash install.sh , 或把当前用户加入 docker 组后重新登录"
+    err "  3) 端口 ${HOST_PORT} 被占用 → 修改 docker-compose.yml 中 ports 左侧端口"
+    err "  4) 构建内存/磁盘不足     → 首次构建约需 4GB 内存(2GB 会 OOM)、4GB 磁盘; 关闭大程序后重试"
+    err "  5) 国内网络问题          → 本脚本已自动切换国内镜像源; 若仍失败请检查代理/防火墙,"
+    err "     或用 USE_CN_MIRROR=1 强制国内源重试, 加速器清单可用 REGISTRY_MIRRORS=地址1,地址2 覆盖"
+    err "     基础镜像拉取仍超时可手动指定: BUN_IMAGE=<镜像站>/oven/bun:1.3 NODE_IMAGE=<镜像站>/library/node:22.11-slim bash install.sh"
+    err "  6) 更多见项目内 DEPLOY.md『常见问题』"
+  fi
 }
-trap on_error ERR
+trap on_error EXIT
 
 # ---------- 交互检测: 管道执行(curl | bash)时无法提问 ----------
 INTERACTIVE=1
@@ -156,6 +184,54 @@ ask_yes_no() { # ask_yes_no <提示>  → 0=是 1=否; 非交互一律返回 1
 SUDO=""
 if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
   SUDO="sudo"
+fi
+
+# ---------- --uninstall 子命令(需 helper 与 SUDO 就绪后处理) ----------
+if [ "${1:-}" = "--uninstall" ]; then
+  if [ ! -f "docker-compose.yml" ]; then
+    err "未在当前目录找到 docker-compose.yml — 请进入 heis 项目目录后执行: bash install.sh --uninstall"
+    exit 1
+  fi
+  info "开始卸载 heis..."
+  # 与主流程同口径: 探测 docker + SUDO, 构造 DOCKER 数组(用于 compose v2)
+  UNINSTALL_DOCKER=(docker)
+  if command -v docker >/dev/null 2>&1; then
+    if ! docker info >/dev/null 2>&1 && [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+      UNINSTALL_DOCKER=($SUDO docker)
+    fi
+    # 停容器(优先 compose v2, 兼容旧版独立命令)
+    if "${UNINSTALL_DOCKER[@]}" compose version >/dev/null 2>&1; then
+      info "停止并移除容器..."
+      "${UNINSTALL_DOCKER[@]}" compose down --remove-orphans || warn "compose down 失败, 可手动: docker rm -f novel-system novel-scrapling-bridge"
+    elif command -v docker-compose >/dev/null 2>&1; then
+      info "停止并移除容器(旧版 docker-compose)..."
+      docker-compose down --remove-orphans || warn "docker-compose down 失败"
+    else
+      warn "未检测到 Docker Compose, 跳过容器停止; 如有残留请手动: docker rm -f novel-system novel-scrapling-bridge"
+    fi
+  else
+    warn "未检测到 Docker, 跳过容器与镜像清理; 如有残留请手动: docker rm -f novel-system novel-scrapling-bridge"
+  fi
+  # 询问数据
+  if ask_yes_no "是否删除数据(db/custom.db, data/)?"; then
+    rm -rf db data
+    ok "数据目录 ./db ./data 已删除"
+  else
+    info "数据目录 ./db ./data 已保留(可手动 rm -rf db data 清除)"
+  fi
+  # 询问镜像
+  if ask_yes_no "是否删除 Docker 镜像?"; then
+    if command -v docker >/dev/null 2>&1 && (docker info >/dev/null 2>&1 || { [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; }); then
+      "${UNINSTALL_DOCKER[@]}" compose down --rmi local --volumes 2>/dev/null || true
+      ok "本地 Docker 镜像已删除"
+    else
+      warn "Docker 不可用, 跳过镜像删除"
+    fi
+  else
+    info "Docker 镜像已保留"
+  fi
+  ok "卸载完成。如需重装: bash install.sh"
+  exit 0
 fi
 
 # ---------- 系统信息(包管理器/发行版) ----------
@@ -343,7 +419,8 @@ cd "$PROJECT_DIR"
 for f in docker-compose.yml Dockerfile docker-entrypoint.sh \
          docker/autofill.mjs docker/autofill-rules.json \
          mini-services/bqg713-proxy/index.ts mini-services/fetch-relay/index.ts \
-         mini-services/qimao-proxy/index.ts mini-services/deqixs-proxy/index.ts; do
+         mini-services/qimao-proxy/index.ts mini-services/deqixs-proxy/index.ts \
+         mini-services/xjp-proxy/index.ts; do
   if [ ! -f "$f" ]; then err "缺少文件 ${f}, 仓库不完整, 请重新克隆"; exit 1; fi
 done
 
@@ -615,10 +692,19 @@ detect_cn_network() { # 0=判定国内(或不可达走稳妥路线)
     [ "$USE_CN_MIRROR" = "1" ]
     return
   fi
+  # 二次探测: 避免 docker 通但 google 不通(受限代理) 或 docker 不通但 google 通(海外临时抖动) 误判
   if probe_url "$GET_DOCKER_URL" 3; then
-    return 1   # 官方源可达 → 按海外处理
+    # 官方源可达, 再二次确认 google 是否也通(避免海外代理仅放行 docker 误判为海外)
+    if probe_url "https://www.google.com/generate_204" 3; then
+      return 1   # 双通 → 真海外全互联网
+    fi
+    return 0     # docker 通 google 不通 → 受限网络, 按国内处理
   fi
-  return 0
+  # 官方源不通, 再探 google 排除海外临时网络抖动
+  if probe_url "https://www.google.com/generate_204" 3; then
+    return 1   # docker 不通但 google 通 → 海外网络抖动, 不进 CN 模式
+  fi
+  return 0     # 双不通 → 真国内
 }
 
 # ---------- 基础镜像预拉兜底(vv 收官轮) ----------
@@ -640,10 +726,10 @@ prepull_base_images() {
     host="${img%%/*}"; rest="${img#*/}"
     if [ "$rest" = "$img" ]; then
       host=""                      # 无斜杠 = 官方短名(tag 冒号并非 host:port, 先行排除再 case,
-    else                           # 否则 node:22-slim 会被 *:* 误判成镜像站前缀, 枉试换站)
+    else                           # 否则 node:22.11-slim 会被 *:* 误判成镜像站前缀, 枉试换站)
       case "$host" in
         *.*|*:*) : ;;               # 含点或端口 = 镜像站 host 前缀(可换站重试)
-        *) host=""; rest="$img" ;;  # 官方命名空间短名(如 oven/bun:1) → 无换站语义, 交由构建期拉取
+        *) host=""; rest="$img" ;;  # 官方命名空间短名(如 oven/bun:1.3) → 无换站语义, 交由构建期拉取
       esac
     fi
     if [ -z "$host" ]; then
@@ -670,7 +756,7 @@ prepull_base_images() {
     done
     if [ -z "$switched" ]; then
       warn "各镜像站预拉均失败, 交由构建期继续(若仍卡在拉取, 请手动指定后重跑:"
-      warn "  BUN_IMAGE=<镜像站>/oven/bun:1 NODE_IMAGE=<镜像站>/library/node:22-slim bash install.sh)"
+      warn "  BUN_IMAGE=<镜像站>/oven/bun:1.3 NODE_IMAGE=<镜像站>/library/node:22.11-slim bash install.sh)"
     fi
   done
   # 兜底2: 国内模式但未探测到任何镜像站(镜像变量全空) → 用 docker pull 预拉官方名。
@@ -678,7 +764,7 @@ prepull_base_images() {
   # 加速器对 BuildKit 兼容不稳正是本轮根因); 官方名镜像一旦进本地存储, 构建期 FROM 直接命中
   if [ "$CN_MODE" = "1" ] && [ -z "$BUN_IMAGE" ] && [ -z "$NODE_IMAGE" ]; then
     local canon
-    for canon in oven/bun:1 node:22-slim; do
+    for canon in oven/bun:1.3 node:22.11-slim; do
       if "${DOCKER[@]}" image inspect "$canon" >/dev/null 2>&1; then
         info "基础镜像已在本地, 跳过预拉: ${canon}"
         continue
@@ -688,7 +774,7 @@ prepull_base_images() {
         ok "基础镜像预拉成功: ${canon} (构建期直接命中本地)"
       else
         warn "预拉失败(${canon}), 构建期若仍卡在拉取, 请手动指定镜像站后重跑:"
-        warn "  BUN_IMAGE=<镜像站>/oven/bun:1 NODE_IMAGE=<镜像站>/library/node:22-slim bash install.sh"
+        warn "  BUN_IMAGE=<镜像站>/oven/bun:1.3 NODE_IMAGE=<镜像站>/library/node:22.11-slim bash install.sh"
       fi
     done
   fi
@@ -710,13 +796,13 @@ if detect_cn_network; then
   # 基础镜像直指可达镜像站(vv 轮): BuildKit 拉取对 daemon.json 加速器兼容不稳,
   # 镜像名直指镜像站是最稳路径; 也可手动 export BUN_IMAGE/NODE_IMAGE/PYTHON_IMAGE 覆盖
   if REG_HOST="$(pick_registry_host)"; then
-    export BUN_IMAGE="${BUN_IMAGE:-${REG_HOST}/oven/bun:1}"
-    export NODE_IMAGE="${NODE_IMAGE:-${REG_HOST}/library/node:22-slim}"
+    export BUN_IMAGE="${BUN_IMAGE:-${REG_HOST}/oven/bun:1.3}"
+    export NODE_IMAGE="${NODE_IMAGE:-${REG_HOST}/library/node:22.11-slim}"
     export PYTHON_IMAGE="${PYTHON_IMAGE:-${REG_HOST}/library/python:3.12-slim}"
     ok "基础镜像将直接从 ${REG_HOST} 拉取(构建不再触达 docker.io)"
   else
     warn "未探测到可达的镜像加速站, 基础镜像拉取将依赖 daemon.json 加速器; 若构建仍卡在拉取镜像,"
-    warn "  可手动指定重跑, 例: BUN_IMAGE=docker.m.daocloud.io/oven/bun:1 NODE_IMAGE=docker.m.daocloud.io/library/node:22-slim bash install.sh"
+    warn "  可手动指定重跑, 例: BUN_IMAGE=docker.m.daocloud.io/oven/bun:1.3 NODE_IMAGE=docker.m.daocloud.io/library/node:22.11-slim bash install.sh"
   fi
 else
   info "官方源可达, 使用海外默认配置 (USE_CN_MIRROR=1 可强制国内加速)"
@@ -730,9 +816,9 @@ prepull_base_images
 # 步骤 2: 检测 Docker Compose (优先 v2 插件, 兼容旧版独立命令)
 # ============================================================
 COMPOSE=()
-if docker compose version >/dev/null 2>&1; then
+if "${DOCKER[@]}" compose version >/dev/null 2>&1; then
   COMPOSE=("${DOCKER[@]}" compose)
-  ok "检测到 Docker Compose v2: $(docker compose version | head -n1)"
+  ok "检测到 Docker Compose v2: $("${DOCKER[@]}" compose version | head -n1)"
 elif docker-compose --version >/dev/null 2>&1; then
   COMPOSE=(docker-compose)
   ok "检测到旧版 docker-compose: $(docker-compose --version)"
@@ -784,10 +870,71 @@ else
 fi
 
 # ============================================================
+# 步骤 3.5: 资源预检与升级前 DB 备份
+# ============================================================
+# 磁盘空间预检(< 4GB 报错退出, < 8GB 警告但继续)
+avail_kb=$(df -k . | awk 'NR==2{print $4}')
+avail_gb=$((avail_kb / 1024 / 1024))
+info "💾 可用磁盘: ${avail_gb} GB (要求 ≥ 4 GB)"
+if [ "$avail_kb" -lt 4000000 ]; then
+  err "可用磁盘空间不足 (${avail_gb} GB < 4 GB), 首次构建约需 4GB 磁盘; 请清理磁盘后重试"
+  exit 1
+fi
+if [ "$avail_kb" -lt 8000000 ]; then
+  warn "可用磁盘空间偏少 (${avail_gb} GB < 8 GB), 首次构建可能勉强够用, 建议预留更多空间"
+fi
+
+# 内存预检(< 2GB 报错退出, < 4GB 警告但继续; macOS 用 sysctl, Linux 用 free)
+if [ "$OS" = "Darwin" ]; then
+  total_mem_mb=$(sysctl -n hw.memsize 2>/dev/null | awk '{printf "%d", $1/1024/1024}')
+else
+  total_mem_mb=$(free -m 2>/dev/null | awk '/^Mem:/{print $2}')
+fi
+if [ -n "${total_mem_mb:-}" ]; then
+  info "🧠 总内存: ${total_mem_mb} MB (要求 ≥ 2 GB)"
+  if [ "$total_mem_mb" -lt 2000 ]; then
+    err "总内存不足 (${total_mem_mb} MB < 2 GB), 首次构建会 OOM; 请升级机器或加 swap 后重试"
+    exit 1
+  fi
+  if [ "$total_mem_mb" -lt 4000 ]; then
+    warn "总内存偏少 (${total_mem_mb} MB < 4 GB), 首次构建可能 OOM, 建议加 swap 或更大机器"
+  fi
+else
+  warn "无法检测内存大小(系统缺少 free/sysctl), 跳过预检"
+fi
+
+# 升级前 DB 备份(重跑时, 保留最近 3 份; NO_BACKUP=1 跳过)
+NO_BACKUP="${NO_BACKUP:-0}"
+if [ "$NO_BACKUP" = "1" ]; then
+  info "NO_BACKUP=1, 跳过升级前自动备份"
+elif [ -f "db/custom.db" ]; then
+  BACKUP_DIR="db.bak.$(date +%F-%H%M%S)"
+  info "升级前自动备份数据库 → ${BACKUP_DIR}"
+  if cp -r db "$BACKUP_DIR"; then
+    ok "备份完成: ${BACKUP_DIR}"
+  else
+    warn "备份失败, 但继续升级(数据未受影响)"
+  fi
+  # 清理旧备份(保留最近 3 份: 按目录名降序, 删除第 4 个起)
+  old_backups=$(ls -d db.bak.* 2>/dev/null | sort -r | tail -n +4 || true)
+  if [ -n "$old_backups" ]; then
+    info "清理旧备份(保留最近 3 份)..."
+    while IFS= read -r old; do
+      [ -n "$old" ] && rm -rf "$old" && info "  已删除: ${old}"
+    done <<< "$old_backups"
+  fi
+fi
+
+# ============================================================
 # 步骤 4: 构建并启动 (幂等: compose 会按需重建)
 # ============================================================
 info "开始构建镜像并启动(首次构建需下载依赖, 约 3~10 分钟; 重复执行会利用缓存加速)..."
-"${COMPOSE[@]}" up -d --build
+if [ "$REBUILD" = "1" ]; then
+  "${COMPOSE[@]}" up -d --build
+else
+  info "REBUILD=0(或 --no-rebuild), 仅 docker compose up -d(不重建镜像)"
+  "${COMPOSE[@]}" up -d
+fi
 ok "容器已启动"
 
 # ============================================================
@@ -796,29 +943,34 @@ ok "容器已启动"
 info "等待服务健康检查通过(最长 ${WAIT_TIMEOUT} 秒)..."
 ELAPSED=0
 STATUS="starting"
+CONTAINER_STATE="starting"
 while :; do
   STATUS="$("${DOCKER[@]}" inspect -f '{{.State.Health.Status}}' "$APP_NAME" 2>/dev/null || echo "unknown")"
+  CONTAINER_STATE="$("${DOCKER[@]}" inspect -f '{{.State.Status}}' "$APP_NAME" 2>/dev/null || echo "unknown")"
   if [ "$STATUS" = "healthy" ]; then
+    printf '\n'
     ok "服务健康检查通过!"
     break
   fi
   if [ "$STATUS" = "unhealthy" ]; then
+    printf '\n'
     err "健康检查未通过(unhealthy), 最近 50 行日志如下:"
     "${DOCKER[@]}" logs --tail 50 "$APP_NAME" 2>&1 || true
     err "也可手动查看: docker logs -f ${APP_NAME}"
     exit 1
   fi
   if [ "$ELAPSED" -ge "$WAIT_TIMEOUT" ]; then
+    printf '\n'
     err "等待超时(状态: ${STATUS})。最近 50 行日志如下:"
     "${DOCKER[@]}" logs --tail 50 "$APP_NAME" 2>&1 || true
     err "若日志里是启动慢而非报错, 可稍后手动确认: docker ps  (STATUS 列出现 (healthy) 即成功)"
     exit 1
   fi
-  printf '.'
+  # 进度行: \r 回到行首覆盖刷新, 显示已等待/总超时/当前容器状态
+  printf '\r等待中 [%ds/%ds] 状态:%s    ' "$ELAPSED" "$WAIT_TIMEOUT" "$CONTAINER_STATE"
   sleep 5
   ELAPSED=$((ELAPSED + 5))
 done
-echo ""
 
 # ============================================================
 # 步骤 5.5: 自动填充状态说明(ss-a)
@@ -845,8 +997,12 @@ echo ""
 # ============================================================
 # 步骤 6: 打印访问信息
 # ============================================================
-trap - ERR
-LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+trap - EXIT
+if [ "$OS" = "Darwin" ]; then
+  LAN_IP="$(ipconfig getifaddr en0 2>/dev/null || true)"
+else
+  LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+fi
 ok "小说管理系统部署完成!"
 echo ""
 info "访问地址:"
@@ -863,3 +1019,7 @@ fi
 info "数据都在宿主机当前目录: ./db (数据库) 与 ./data (采集产物), 备份 = 拷贝目录"
 info "常用命令: docker compose logs -f | docker compose ps | docker compose down"
 info "更多说明(升级/备份/改端口/常见问题)见项目内 DEPLOY.md"
+# 版本与构建时间(便于 issue 反馈)
+GIT_HEAD=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+BUILD_DATE=$(date '+%Y-%m-%d %H:%M:%S')
+info "📦 heis 版本: ${GIT_HEAD} 构建于 ${BUILD_DATE}"

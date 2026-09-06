@@ -480,18 +480,20 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 w-7 p-0 border-zinc-700 bg-zinc-900 text-zinc-300"
+                className="h-9 w-9 p-0 border-zinc-700 bg-zinc-900 text-zinc-300"
                 disabled={page <= 1 || loading}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
+                aria-label="上一页"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 w-7 p-0 border-zinc-700 bg-zinc-900 text-zinc-300"
+                className="h-9 w-9 p-0 border-zinc-700 bg-zinc-900 text-zinc-300"
                 disabled={page >= totalPages || loading}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                aria-label="下一页"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </Button>
@@ -627,16 +629,17 @@ function CreateBookDialog({
         </DialogHeader>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-400">书名 *</Label>
-            <Input className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <Label htmlFor="create-book-name" className="text-xs text-zinc-400">书名 *</Label>
+            <Input id="create-book-name" className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-400">作者</Label>
-            <Input className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} placeholder="佚名" />
+            <Label htmlFor="create-book-author" className="text-xs text-zinc-400">作者</Label>
+            <Input id="create-book-author" className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} placeholder="佚名" />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-400">分类</Label>
+            <Label htmlFor="create-book-category" className="text-xs text-zinc-400">分类</Label>
             <Input
+              id="create-book-category"
               className="h-9 border-zinc-700 bg-zinc-950 text-sm"
               list="admin-category-options"
               value={form.categoryName}
@@ -650,23 +653,23 @@ function CreateBookDialog({
             </datalist>
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-400">关键词</Label>
-            <Input className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.keywords} onChange={(e) => setForm({ ...form, keywords: e.target.value })} placeholder="逗号分隔" />
+            <Label htmlFor="create-book-keywords" className="text-xs text-zinc-400">关键词</Label>
+            <Input id="create-book-keywords" className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.keywords} onChange={(e) => setForm({ ...form, keywords: e.target.value })} placeholder="逗号分隔" />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-400">封面 URL</Label>
-            <Input className="h-9 border-zinc-700 bg-zinc-950 font-mono text-xs" value={form.cover} onChange={(e) => setForm({ ...form, cover: e.target.value })} placeholder="https://…" />
+            <Label htmlFor="create-book-cover" className="text-xs text-zinc-400">封面 URL</Label>
+            <Input id="create-book-cover" className="h-9 border-zinc-700 bg-zinc-950 font-mono text-xs" value={form.cover} onChange={(e) => setForm({ ...form, cover: e.target.value })} placeholder="https://…" />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-400">存储模式</Label>
-            <div className="flex h-9 items-center justify-between rounded-md border border-zinc-700 bg-zinc-950 px-3">
+            <Label htmlFor="create-book-storage-mode" className="text-xs text-zinc-400">存储模式</Label>
+            <div id="create-book-storage-mode" className="flex h-9 items-center justify-between rounded-md border border-zinc-700 bg-zinc-950 px-3">
               <span className="text-xs text-zinc-400">{form.storageMode === 'txt' ? '生成 TXT 文件' : '写入数据库'}</span>
               <Switch checked={form.storageMode === 'txt'} onCheckedChange={(v) => setForm({ ...form, storageMode: v ? 'txt' : 'db' })} />
             </div>
           </div>
           <div className="space-y-1.5 sm:col-span-2">
-            <Label className="text-xs text-zinc-400">简介</Label>
-            <Textarea className="admin-scroll max-h-32 min-h-20 border-zinc-700 bg-zinc-950 text-sm" value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} />
+            <Label htmlFor="create-book-intro" className="text-xs text-zinc-400">简介</Label>
+            <Textarea id="create-book-intro" className="admin-scroll max-h-32 min-h-20 border-zinc-700 bg-zinc-950 text-sm" value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} />
           </div>
         </div>
         <DialogFooter>

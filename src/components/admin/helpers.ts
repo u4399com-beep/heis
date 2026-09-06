@@ -347,7 +347,7 @@ export const TASK_STATUS_META: Record<TaskStatus, StatusMeta> = {
 
 export const BOOK_STATUS_META: Record<string, StatusMeta> = {
   ongoing: { label: '连载中', className: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40' },
-  completed: { label: '已完结', className: 'bg-sky-500/15 text-sky-400 border-sky-500/40' },
+  completed: { label: '已完结', className: 'bg-teal-500/15 text-teal-400 border-teal-500/40' },
   unknown: { label: '未知', className: 'bg-zinc-700/60 text-zinc-400 border-zinc-600' },
 }
 

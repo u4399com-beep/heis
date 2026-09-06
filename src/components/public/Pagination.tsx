@@ -62,7 +62,7 @@ export function Pagination({
         type="button"
         disabled={cur <= 1}
         onClick={() => onPage(cur - 1)}
-        className="inline-flex h-8 w-8 items-center justify-center transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-35"
+        className="inline-flex h-9 w-9 items-center justify-center transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-35"
         style={btn(false)}
         aria-label="上一页"
       >
@@ -73,7 +73,7 @@ export function Pagination({
           <button
             type="button"
             onClick={() => onPage(1)}
-            className="h-8 min-w-8 px-2 text-sm font-medium tabular-nums transition-opacity hover:opacity-80"
+            className="h-9 min-w-9 px-2 text-sm font-medium tabular-nums transition-opacity hover:opacity-80"
             style={btn(cur === 1)}
             aria-label="第 1 页"
           >
@@ -87,7 +87,7 @@ export function Pagination({
           key={p}
           type="button"
           onClick={() => onPage(p)}
-          className="h-8 min-w-8 px-2 text-sm font-medium tabular-nums transition-opacity hover:opacity-80"
+          className="h-9 min-w-9 px-2 text-sm font-medium tabular-nums transition-opacity hover:opacity-80"
           style={{ ...btn(p === cur), ...(p === cur ? { boxShadow: `0 0 0 3px ${withAlpha(v.primary, 0.18)}` } : {}) }}
           aria-label={`第 ${p} 页`}
           aria-current={p === cur ? 'page' : undefined}
@@ -101,7 +101,7 @@ export function Pagination({
           <button
             type="button"
             onClick={() => onPage(totalPages)}
-            className="h-8 min-w-8 px-2 text-sm font-medium tabular-nums transition-opacity hover:opacity-80"
+            className="h-9 min-w-9 px-2 text-sm font-medium tabular-nums transition-opacity hover:opacity-80"
             style={btn(cur === totalPages)}
             aria-label={`第 ${totalPages} 页`}
           >
@@ -113,7 +113,7 @@ export function Pagination({
         type="button"
         disabled={cur >= totalPages}
         onClick={() => onPage(cur + 1)}
-        className="inline-flex h-8 w-8 items-center justify-center transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-35"
+        className="inline-flex h-9 w-9 items-center justify-center transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-35"
         style={btn(false)}
         aria-label="下一页"
       >

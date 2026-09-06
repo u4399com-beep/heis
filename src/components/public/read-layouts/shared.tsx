@@ -17,7 +17,17 @@ import type { ChapterData } from '../types'
 import { usePublic } from '../ctx'
 import { withAlpha } from '../seo'
 
-/** 三种阅读布局的统一入参（数据与用户偏好由 ReadView 编排, 布局组件只管形态） */
+/**
+ * 三种阅读布局的统一入参（数据与用户偏好由 ReadView 编排, 布局组件只管形态）。
+ *
+ * 未来增强(5-C 备注): 用户可调「行高 / 阅读宽度」
+ * - 当前仅 fontSize 用户可调, lineHeight 与 measure 仍由主题 readOf(theme) 决定
+ * - 计划: 在 ReadLayoutProps 加 lineHeight? / measure? / onLineHeight? / onMeasure?,
+ *   ReadView 用 heis:read:prefs ({ fontSize, lineHeight, measure }) 持久化,
+ *   缺省回退 readOf(theme).lineHeight / readOf(theme).measure
+ * - 各布局的设置入口散落在 classic/immersive/paginated/pili 文内工具条, 非共享 panel;
+ *   本轮因 settings 面板未抽到 shared, 跳过实现, 仅留此备忘, 避免强拆分回归
+ */
 export interface ReadLayoutProps {
   data: ChapterData | null
   loading: boolean

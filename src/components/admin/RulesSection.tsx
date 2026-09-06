@@ -187,89 +187,91 @@ export function RulesSection() {
               {rows.length === 0 ? '暂无采集规则, 点击右上角「新建规则」开始配置' : '没有匹配的规则'}
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="border-zinc-800 hover:bg-transparent">
-                  <TableHead className="w-9 pr-0">
-                    <BatchCheckbox
-                      checked={batch.allSelected}
-                      indeterminate={batch.indeterminate}
-                      onCheckedChange={batch.toggleAll}
-                      ariaLabel="全选本页规则"
-                    />
-                  </TableHead>
-                  <TableHead className="text-xs text-zinc-500">名称</TableHead>
-                  <TableHead className="text-xs text-zinc-500">描述</TableHead>
-                  <TableHead className="hidden text-xs text-zinc-500 md:table-cell">状态</TableHead>
-                  <TableHead className="hidden text-xs text-zinc-500 lg:table-cell">更新时间</TableHead>
-                  <TableHead className="text-right text-xs text-zinc-500">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.map((r) => (
-                  <TableRow key={r.id} className="border-zinc-800/70">
-                    <TableCell className="pr-0">
+            <div className="admin-scroll overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-zinc-800 hover:bg-transparent">
+                    <TableHead className="w-9 pr-0">
                       <BatchCheckbox
-                        checked={batch.selected.has(r.id)}
-                        onCheckedChange={() => batch.toggle(r.id)}
-                        ariaLabel={`选择规则「${r.name}」`}
+                        checked={batch.allSelected}
+                        indeterminate={batch.indeterminate}
+                        onCheckedChange={batch.toggleAll}
+                        ariaLabel="全选本页规则"
                       />
-                    </TableCell>
-                    <TableCell className="font-medium text-zinc-200">{r.name}</TableCell>
-                    <TableCell className="max-w-[320px] truncate text-xs text-zinc-500" title={r.description || ''}>
-                      {r.description || '-'}
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <Switch checked={r.enabled} onCheckedChange={(v) => toggleEnabled(r, v)} />
-                    </TableCell>
-                    <TableCell className="hidden text-xs text-zinc-500 lg:table-cell">{fmtDateTime(r.updatedAt)}</TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 gap-1 px-2 text-xs text-zinc-400 hover:text-zinc-100"
-                          onClick={() => {
-                            setEditing(r)
-                            setEditorOpen(true)
-                          }}
-                        >
-                          <Pencil className="h-3 w-3" />
-                          编辑
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 gap-1 px-2 text-xs text-zinc-400 hover:text-zinc-100"
-                          onClick={() => setCalibrating(r)}
-                        >
-                          <Gauge className="h-3 w-3" />
-                          校准
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 gap-1 px-2 text-xs text-zinc-400 hover:text-zinc-100"
-                          onClick={() => copyRule(r)}
-                        >
-                          <Copy className="h-3 w-3" />
-                          复制
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 gap-1 px-2 text-xs text-red-400/80 hover:text-red-400"
-                          onClick={() => setDeleting(r)}
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          删除
-                        </Button>
-                      </div>
-                    </TableCell>
+                    </TableHead>
+                    <TableHead className="text-xs text-zinc-500">名称</TableHead>
+                    <TableHead className="text-xs text-zinc-500">描述</TableHead>
+                    <TableHead className="hidden text-xs text-zinc-500 md:table-cell">状态</TableHead>
+                    <TableHead className="hidden text-xs text-zinc-500 lg:table-cell">更新时间</TableHead>
+                    <TableHead className="text-right text-xs text-zinc-500">操作</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((r) => (
+                    <TableRow key={r.id} className="border-zinc-800/70">
+                      <TableCell className="pr-0">
+                        <BatchCheckbox
+                          checked={batch.selected.has(r.id)}
+                          onCheckedChange={() => batch.toggle(r.id)}
+                          ariaLabel={`选择规则「${r.name}」`}
+                        />
+                      </TableCell>
+                      <TableCell className="font-medium text-zinc-200">{r.name}</TableCell>
+                      <TableCell className="max-w-[320px] truncate text-xs text-zinc-500" title={r.description || ''}>
+                        {r.description || '-'}
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell">
+                        <Switch checked={r.enabled} onCheckedChange={(v) => toggleEnabled(r, v)} />
+                      </TableCell>
+                      <TableCell className="hidden text-xs text-zinc-500 lg:table-cell">{fmtDateTime(r.updatedAt)}</TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 gap-1 px-2 text-xs text-zinc-400 hover:text-zinc-100"
+                            onClick={() => {
+                              setEditing(r)
+                              setEditorOpen(true)
+                            }}
+                          >
+                            <Pencil className="h-3 w-3" />
+                            编辑
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 gap-1 px-2 text-xs text-zinc-400 hover:text-zinc-100"
+                            onClick={() => setCalibrating(r)}
+                          >
+                            <Gauge className="h-3 w-3" />
+                            校准
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 gap-1 px-2 text-xs text-zinc-400 hover:text-zinc-100"
+                            onClick={() => copyRule(r)}
+                          >
+                            <Copy className="h-3 w-3" />
+                            复制
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 gap-1 px-2 text-xs text-red-400/80 hover:text-red-400"
+                            onClick={() => setDeleting(r)}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            删除
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </CardContent>
       </Card>

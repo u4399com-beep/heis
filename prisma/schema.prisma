@@ -25,6 +25,8 @@ model Rule {
   config      String   @default("{}")
   enabled     Boolean  @default(true)
   tasks       Task[]
+  // 5-A: 通过 sourceRuleId 关联的书籍(规则删除时 onDelete: SetNull 自动置空)
+  books       Book[]   @relation("BookSourceRule")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
@@ -45,6 +47,8 @@ model Book {
   wordCount     Int       @default(0)
   sourceUrl     String    @default("")
   sourceRuleId  String?
+  // 5-A: FK 关联规则删除时 onDelete: SetNull 自动置空, 防丟指针
+  sourceRule    Rule?     @relation("BookSourceRule", fields: [sourceRuleId], references: [id], onDelete: SetNull)
   // db | txt
   storageMode   String    @default("db")
   collectedAt   DateTime?
@@ -59,6 +63,8 @@ model Book {
   @@index([updatedAt])
   // wordCount 排序消费: /api/public/books?sort=words / /api/public/search / /api/public/categories 代表书
   @@index([wordCount])
+  // 5-A: runner.ts findFirst({ where: { OR: [{ sourceUrl }, { name, author }] } }) 每本书采集开头跑, 加索引避全表扫
+  @@index([sourceUrl])
 }
 
 // ==================== 章节 ====================
@@ -140,6 +146,11 @@ model Task {
   logs      TaskLog[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  // 5-A: rules/[id]/route.ts 删规则前 db.task.count({ ruleId }) / stats 全表扫, 加索引
+  @@index([ruleId])
+  // 5-A: stats/route.ts db.task.count({ status: { in: [...] } }) / 任务列表过滤全表扫, 加索引
+  @@index([status])
 }
 
 model TaskLog {
@@ -191,6 +202,11 @@ model DownloadJob {
   error    String?
   size     Int     @default(0)
   createdAt DateTime @default(now())
+
+  // 5-A: public/download/route.ts findFirst({ where: { bookId, status }, orderBy: { createdAt: 'desc' } }) 全表扫
+  @@index([bookId, createdAt])
+  // 5-A: admin/downloads/route.ts count({ where: { status: { in: [...] } } }) 全表扫
+  @@index([status])
 }
 
 // ==================== 全局设置 ====================
