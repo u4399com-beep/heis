@@ -7,7 +7,9 @@
 // - 书签自动保存 + 续读 toast (localStorage, 隐私模式 try/catch 兜底)
 // - 键盘快捷键: ← 上一章 / → 下一章 (输入框聚焦 / paginated 布局跳过)
 // - 行高/阅读宽度用户可调 (Task 8-B 落地 5-C 备注):
-//     localStorage `heis:read:prefs` = { lineHeight, measure }, 缺省 { 1.8, 820 }
+//     localStorage `heis:read:prefs` = { lineHeight, measure, fontSize? }, 缺省 { 1.8, 820 }
+// - 字号/行距/宽度 3 档阅读预设 (Task 13-A 新功能):
+//     紧凑 / 标准 / 舒适, 点击同步设置三参数 + 高亮当前匹配档
 // ============================================================
 'use client'
 
@@ -29,16 +31,83 @@ const READER_NIGHT_KEY = 'public_reader_night'
 const READER_PREFS_KEY = 'heis:read:prefs'
 const bookmarkKey = (bookId: string) => `heis:bookmark:${bookId}`
 
+/** 阅读预设 (Task 13-A 新功能): 字号 / 行距 / 宽度 三参数一档, 点击同步设置 */
+interface ReadPreset {
+  id: 'compact' | 'standard' | 'comfortable'
+  name: string
+  fontSize: number
+  lineHeight: number
+  measure: number
+}
+
+const READ_PRESETS: ReadPreset[] = [
+  { id: 'compact', name: '紧凑', fontSize: 14, lineHeight: 1.5, measure: 700 },
+  { id: 'standard', name: '标准', fontSize: 18, lineHeight: 1.8, measure: 820 },
+  { id: 'comfortable', name: '舒适', fontSize: 20, lineHeight: 2.1, measure: 960 },
+]
+
+// ---------- 阅读进度自动保存 (Task 12-A 新功能) ----------
+// 按书 + 章节维度在 localStorage 持久化 window.scrollY, 重新进入同章节自动滚回上次位置。
+// LRU: 每书最多保留 50 个章节进度, 超过按 ts 淘汰最老; 隐私模式/配额满静默降级。
+const SCROLL_KEY_PREFIX = 'heis:scroll:'
+const SCROLL_SAVE_DELAY = 500
+const SCROLL_MAX_PER_BOOK = 50
+
+type ScrollStore = Record<string, { pos: number; ts: number }>
+
+function readScroll(bookId: string, chapterId: string): number | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.localStorage.getItem(`${SCROLL_KEY_PREFIX}${bookId}`)
+    if (!raw) return null
+    const store = JSON.parse(raw) as ScrollStore
+    if (!store || typeof store !== 'object') return null
+    const e = store[chapterId]
+    return e && typeof e.pos === 'number' && e.pos > 0 ? e.pos : null
+  } catch {
+    return null
+  }
+}
+
+function writeScroll(bookId: string, chapterId: string, pos: number): void {
+  if (typeof window === 'undefined') return
+  try {
+    const key = `${SCROLL_KEY_PREFIX}${bookId}`
+    let store: ScrollStore = {}
+    try {
+      const raw = window.localStorage.getItem(key)
+      if (raw) store = JSON.parse(raw) as ScrollStore
+      if (!store || typeof store !== 'object') store = {}
+    } catch {
+      store = {}
+    }
+    store[chapterId] = { pos, ts: Date.now() }
+    // LRU: 超过单书上限时按 ts 淘汰最老的章节进度(万章书的防 localStorage 涨爆)
+    const entries = Object.entries(store)
+    if (entries.length > SCROLL_MAX_PER_BOOK) {
+      entries.sort((a, b) => b[1].ts - a[1].ts)
+      const trimmed: ScrollStore = {}
+      for (let i = 0; i < SCROLL_MAX_PER_BOOK; i++) trimmed[entries[i][0]] = entries[i][1]
+      store = trimmed
+    }
+    window.localStorage.setItem(key, JSON.stringify(store))
+  } catch {
+    /* 隐私模式 / 配额满 → 静默 */
+  }
+}
+
 interface BookmarkEntry {
   chapterId: string
   chapterTitle: string
   savedAt: number
 }
 
-/** 用户可调阅读偏好 (行高 + 阅读宽度); Task 8-B */
+/** 用户可调阅读偏好 (行高 + 阅读宽度 + 字号预设); Task 8-B + 13-A */
 interface ReadPrefs {
   lineHeight: number
   measure: number
+  /** 字号 (Task 13-A 扩展): 可选, 兼容已有 localStorage 缺 fontSize 的旧数据 */
+  fontSize?: number
 }
 
 /**
@@ -70,9 +139,10 @@ function readStoredNight(): boolean {
 }
 
 /**
- * 读取用户阅读偏好 (行高 + 阅读宽度); Task 8-B。
+ * 读取用户阅读偏好 (行高 + 阅读宽度 + 字号预设); Task 8-B + 13-A。
  * SSR 侧返回缺省值, 前台客户端渲染无 hydration 冲突。
  * 异常 (隐私模式 / 配额满 / JSON 解析失败) 一律回退缺省。
+ * fontSize 可选: 旧 localStorage 无该字段时省略, 由调用方在加载完毕后同步写入。
  */
 function readStoredPrefs(): ReadPrefs {
   if (typeof window === 'undefined') return { lineHeight: DEFAULT_READ_LINE_HEIGHT, measure: DEFAULT_READ_MEASURE }
@@ -82,7 +152,8 @@ function readStoredPrefs(): ReadPrefs {
     const p = JSON.parse(raw) as Partial<ReadPrefs>
     const lh = typeof p.lineHeight === 'number' && p.lineHeight >= 1 && p.lineHeight <= 3 ? p.lineHeight : DEFAULT_READ_LINE_HEIGHT
     const measure = typeof p.measure === 'number' && p.measure >= 400 && p.measure <= 1400 ? p.measure : DEFAULT_READ_MEASURE
-    return { lineHeight: lh, measure }
+    const fontSize = typeof p.fontSize === 'number' && p.fontSize >= 14 && p.fontSize <= 24 ? p.fontSize : undefined
+    return fontSize === undefined ? { lineHeight: lh, measure } : { lineHeight: lh, measure, fontSize }
   } catch {
     return { lineHeight: DEFAULT_READ_LINE_HEIGHT, measure: DEFAULT_READ_MEASURE }
   }
@@ -171,6 +242,41 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     writeBookmark(data.book.id, { chapterId: data.chapter.id, chapterTitle: data.chapter.title, savedAt: Date.now() })
   }, [data])
 
+  // 阅读进度恢复(Task 12-A 新功能): 章节内容加载完毕后, 若该章节有已保存的滚动位置, 延迟
+  // 100ms 等内容渲染完再 scrollTo(否则图片/异步内容未撑开高度, scrollTo 立即跳无效)。
+  // 依赖 bookId+chapterId 而非整个 data 对象 — 同章节内 data 变化(如 revalidate)不重滚。
+  const restoreBookId = data?.book.id
+  const restoreChapterId = data?.chapter.id
+  useEffect(() => {
+    if (!restoreBookId || !restoreChapterId) return
+    const saved = readScroll(restoreBookId, restoreChapterId)
+    if (!saved || saved <= 0) return
+    const t = setTimeout(() => {
+      // 用 scrollTo(0, pos) 而非 {behavior:'instant'} 形态: 后者 lib.dom 类型在旧 TS
+      // 版本未含 'instant' 字面量, 且 behavior 默认即 instant, 等价且兼容更广。
+      try { window.scrollTo(0, saved) } catch { /* 极端窗口已销毁 */ }
+    }, 100)
+    return () => clearTimeout(t)
+  }, [restoreBookId, restoreChapterId])
+
+  // 滚动位置防抖保存(Task 12-A 新功能): 用户滚动停止 500ms 后写入 localStorage。
+  // passive: true 避免阻塞滚动; 切章时 cleanup 取消 timer + 移除监听。
+  useEffect(() => {
+    if (!restoreBookId || !restoreChapterId) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onScroll = () => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        try { writeScroll(restoreBookId, restoreChapterId, window.scrollY) } catch { /* 静默 */ }
+      }, SCROLL_SAVE_DELAY)
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      if (timer) clearTimeout(timer)
+      window.removeEventListener('scroll', onScroll)
+    }
+  }, [restoreBookId, restoreChapterId])
+
   // 键盘快捷键: ← 上一章 / → 下一章
   // - 输入框/文本域/可编辑区域聚焦时不触发(避免影响搜索/评论)
   // - paginated 布局用 ←/→ 翻页(stage 内 onKeyDown 已 preventDefault 但未 stopPropagation),
@@ -212,7 +318,8 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     }
   }, [night])
 
-  // 行高/阅读宽度偏好持久化 (Task 8-B)
+  // 行高/阅读宽度偏好持久化 (Task 8-B + 13-A: readPrefs 现可包含 fontSize 预设镜像,
+  // 与独立的 READER_FONT_KEY 双写以保持旧前端读取路径不破坏)
   useEffect(() => {
     try {
       window.localStorage.setItem(READER_PREFS_KEY, JSON.stringify(readPrefs))
@@ -264,9 +371,26 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     onMeasure: (w: number) => setReadPrefs((p) => ({ ...p, measure: w })),
   }
 
+  // 阅读预设 (Task 13-A): 字号/行距/宽度 三参数一档切换; 点击同步设置三项并持久化到
+  // readPrefs (含 fontSize 镜像) + 独立 fontSize state (兼容旧 READER_FONT_KEY 链路)。
+  // 当前命中判定: 三参数完全等于某档时高亮, 否则无高亮 (用户自定义档视为"非预设")。
+  const applyPreset = (preset: ReadPreset) => {
+    setFontSize(preset.fontSize)
+    setReadPrefs((p) => ({ ...p, fontSize: preset.fontSize, lineHeight: preset.lineHeight, measure: preset.measure }))
+  }
+  const matchedPreset =
+    READ_PRESETS.find(
+      (p) =>
+        p.fontSize === fontSize &&
+        p.lineHeight === readPrefs.lineHeight &&
+        p.measure === readPrefs.measure,
+    ) ?? null
+
   // 续读 toast: 跨布局统一浮顶, 高 z 覆盖沉浸式 fixed 容器; pili 布局有 sticky 顶栏, 下移到 top-16 避免遮挡
   const v = theme.vars
   const toastTop = layout === 'pili' ? 'top-16' : 'top-2'
+  // 预设条位置: 与 toast 同列但稍下移(top-12), 避免与 toast 同位重叠; pili 顶栏较厚再下移
+  const presetTop = layout === 'pili' ? 'top-24' : 'top-12'
   const resumeNotice = resumeToast ? (
     <div
       className={`fixed left-1/2 ${toastTop} z-[80] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1.5 text-xs shadow-lg backdrop-blur`}
@@ -305,10 +429,46 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     </div>
   ) : null
 
+  // 预设条: 顶部居中浮条, 3 档按钮, 命中档高亮 (Task 13-A 新功能);
+  // 仅在章节内容就绪后渲染, 避免加载壳阶段空浮条干扰
+  const presetsBar = data ? (
+    <div
+      className={`fixed left-1/2 ${presetTop} z-[60] flex -translate-x-1/2 items-center gap-1.5 rounded-full px-1.5 py-1 text-xs shadow-lg backdrop-blur`}
+      style={{ background: v.surfaceAlt, border: `1px solid ${v.border}`, borderRadius: v.radius }}
+      role="group"
+      aria-label="阅读模式预设"
+    >
+      <span className="hidden pl-1 pr-0.5 text-[10px] sm:inline" style={{ color: v.textMuted }}>
+        预设
+      </span>
+      {READ_PRESETS.map((p) => {
+        const active = matchedPreset?.id === p.id
+        return (
+          <button
+            key={p.id}
+            type="button"
+            onClick={() => applyPreset(p)}
+            aria-pressed={active}
+            aria-label={`${p.name}模式: 字号 ${p.fontSize}px / 行距 ${p.lineHeight} / 宽度 ${p.measure}px`}
+            className="inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium transition-transform hover:scale-105"
+            style={
+              active
+                ? { background: v.primary, color: v.primaryText, borderRadius: v.radius }
+                : { color: v.text, borderRadius: v.radius }
+            }
+          >
+            {p.name}
+          </button>
+        )
+      })}
+    </div>
+  ) : null
+
   if (layout === 'immersive')
     return (
       <>
         {resumeNotice}
+        {presetsBar}
         <ReadImmersive key={`ri-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -316,6 +476,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     return (
       <>
         {resumeNotice}
+        {presetsBar}
         <ReadPaginated key={`rp-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -323,12 +484,14 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     return (
       <>
         {resumeNotice}
+        {presetsBar}
         <ReadPili key={`rpl-${chapterId || ''}`} {...shared} />
       </>
     )
   return (
     <>
       {resumeNotice}
+      {presetsBar}
       <ReadClassic key={`rc-${chapterId || ''}`} {...shared} />
     </>
   )

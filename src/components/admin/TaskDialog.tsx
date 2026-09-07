@@ -59,6 +59,9 @@ interface TaskForm {
   autoSuggest: boolean
   autoRefresh: boolean
   refreshIntervalMin: number
+  /** 仅夜间运行 (Task 13-A 新功能): UI-only 标志, 持久化到 fetchConfig JSON 的 offPeak 字段;
+   *  runner 当前不消费此字段(下方留 TODO ae round 实现), 仅作 UI 表达 + 入库存储 */
+  offPeak: boolean
 }
 
 const emptyForm: TaskForm = {
@@ -82,6 +85,37 @@ const emptyForm: TaskForm = {
   autoSuggest: true,
   autoRefresh: false,
   refreshIntervalMin: 30,
+  offPeak: false,
+}
+
+/** 从 task.fetchConfig JSON 字符串中解析 offPeak 布尔 (Task 13-A) */
+function parseOffPeak(json: string | null | undefined): boolean {
+  if (!json) return false
+  try {
+    const obj = JSON.parse(json) as Record<string, unknown>
+    return obj?.offPeak === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 构造 fetchConfig JSON: 保留 task 原有 fetchConfig 中其它字段(如 proxyUrl/customUa 等),
+ * 仅覆盖/插入 offPeak 字段 (Task 13-A). 全空时回退 '{}' 与 normalizeTaskData 缺省一致.
+ */
+function buildFetchConfig(existing: string | null | undefined, offPeak: boolean): string {
+  let base: Record<string, unknown> = {}
+  try {
+    if (existing) {
+      const parsed = JSON.parse(existing)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) base = parsed as Record<string, unknown>
+    }
+  } catch {
+    /* 脏 JSON 不影响 offPeak 写入, base 保持空对象 */
+  }
+  if (offPeak) base.offPeak = true
+  else delete base.offPeak
+  return JSON.stringify(base)
 }
 
 export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProps) {
@@ -114,6 +148,7 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
         autoSuggest: task.autoSuggest,
         autoRefresh: task.autoRefresh ?? false,
         refreshIntervalMin: task.refreshIntervalMin ?? 30,
+        offPeak: parseOffPeak(task.fetchConfig),
       })
     } else {
       setForm(emptyForm)
@@ -172,7 +207,10 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
     }
     setSaving(true)
     try {
-      const body = { ...form, name: form.name.trim() }
+      // 构造 fetchConfig JSON 字符串: 保留 task 原有 fetchConfig 字段, 仅覆盖/插入 offPeak
+      // (Task 13-A). 新建任务时 task 为 null, base 为空对象, 仅含 offPeak 字段或 '{}'。
+      const fetchConfigJson = buildFetchConfig(task?.fetchConfig, form.offPeak)
+      const body = { ...form, name: form.name.trim(), fetchConfig: fetchConfigJson }
       if (task) {
         await api.put(`/api/admin/tasks/${task.id}`, body)
         toast.success('任务已更新')
@@ -460,6 +498,24 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
                 <span className="text-[10px] text-zinc-600">5 ~ 1440; 手动停止会取消排定</span>
               </div>
             )}
+          </div>
+
+          {/* 仅夜间运行 (Task 13-A 新功能): UI-only 开关, 持久化到 fetchConfig.offPeak;
+              runner 当前不消费此字段, 仅作 UI 表达 + 入库存储, ae round 实现 scheduleAutoRefresh 内的延迟启动 */}
+          <div className="space-y-1 rounded-md border border-zinc-800 bg-zinc-950/60 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-zinc-300">仅夜间运行 (23:00-07:00)</div>
+                <div className="text-[10px] text-zinc-600">
+                  开启后排定任务在夜间低峰时段启动, 避免高峰期对源站压力 (调度逻辑规划中)
+                </div>
+              </div>
+              <Switch
+                checked={form.offPeak}
+                onCheckedChange={(v) => patch({ offPeak: v })}
+                aria-label="仅夜间运行开关"
+              />
+            </div>
           </div>
         </div>
 

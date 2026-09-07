@@ -25,7 +25,9 @@
 | 不自动填充 | `AUTO_FILL=0 bash install.sh` 或 `bash install.sh --no-autofill` |
 | 拉取并升级 | `bash install.sh --update`（自动 `git pull --ff-only` + 备份 DB + 重建） |
 | 查看运行状态 | `bash install.sh --status`（容器/版本/数据大小，只读不安装） |
+| 查看安装/容器日志 | `bash install.sh --logs`（install.log 尾部 + 容器日志尾部，只读） |
 | 回滚到备份 | `bash install.sh --rollback`（列出 `db.bak.*`，选一份恢复+重启） |
+| 恢复出厂设置 | `bash install.sh --reset`（删数据/备份/日志，保留代码与镜像） |
 | 卸载 | `bash install.sh --uninstall` |
 | 帮助 | `bash install.sh --help` |
 | 后台管理 | `http://localhost:3000/` |
@@ -405,12 +407,31 @@ curl http://127.0.0.1:3040/stats
 结果消息会带 ⚠ 提醒，建议两侧保持同档；对真实站点校准属真实请求行为，务必谨慎
 （见第六节 6.4 红线注意）。
 
+### 17. 安装失败后如何重置
+
+**Q: 安装失败后如何重置？**
+**A:** `bash install.sh --reset`
+
+`--reset` 子命令会停容器并清理：数据库（`db/`）+ 封面/下载（`data/`）+ 升级备份（`db.bak.*`）
++ 安装版本标记（`.heis-installed-version`）+ 安装会话日志（`install.log` `install.log.1`），
+**代码与配置与 Docker 镜像均保留**。重置完成后直接 `bash install.sh` 重装即可，由于镜像仍在
+本地，重装会跳过最慢的构建步骤，很快完成。
+
+```bash
+bash install.sh --reset         # 交互确认 [y/N]
+# 非交互模式(管道)默认拒绝; 确需重置请在终端交互执行
+```
+
+> 与 `--uninstall` 的区别：`--uninstall` 主要用于彻底移除 heis（含可选删镜像）；
+> `--reset` 面向「装坏了想重新干净装一次」的场景，**保留代码与镜像**让重装快。
+> 完全卸载场景看 FAQ 第 5 条；安装失败具体排查可先 `bash install.sh --logs` 看日志尾部。
+
 ---
 
-## 三·五、升级 / 回滚 / 状态（一键命令）
+## 三·五、升级 / 回滚 / 状态 / 日志 / 重置（一键命令）
 
-一键脚本提供三个只读或恢复子命令，配合升级前自动备份（`NO_BACKUP=0` 默认开）可形成
-「升级失败 → 一键回滚 → 检查状态」的完整运维闭环。
+一键脚本提供五个只读或恢复子命令，配合升级前自动备份（`NO_BACKUP=0` 默认开）可形成
+「升级失败 → 一键回滚 → 检查状态 → 看日志 → 必要时恢复出厂重装」的完整运维闭环。
 
 ### `bash install.sh --update` — 拉取并升级
 
@@ -473,6 +494,59 @@ bash install.sh --rollback
 #   [信息] 启动容器(不带 --build, 复用现有镜像)...
 #   [完成] ✅ 已回滚到 db.bak.2026-09-05-103000 (数据库已恢复, 容器已重启)
 ```
+
+### `bash install.sh --logs` — 查看安装/容器日志（只读，不安装）
+
+打印两段日志后立即 `exit 0`，便于排查/反馈：
+
+1. `install.log` 最近 50 行（脚本全程会话日志；若不存在则提示 `install.log not found`）；
+2. `docker compose logs --tail 30`（容器最近日志；Docker 不可用或未运行时优雅降级）。
+
+- Docker 守护进程需 sudo 访问时自动以 sudo 执行；`docker-compose.yml` 缺失时回退到 `docker logs <APP_NAME>`；
+- 输出每行带 `| ` 前缀，方便复制粘贴到 issue 反馈。
+
+```bash
+bash install.sh --logs
+# 输出示例(未安装时):
+#   [信息] heis 日志摘要
+#   [信息] ═══════════════════════════════════════════════
+#   [信息] 📄 install.log not found (尚未安装或首次运行)
+#   [信息]
+#   [注意] 🐳 Docker 未安装 — 容器日志略过
+#   [信息] ═══════════════════════════════════════════════
+#   [完成] 日志打印完成 (exit 0)
+```
+
+### `bash install.sh --reset` — 恢复出厂设置（删数据，保留代码）
+
+把 heis 恢复到「全新未安装」状态，便于安装失败后清盘重装。流程：
+
+1. `docker compose down`（Docker 不可用则跳过，数据照删）；
+2. 询问用户确认（非交互模式默认拒绝，直接退出 0）；
+3. 删除：`db/`（数据库）+ `data/`（封面/下载产物）+ `db.bak.*`（升级备份）+
+   `.heis-installed-version`（升级标记）+ `install.log` `install.log.1`（安装会话日志）；
+4. **代码与配置不动**（`install.sh` `docker-compose.yml` `Dockerfile` 等保留），打印
+   `✅ 已恢复出厂设置, 请运行 bash install.sh 重新安装` 后 `exit 0`。
+
+```bash
+bash install.sh --reset
+# 输出示例(交互模式确认):
+#   [信息] 🔄 准备恢复出厂设置...
+#   [信息] 停止容器 (docker compose down)...
+#   [询问] 确认恢复出厂设置? 这会删除: 数据库(db/custom.db) + 封面/下载(data/) +
+#          备份(db.bak.*) + .heis-installed-version 标记 + install.log。代码与配置不动。[y/N]:
+#   [信息] 删除数据/备份/标记/日志...
+#   [完成] ✅ 已恢复出厂设置, 请运行 `bash install.sh` 重新安装
+#
+# 管道/非交互模式(默认不执行, 仅打印警告后退出 0):
+#   [信息] 🔄 准备恢复出厂设置...
+#   [注意] 非交互模式(管道), 默认不执行: <确认提示...>
+#   [信息] 如确需重置: 进入 heis 项目目录后交互执行: bash install.sh --reset
+```
+
+> ⚠️ 与 `--uninstall` 的区别：`--uninstall` 会询问是否删 Docker 镜像（彻底卸载）；
+> `--reset` 仅清理数据与日志，**保留代码与镜像**，便于直接 `bash install.sh` 重装。
+> 失败重装场景下推荐 `--reset`（镜像保留 → 重装不再走慢的构建步骤）。
 
 ### 手动回滚（--rollback 失败时的兜底）
 

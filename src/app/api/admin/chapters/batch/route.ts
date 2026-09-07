@@ -3,7 +3,7 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { DATA_ROOT, NOVELS_DIR } from '@/lib/crawl/storage'
-import { withGuard, safeJoin, errText } from '../../../_lib/http'
+import { withGuard, safeJoin } from '../../../_lib/http'
 import { parseBatchBody, skipItem, type BatchSkippedItem } from '../../../_lib/batch'
 import { promises as fs } from 'fs'
 
@@ -46,9 +46,8 @@ export async function POST(req: Request) {
 
       // ---------------- 批量标记未采: fetched=false + content/filePath/wordCount 清空, url 保留供重采 ----------------
       case 'markUnfetched': {
-        let affected = 0
+        // txt 章节文件清理(逐条 fs.rm, 尽力而为): 必须先于 DB 字段清空, 防 filePath 被置 null 后无法定位文件
         for (const ch of rows) {
-          // txt 章节清空 filePath 前先清理对应文件, 防孤儿文件残留(边界校验同上)
           if (ch.storage === 'txt' && ch.filePath) {
             const full = safeJoin(DATA_ROOT, ch.filePath)
             if (full && full.startsWith(NOVELS_DIR)) {
@@ -59,19 +58,17 @@ export async function POST(req: Request) {
               }
             }
           }
-          try {
-            await db.chapter.update({
-              where: { id: ch.id },
+        }
+        // DB 字段批量重置: 单 updateMany 替代原 N roundtrip(Task 12-A P2, 4-A 提出未修)
+        // 并发删除的章节不会触发 P2025 — updateMany where 不命中即不写, count 反映实际写入数
+        const dbIds = rows.map((r) => r.id)
+        const res = dbIds.length
+          ? await db.chapter.updateMany({
+              where: { id: { in: dbIds } },
               data: { fetched: false, content: null, filePath: null, wordCount: 0 },
             })
-            affected++
-          } catch (e: any) {
-            // tt-b(同 oo 轮番茄 chapter.update P2025 型): 预检与 update 间章节被并发级联删除
-            // (书籍删除/采集引擎重建)原会裸 500 且中断整批 → 单项降级 skipped, 批内其余继续
-            skipped.push(skipItem(errText(e)))
-          }
-        }
-        return ok({ affected, skipped })
+          : { count: 0 }
+        return ok({ affected: res.count, skipped })
       }
 
       default:

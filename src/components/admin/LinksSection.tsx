@@ -9,7 +9,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -37,6 +36,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { ConfirmDialog } from './ConfirmDialog'
+import { AdminField } from './AdminField'
 import { Link2, Inbox, Loader2, Pencil, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, safeJsonParse } from './helpers'
@@ -315,8 +315,7 @@ export function LinksSection() {
             <Switch checked={cfg.enabled} onCheckedChange={(v) => setCfg({ ...cfg, enabled: v })} />
           </div>
 
-          <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-400">链轮模式</Label>
+          <AdminField label="链轮模式" hint={modeDesc}>
             <Select value={cfg.mode} onValueChange={(v) => setCfg({ ...cfg, mode: v as WheelMode })}>
               <SelectTrigger className="h-9 border-zinc-700 bg-zinc-950 text-sm" aria-label="链轮模式">
                 <SelectValue />
@@ -329,13 +328,9 @@ export function LinksSection() {
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-[10px] leading-snug text-zinc-600">{modeDesc}</p>
-          </div>
+          </AdminField>
 
-          <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-400">
-              链位数量 <span className="text-zinc-600">1~30, 实际不足时宁缺毋滥</span>
-            </Label>
+          <AdminField label={<>链位数量 <span className="text-zinc-600">1~30, 实际不足时宁缺毋滥</span></>}>
             <Input
               type="number"
               min={WHEEL_COUNT_MIN}
@@ -351,7 +346,7 @@ export function LinksSection() {
               {cfgSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
               保存链轮设置
             </Button>
-          </div>
+          </AdminField>
         </CardContent>
       </Card>
 
@@ -484,31 +479,27 @@ export function LinksSection() {
           </DialogHeader>
 
           <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label className="text-xs text-zinc-400">名称 *</Label>
+            <AdminField label="名称 *">
               <Input className="h-9 border-zinc-700 bg-zinc-950 text-sm" placeholder="例: 笔趣阁" maxLength={60} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-zinc-400">链接地址 *</Label>
+            </AdminField>
+            <AdminField label="链接地址 *">
               <Input
                 className="h-9 border-zinc-700 bg-zinc-950 font-mono text-xs"
                 placeholder="example.com 或 https://example.com (仅 http/https)"
                 value={form.url}
                 onChange={(e) => setForm({ ...form, url: e.target.value })}
               />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-zinc-400">Logo (可选)</Label>
+            </AdminField>
+            <AdminField label="Logo (可选)">
               <Input
                 className="h-9 border-zinc-700 bg-zinc-950 font-mono text-xs"
                 placeholder="https://…/logo.png 或 /logo.png"
                 value={form.logo}
                 onChange={(e) => setForm({ ...form, logo: e.target.value })}
               />
-            </div>
+            </AdminField>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs text-zinc-400">排序 (升序)</Label>
+              <AdminField label="排序 (升序)">
                 <Input
                   type="number"
                   min={0}
@@ -517,7 +508,7 @@ export function LinksSection() {
                   value={form.sortOrder}
                   onChange={(e) => setForm({ ...form, sortOrder: Math.trunc(Number(e.target.value)) || 0 })}
                 />
-              </div>
+              </AdminField>
               <div className="flex items-center justify-between rounded-md border border-zinc-800 bg-zinc-950/60 px-3 py-2">
                 <div>
                   <div className="text-xs font-medium text-zinc-300">启用</div>

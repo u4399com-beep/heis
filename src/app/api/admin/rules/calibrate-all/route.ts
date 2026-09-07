@@ -8,7 +8,8 @@
 //        (results: Record<ruleId, CalibrationResult>, 含已完成的部分结果)。
 //        DELETE → 置 abortFlag 中止(已完成规则的结果保留)。
 // 路由优先级: 静态段 calibrate-all 优先于动态段 [id], 两者并存互不影响。
-// 聚合 job 与单规则 job 共用 globalThis 单例 Map(键 '__all__' vs ruleId)。
+// 聚合 job 与单规则 job 各自独立 globalThis Map(Task 12-A P2 拆分: 原 __novelCalibJobs_v1
+// 双路径共用导致 [id]/calibrate GET 走错路径拿到 BatchJob 强转 CalibJob 返回错位字段)。
 export const dynamic = 'force-dynamic'
 
 import { db } from '@/lib/db'
@@ -44,11 +45,13 @@ interface BatchJob {
   currentTraces: CalibrationTrace[]
 }
 
-// globalThis 单例(与 [id]/calibrate 共享同一 Map, 防热重载多实例)
-const gJobs = globalThis as unknown as { __novelCalibJobs_v1?: Map<string, BatchJob> }
+// globalThis 单例(Task 12-A P2): 与 [id]/calibrate 拆分为独立 Map 键, 防两路径返回错位数据。
+// 原 [id]/calibrate GET 在未找到 job 时附 last 持久化结果, 但键 '__all__' 上的 BatchJob
+// 会被强转 CalibJob 读到 results/currentTraces 等 [id] 侧不存在的字段。
+const gJobs = globalThis as unknown as { __novelCalibBatchJobs_v1?: Map<string, BatchJob> }
 function jobMap(): Map<string, BatchJob> {
-  if (!gJobs.__novelCalibJobs_v1) gJobs.__novelCalibJobs_v1 = new Map()
-  return gJobs.__novelCalibJobs_v1
+  if (!gJobs.__novelCalibBatchJobs_v1) gJobs.__novelCalibBatchJobs_v1 = new Map()
+  return gJobs.__novelCalibBatchJobs_v1
 }
 
 function parseOpts(body: Record<string, unknown> | null): { profile: CalibrateProfile; siteBase: string; resetBefore: boolean } | { error: string } {

@@ -36,7 +36,17 @@ export async function saveChapterTxt(
   const slugSafe = Array.from(slug).slice(0, 40).join('') || 'chapter'
   const fileName = `${String(idx).padStart(5, '0')}_${slugSafe}.txt`
   const filePath = path.join(dir, fileName)
-  await fs.writeFile(filePath, `${title}\n\n${content}\n`, 'utf-8')
+  // fsync 落盘保证(Task 12-A P1): 写文件后立即写 DB 行, 断电场景 fs.writeFile 已返回但页缓存未刷
+  // 盘 → 文件可能空但 DB 行已存在 → 用户读到空章节。改用 fh.writeFile + fh.sync + fh.close
+  // 强制 OS 把数据/元数据刷到磁盘后再返回, 与 DB 行写入形成持久化次序保证。
+  const contentStr = `${title}\n\n${content}\n`
+  const fh = await fs.open(filePath, 'w')
+  try {
+    await fh.writeFile(contentStr, 'utf-8')
+    await fh.sync()
+  } finally {
+    await fh.close()
+  }
   return path.relative(DATA_ROOT, filePath) // 相对 data/ 的路径
 }
 
@@ -85,7 +95,14 @@ export async function saveCoverWebp(
           .toFile(filePath)
       } catch {
         // 降级2: 回存原始字节(保持 .webp 文件名以兼容封面接口的文件名白名单)
-        await fs.writeFile(filePath, buf)
+        // fsync 同 saveChapterTxt: 防断电留半文件(Task 12-A P2 同源)
+        const fh = await fs.open(filePath, 'w')
+        try {
+          await fh.writeFile(buf)
+          await fh.sync()
+        } finally {
+          await fh.close()
+        }
       }
     }
     return `covers/${fileName}`
@@ -110,7 +127,14 @@ export async function readCover(fileName: string): Promise<Buffer | null> {
 export async function saveDownloadTxt(name: string, content: string): Promise<{ rel: string; size: number }> {
   const { filePath, rel } = downloadTxtTarget(name)
   await ensureDirs()
-  await fs.writeFile(filePath, content, 'utf-8')
+  // fsync 落盘保证(Task 12-A): 与 saveChapterTxt 同源, 防断电留空文件被误标 done
+  const fh = await fs.open(filePath, 'w')
+  try {
+    await fh.writeFile(content, 'utf-8')
+    await fh.sync()
+  } finally {
+    await fh.close()
+  }
   const stat = await fs.stat(filePath)
   return { rel, size: stat.size }
 }
@@ -150,7 +174,13 @@ export async function openDownloadTxtWriter(name: string): Promise<DownloadTxtWr
       await fh.write(chunk, undefined, 'utf-8')
     },
     async finish() {
-      await fh.close()
+      // fsync 落盘保证(Task 12-A): 流式写万章书耗时分钟级, 中途断电概率非微;
+      // 不 sync 直接 close → OS 页缓存未刷盘时崩溃留截断文件被标 done。
+      try {
+        await fh.sync()
+      } finally {
+        await fh.close()
+      }
       const stat = await fs.stat(filePath)
       return { rel, size: stat.size }
     },

@@ -81,6 +81,7 @@ function parseTarget(raw: string): { target: URL; id: number; chapterid: number 
 
 Bun.serve({
   port: PORT,
+  hostname: '127.0.0.1',
   idleTimeout: 30,
   async fetch(req): Promise<Response> {
     const u = new URL(req.url)

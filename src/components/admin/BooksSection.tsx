@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
-import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -21,6 +20,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { ConfirmDialog } from './ConfirmDialog'
+import { AdminField } from './AdminField'
 import {
   Select,
   SelectContent,
@@ -630,16 +630,13 @@ function CreateBookDialog({
           <DialogDescription className="text-xs text-zinc-500">手工录入的书籍可立即用于 TXT 生成或前台展示</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="create-book-name" className="text-xs text-zinc-400">书名 *</Label>
+          <AdminField label="书名 *" htmlFor="create-book-name">
             <Input id="create-book-name" className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="create-book-author" className="text-xs text-zinc-400">作者</Label>
+          </AdminField>
+          <AdminField label="作者" htmlFor="create-book-author">
             <Input id="create-book-author" className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} placeholder="佚名" />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="create-book-category" className="text-xs text-zinc-400">分类</Label>
+          </AdminField>
+          <AdminField label="分类" htmlFor="create-book-category">
             <Input
               id="create-book-category"
               className="h-9 border-zinc-700 bg-zinc-950 text-sm"
@@ -653,26 +650,22 @@ function CreateBookDialog({
                 <option key={c.id} value={c.name} />
               ))}
             </datalist>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="create-book-keywords" className="text-xs text-zinc-400">关键词</Label>
+          </AdminField>
+          <AdminField label="关键词" htmlFor="create-book-keywords">
             <Input id="create-book-keywords" className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.keywords} onChange={(e) => setForm({ ...form, keywords: e.target.value })} placeholder="逗号分隔" />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="create-book-cover" className="text-xs text-zinc-400">封面 URL</Label>
+          </AdminField>
+          <AdminField label="封面 URL" htmlFor="create-book-cover">
             <Input id="create-book-cover" className="h-9 border-zinc-700 bg-zinc-950 font-mono text-xs" value={form.cover} onChange={(e) => setForm({ ...form, cover: e.target.value })} placeholder="https://…" />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="create-book-storage-mode" className="text-xs text-zinc-400">存储模式</Label>
+          </AdminField>
+          <AdminField label="存储模式" htmlFor="create-book-storage-mode">
             <div id="create-book-storage-mode" className="flex h-9 items-center justify-between rounded-md border border-zinc-700 bg-zinc-950 px-3">
               <span className="text-xs text-zinc-400">{form.storageMode === 'txt' ? '生成 TXT 文件' : '写入数据库'}</span>
               <Switch checked={form.storageMode === 'txt'} onCheckedChange={(v) => setForm({ ...form, storageMode: v ? 'txt' : 'db' })} />
             </div>
-          </div>
-          <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="create-book-intro" className="text-xs text-zinc-400">简介</Label>
+          </AdminField>
+          <AdminField label="简介" htmlFor="create-book-intro" className="sm:col-span-2">
             <Textarea id="create-book-intro" className="admin-scroll max-h-32 min-h-20 border-zinc-700 bg-zinc-950 text-sm" value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} />
-          </div>
+          </AdminField>
         </div>
         <DialogFooter>
           <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent text-zinc-300 hover:bg-zinc-800" onClick={() => onOpenChange(false)}>

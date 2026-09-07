@@ -234,5 +234,5 @@ async function handle(req: Request): Promise<Response> {
   return json({ ok: false, error: `未知路径 ${p}(可用: /health /content?u=)` }, 404)
 }
 
-Bun.serve({ port: PORT, idleTimeout: IDLE_TIMEOUT_S, fetch: (req) => handle(req) })
+Bun.serve({ port: PORT, hostname: '127.0.0.1', idleTimeout: IDLE_TIMEOUT_S, fetch: (req) => handle(req) })
 console.log(`[xjp-proxy] listening on http://127.0.0.1:${PORT} (upstream: ${UPSTREAM})`)

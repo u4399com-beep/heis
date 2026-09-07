@@ -35,9 +35,11 @@ bash install.sh
 
 # 常用命令:
 #   bash install.sh --no-autofill   # 不自动填充
-#   bash install.sh --update        # 拉取最新并升级(自动备份 DB)
-#   bash install.sh --status        # 查看运行状态(容器/版本/数据大小)
-#   bash install.sh --rollback      # 列出 db 备份并回滚到指定版本
+#   bash install.sh --update        # 拉取最新并升级
+#   bash install.sh --status        # 查看运行状态
+#   bash install.sh --logs          # 查看安装/容器日志
+#   bash install.sh --rollback      # 回滚到上一版本
+#   bash install.sh --reset         # 恢复出厂设置 (删数据, 保留代码)
 #   bash install.sh --uninstall     # 卸载
 #   bash install.sh --help          # 完整帮助
 # 装完访问: http://localhost:3000/ (后台)  ·  http://localhost:3000/?view=home (前台)

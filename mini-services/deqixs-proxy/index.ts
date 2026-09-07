@@ -234,5 +234,5 @@ async function handle(req: Request): Promise<Response> {
 }
 
 // ss-d 实证: Bun.serve 缺省 idleTimeout(~10s) 会杀在途无出字请求 — 本链路两步各 15s 超时, 需放宽
-Bun.serve({ port: PORT, idleTimeout: 120, fetch: (req) => handle(req) })
+Bun.serve({ port: PORT, hostname: '127.0.0.1', idleTimeout: 120, fetch: (req) => handle(req) })
 console.log(`[deqixs-proxy] listening on http://127.0.0.1:${PORT} (upstream: ${UPSTREAM})`)

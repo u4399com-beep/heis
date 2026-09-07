@@ -91,6 +91,8 @@ export class TaskRunner {
 
   /** autoRefresh 开启且任务处于终态时, delayMin 分钟后自动重新采集(jj-e 实时更新) */
   scheduleAutoRefresh(taskId: string, delayMin: number, taskName = '') {
+    // TODO (ae round): when fetchConfig.offPeak is true, defer task start to off-peak hours (23:00-07:00).
+    // Currently offPeak is UI-only; the runner always starts at the scheduled time.
     this.cancelAutoRefresh(taskId)
     const ms = Math.max(0, Math.round(delayMin * 60_000))
     const timer = setTimeout(async () => {
@@ -1148,6 +1150,16 @@ export class TaskRunner {
     }
   }
 }
+
+// ---------- 模块加载即触发一次启动恢复 (Task 12-A P2) ----------
+// 原 stats/route.ts 在 GET 内懒触发 recoverOnBoot: 管理面板未打开时启动恢复永不执行,
+// 服务重启后 running 状态任务长期滞留且 autoRefresh 定时器不重排。改模块加载即触发,
+// runner.ts 首次被任何 admin 路由(stats/books/tasks 各 route)导入即启动恢复;
+// recoverOnBoot 自带 __novelRecoveredAt 单次守卫, 重复触发幂等。
+// 错误改用 console.error 显式记录(原 .catch(()=>{}) 静默吞错导致任务永久标 running 无反馈)。
+void TaskRunner.instance.recoverOnBoot().catch((e: unknown) => {
+  console.error('[runner] recoverOnBoot failed:', (e as Error | undefined)?.message || e)
+})
 
 // ---------- 工具 ----------
 function randInt(min: number, max: number): number {

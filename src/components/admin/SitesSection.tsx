@@ -9,7 +9,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
@@ -22,6 +21,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { ConfirmDialog } from './ConfirmDialog'
+import { AdminField } from './AdminField'
 import {
   Select,
   SelectContent,
@@ -29,7 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Check, Globe, Inbox, Loader2, Pencil, Plus, RefreshCw, Star, Trash2 } from 'lucide-react'
+import { Check, Download, Globe, Inbox, Loader2, Pencil, Plus, RefreshCw, Star, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   BatchActionButton,
@@ -427,6 +427,17 @@ export function SitesSection() {
                         <Pencil className="h-3 w-3" />
                         编辑
                       </Button>
+                      {/* Task 12-A 新功能: 全站书籍 CSV 导出 — 新 tab 打开流式 CSV 下载 */}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 gap-1 px-2 text-xs text-violet-400/80 hover:text-violet-400"
+                        title={`导出「${s.name}」全站书籍为 CSV`}
+                        onClick={() => window.open(`/api/admin/sites/${s.id}/export`, '_blank')}
+                      >
+                        <Download className="h-3 w-3" />
+                        导出 CSV
+                      </Button>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -456,21 +467,18 @@ export function SitesSection() {
           </DialogHeader>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label className="text-xs text-zinc-400">站点名称 *</Label>
+            <AdminField label="站点名称 *">
               <Input className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-zinc-400">域名 *</Label>
+            </AdminField>
+            <AdminField label="域名 *">
               <Input
                 className="h-9 border-zinc-700 bg-zinc-950 font-mono text-xs"
                 placeholder="www.example.com"
                 value={form.domain}
                 onChange={(e) => setForm({ ...form, domain: e.target.value })}
               />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-zinc-400">前台主题</Label>
+            </AdminField>
+            <AdminField label="前台主题">
               <Select value={form.themeId} onValueChange={(v) => setForm({ ...form, themeId: v })}>
                 <SelectTrigger className="h-9 border-zinc-700 bg-zinc-950 text-sm">
                   <SelectValue />
@@ -490,11 +498,8 @@ export function SitesSection() {
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-zinc-400">
-                书库偏移量 <span className="text-zinc-600">不同站点展示不同切片</span>
-              </Label>
+            </AdminField>
+            <AdminField label={<>书库偏移量 <span className="text-zinc-600">不同站点展示不同切片</span></>}>
               <Input
                 type="number"
                 min={0}
@@ -507,32 +512,26 @@ export function SitesSection() {
                   if (clamped !== form.offset) setForm({ ...form, offset: clamped })
                 }}
               />
-            </div>
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label className="text-xs text-zinc-400">SEO 标题 (T)</Label>
+            </AdminField>
+            <AdminField label="SEO 标题 (T)" className="sm:col-span-2">
               <Input className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="默认使用站点名称" />
-            </div>
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label className="text-xs text-zinc-400">SEO 描述 (D)</Label>
+            </AdminField>
+            <AdminField label="SEO 描述 (D)" className="sm:col-span-2">
               <Textarea className="admin-scroll max-h-28 min-h-16 border-zinc-700 bg-zinc-950 text-sm" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-            </div>
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label className="text-xs text-zinc-400">SEO 关键词 (K)</Label>
+            </AdminField>
+            <AdminField label="SEO 关键词 (K)" className="sm:col-span-2">
               <Input className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.keywords} onChange={(e) => setForm({ ...form, keywords: e.target.value })} placeholder="逗号分隔" />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-zinc-400">ICBM 坐标</Label>
+            </AdminField>
+            <AdminField label="ICBM 坐标">
               <Input className="h-9 border-zinc-700 bg-zinc-950 font-mono text-xs" value={form.icbm} onChange={(e) => setForm({ ...form, icbm: e.target.value })} placeholder="35.86166,104.195397" />
-            </div>
+            </AdminField>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs text-zinc-400">geo.region</Label>
+              <AdminField label="geo.region">
                 <Input className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.geoRegion} onChange={(e) => setForm({ ...form, geoRegion: e.target.value })} />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-zinc-400">geo.placename</Label>
+              </AdminField>
+              <AdminField label="geo.placename">
                 <Input className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.geoPlacename} onChange={(e) => setForm({ ...form, geoPlacename: e.target.value })} />
-              </div>
+              </AdminField>
             </div>
             <div className="flex items-center justify-between rounded-md border border-zinc-800 bg-zinc-950/60 px-3 py-2 sm:col-span-1">
               <div>

@@ -10,6 +10,7 @@ import { withGuard, safeJoin, errText } from '../../../_lib/http'
 import { parseBatchBody, payloadString, skipItem, type BatchSkippedItem } from '../../../_lib/batch'
 import { removeCoverIfOrphan } from '../_cover'
 import { promises as fs } from 'fs'
+import { NextResponse } from 'next/server'
 
 const BOOK_STATUSES = ['unknown', 'ongoing', 'completed'] as const
 /** 单批重采上限: 逐本建任务并立即启动, 过大易压垮调度 */
@@ -131,7 +132,11 @@ export async function POST(req: Request) {
         return ok({ affected, skipped })
       }
 
-      // ---------------- 存量繁转简(单批>50拒绝; 书间让出; 零写库检测门; txt定点重写) ----------------
+      // ---------------- 存量繁转简(后台异步 Task 12-A P2): 原同步实现分钟级阻塞请求,
+      // 50 本 × 千章可达分钟级, 期间前端无反馈且易被反向代理/浏览器超时杀。
+      // 改为立即 202 返回 + 后台 IIFE 跑(同 generateBookTxt 模式); 进度无法实时轮询
+      // (无独立 job 表), 但避免请求 hang。重复请求会叠起多个后台任务, 由 T2S_MAX_BOOKS
+      // 单次上限 + SQLite 写串行自然限流。 ----------------
       case 't2s': {
         if (ids.length > T2S_MAX_BOOKS) {
           return fail(`繁转简单次最多 ${T2S_MAX_BOOKS} 本(同步转换耗时较长), 请分批操作`, 400)
@@ -142,111 +147,116 @@ export async function POST(req: Request) {
         })
         const byId = new Map(books.map((b) => [b.id, b]))
 
-        let bookUpdated = 0
-        let chapterUpdated = 0
-        let txtFailed = 0
-
-        for (const id of ids) {
-          const b = byId.get(id)
-          if (!b) {
-            skipped.push(skipItem('书籍不存在(可能已删除)'))
-            continue
-          }
-          try {
-            // 1) 书籍 5 字段: name/author/intro/keywords/latestChapter — 仅变化才 update
-            const data: Record<string, string> = {}
-            for (const k of ['name', 'author', 'intro', 'keywords', 'latestChapter'] as const) {
-              const v = b[k]
-              if (typeof v !== 'string' || !v) continue
-              const cv = t2sText(v)
-              if (typeof cv === 'string' && cv !== v) data[k] = cv
+        // 后台异步执行: 不阻塞响应; 失败仅服务端 console 留痕(无客户端信封回传通道)
+        void (async () => {
+          let bookUpdated = 0
+          let chapterUpdated = 0
+          let txtFailed = 0
+          let skippedCount = 0
+          for (const id of ids) {
+            const b = byId.get(id)
+            if (!b) {
+              skippedCount++
+              continue
             }
-            if (Object.keys(data).length > 0) {
-              await db.book.update({ where: { id }, data })
-              bookUpdated++
-            }
-
-            // 2) 章节: title(t2sText) + content(t2sHtml), 每批 100 章按 idx 顺序游标推进
-            let lastIdx = -1
-            for (;;) {
-              const chapters = await db.chapter.findMany({
-                where: { bookId: id, idx: { gt: lastIdx } },
-                orderBy: { idx: 'asc' },
-                take: T2S_CHAPTER_BATCH,
-                select: { id: true, idx: true, title: true, content: true, storage: true, filePath: true },
-              })
-              if (chapters.length === 0) break
-              lastIdx = chapters[chapters.length - 1].idx
-
-              for (const ch of chapters) {
-                if (ch.storage === 'txt') {
-                  // txt 模式: 正文以文件为准 → readChapterTxt 读原文, 首行 title 其余正文, 定点重写
-                  const full = ch.filePath ? safeJoin(DATA_ROOT, ch.filePath) : null
-                  if (!full || !full.startsWith(NOVELS_DIR)) {
-                    txtFailed++
-                    continue
-                  }
-                  const raw = await readChapterTxt(ch.filePath || '')
-                  if (raw === null) {
-                    txtFailed++
-                    continue
-                  }
-                  const nl = raw.indexOf('\n')
-                  const firstLine = nl === -1 ? raw : raw.slice(0, nl)
-                  const rest = nl === -1 ? '' : raw.slice(nl) // 保留起始换行(标题与正文间空行结构)
-                  const newTitle = t2sText(firstLine)
-                  const newRest = t2sText(rest) // txt 正文为纯文本, 用 t2sText
-                  if (
-                    typeof newTitle !== 'string' ||
-                    typeof newRest !== 'string' ||
-                    (newTitle === firstLine && newRest === rest)
-                  ) {
-                    continue
-                  }
-                  try {
-                    await fs.writeFile(full, `${newTitle}${newRest}`, 'utf-8')
-                  } catch {
-                    txtFailed++
-                    continue
-                  }
-                  const dbTitle = newTitle.trim()
-                  if (dbTitle && dbTitle !== ch.title) {
-                    await db.chapter.update({ where: { id: ch.id }, data: { title: dbTitle } })
-                  }
-                  chapterUpdated++
-                } else {
-                  // db 模式: title → t2sText, content → t2sHtml; wordCount 与单条编辑同口径重算
-                  const newTitle = t2sText(ch.title || '')
-                  const newContent = ch.content ? t2sHtml(ch.content) : ch.content
-                  if (typeof newTitle !== 'string') continue
-                  if (newTitle === ch.title && newContent === ch.content) continue
-                  const data: Record<string, unknown> = { title: newTitle }
-                  if (ch.content && typeof newContent === 'string') {
-                    data.content = newContent
-                    data.wordCount = newContent.replace(/<[^>]+>/g, '').length
-                  }
-                  await db.chapter.update({ where: { id: ch.id }, data })
-                  chapterUpdated++
-                }
+            try {
+              // 1) 书籍 5 字段: name/author/intro/keywords/latestChapter — 仅变化才 update
+              const data: Record<string, string> = {}
+              for (const k of ['name', 'author', 'intro', 'keywords', 'latestChapter'] as const) {
+                const v = b[k]
+                if (typeof v !== 'string' || !v) continue
+                const cv = t2sText(v)
+                if (typeof cv === 'string' && cv !== v) data[k] = cv
               }
-              // 批间让出事件循环, 避免长请求饿死其它并发处理
-              await new Promise((r) => setImmediate(r))
-            }
-          } catch (e: any) {
-            skipped.push(skipItem(`转换失败: ${errText(e)}`, b.name))
-          }
-          // 书间让出: 逐本处理期间让其它请求有机会插队
-          await new Promise((r) => setImmediate(r))
-        }
+              if (Object.keys(data).length > 0) {
+                await db.book.update({ where: { id }, data })
+                bookUpdated++
+              }
 
-        // 零写库检测门: 全程未产生任何 DB/文件写入 → 如实回报 noop, 前端不按成功转换提示
-        return ok({
-          affected: bookUpdated,
-          chapters: chapterUpdated,
-          txtFailed,
-          skipped,
-          noop: bookUpdated + chapterUpdated === 0,
-        })
+              // 2) 章节: title(t2sText) + content(t2sHtml), 每批 100 章按 idx 顺序游标推进
+              let lastIdx = -1
+              for (;;) {
+                const chapters = await db.chapter.findMany({
+                  where: { bookId: id, idx: { gt: lastIdx } },
+                  orderBy: { idx: 'asc' },
+                  take: T2S_CHAPTER_BATCH,
+                  select: { id: true, idx: true, title: true, content: true, storage: true, filePath: true },
+                })
+                if (chapters.length === 0) break
+                lastIdx = chapters[chapters.length - 1].idx
+
+                for (const ch of chapters) {
+                  if (ch.storage === 'txt') {
+                    // txt 模式: 正文以文件为准 → readChapterTxt 读原文, 首行 title 其余正文, 定点重写
+                    const full = ch.filePath ? safeJoin(DATA_ROOT, ch.filePath) : null
+                    if (!full || !full.startsWith(NOVELS_DIR)) {
+                      txtFailed++
+                      continue
+                    }
+                    const raw = await readChapterTxt(ch.filePath || '')
+                    if (raw === null) {
+                      txtFailed++
+                      continue
+                    }
+                    const nl = raw.indexOf('\n')
+                    const firstLine = nl === -1 ? raw : raw.slice(0, nl)
+                    const rest = nl === -1 ? '' : raw.slice(nl) // 保留起始换行(标题与正文间空行结构)
+                    const newTitle = t2sText(firstLine)
+                    const newRest = t2sText(rest) // txt 正文为纯文本, 用 t2sText
+                    if (
+                      typeof newTitle !== 'string' ||
+                      typeof newRest !== 'string' ||
+                      (newTitle === firstLine && newRest === rest)
+                    ) {
+                      continue
+                    }
+                    try {
+                      await fs.writeFile(full, `${newTitle}${newRest}`, 'utf-8')
+                    } catch {
+                      txtFailed++
+                      continue
+                    }
+                    const dbTitle = newTitle.trim()
+                    if (dbTitle && dbTitle !== ch.title) {
+                      await db.chapter.update({ where: { id: ch.id }, data: { title: dbTitle } })
+                    }
+                    chapterUpdated++
+                  } else {
+                    // db 模式: title → t2sText, content → t2sHtml; wordCount 与单条编辑同口径重算
+                    const newTitle = t2sText(ch.title || '')
+                    const newContent = ch.content ? t2sHtml(ch.content) : ch.content
+                    if (typeof newTitle !== 'string') continue
+                    if (newTitle === ch.title && newContent === ch.content) continue
+                    const data: Record<string, unknown> = { title: newTitle }
+                    if (ch.content && typeof newContent === 'string') {
+                      data.content = newContent
+                      data.wordCount = newContent.replace(/<[^>]+>/g, '').length
+                    }
+                    await db.chapter.update({ where: { id: ch.id }, data })
+                    chapterUpdated++
+                  }
+                }
+                // 批间让出事件循环, 避免长任务饿死其它并发处理
+                await new Promise((r) => setImmediate(r))
+              }
+            } catch (e: any) {
+              // 后台失败仅服务端留痕(无法回传信封); errText 消毒不输出内部细节
+              console.error(`[books/batch/t2s] 转换失败《${b.name}》:`, errText(e))
+              skippedCount++
+            }
+            // 书间让出: 逐本处理期间让其它请求有机会插队
+            await new Promise((r) => setImmediate(r))
+          }
+          console.log(
+            `[books/batch/t2s] background done: books=${bookUpdated} chapters=${chapterUpdated} txtFailed=${txtFailed} skipped=${skippedCount}`
+          )
+        })()
+
+        // 立即返回 202(信封契约要求 data 字段存在, 否则 fetchEnvelope 会抛错)
+        return NextResponse.json(
+          { ok: true, data: { message: '已开始转换', count: ids.length } },
+          { status: 202 }
+        )
       }
 
       default:

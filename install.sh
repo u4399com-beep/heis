@@ -30,6 +30,9 @@
 #   --update          git pull --ff-only 后走正常安装流程(升级前自动备份 DB)
 #   --status          打印当前运行状态(容器/版本/数据大小) 后退出, 不安装
 #   --rollback        列出 db 备份, 选一份回滚(停容器→恢复→重启) 后退出
+#   --logs            打印 install.log 尾部 + 容器最近日志 后退出(便于排查/反馈)
+#   --reset           恢复出厂设置: 停容器→删 db/data/备份/install.log/版本标记
+#                     (代码与配置不动, 确认后才执行) 后退出
 #
 # 可配置环境变量:
 #   USE_CN_MIRROR          空=自动探测; 1=强制国内镜像; 0=禁用(全走海外官方源)
@@ -55,10 +58,14 @@ DO_UPDATE="${DO_UPDATE:-0}"
 # STATUS_ONLY / ROLLBACK_ONLY: 1=执行对应只读/恢复子命令后 exit 0, 不进入安装流程
 STATUS_ONLY="${STATUS_ONLY:-0}"
 ROLLBACK_ONLY="${ROLLBACK_ONLY:-0}"
+# LOGS_ONLY: 1=打印 install.log + 容器日志尾部后 exit 0, 不进入安装流程
+LOGS_ONLY="${LOGS_ONLY:-0}"
+# RESET_ONLY: 1=执行恢复出厂设置(删数据/备份/标记, 保留代码)后 exit 0
+RESET_ONLY="${RESET_ONLY:-0}"
 case "${1:-}" in
   --help|-h)
-    # 打印脚本顶部 doc comment 块(2~47 行)作为帮助
-    sed -n '2,47p' "$0"
+    # 打印脚本顶部 doc comment 块(2~49 行)作为帮助
+    sed -n '2,49p' "$0"
     exit 0
     ;;
   --no-rebuild)
@@ -76,11 +83,32 @@ case "${1:-}" in
   --rollback)
     ROLLBACK_ONLY=1
     ;;
+  --logs)
+    LOGS_ONLY=1
+    ;;
+  --reset)
+    RESET_ONLY=1
+    ;;
 esac
 
+# ---------- install.log 轮转(单次保留 current + 1 份, > 1MB 触发) ----------
+# --logs / --reset 等只读/清理子命令不触发轮转(--logs 要读完整 install.log,
+# --reset 即将删 install.log; 轮转它们会破坏语义)
+if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ -f "install.log" ]; then
+  # 跨平台取文件大小字节: Linux 用 stat -c %s, macOS/BSD 用 stat -f %z
+  LOG_SIZE=$(stat -c %s install.log 2>/dev/null || stat -f %z install.log 2>/dev/null || echo 0)
+  if [ "${LOG_SIZE:-0}" -gt 1048576 ]; then
+    mv install.log install.log.1
+  fi
+fi
+
 # ---------- install.log: 全程会话日志(支持/调试用; .gitignore 已含 *.log) ----------
-# --help/--status/--rollback 也 tee 进日志(便于回看; --help 走 sed 早退不经此行无影响)
-exec > >(tee -a install.log) 2>&1
+# --logs/--reset 不 tee 进 install.log: --logs 要读 install.log 不能边读边写;
+# --reset 要删 install.log 不能边删边写; --help 走 sed 早退不经此行无影响
+# --status/--rollback/--update/--uninstall 仍 tee(便于回看; 与既有行为一致)
+if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ]; then
+  exec > >(tee -a install.log) 2>&1
+fi
 
 # ---------- 可配置项(均可用环境变量覆盖) ----------
 REPO_URL="${REPO_URL:-}"            # 克隆仓库地址(不填则用 DEFAULT_REPO_URL)
@@ -207,6 +235,90 @@ if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
   SUDO="sudo"
 fi
 
+# ---------- --logs 子命令: 打印 install.log 尾部 + 容器最近日志, 后退出 ----------
+if [ "$LOGS_ONLY" = "1" ]; then
+  # 关闭 on_error trap: --logs 是只读子命令, 任何失败都不应触发安装失败排查清单
+  trap - EXIT
+  info "heis 日志摘要"
+  info "═══════════════════════════════════════════════"
+  # 1) install.log 尾部 50 行(若存在)
+  if [ -f "install.log" ]; then
+    info "📄 install.log (最近 50 行):"
+    tail -n 50 install.log 2>/dev/null | sed 's/^/  | /' || warn "install.log 读取失败"
+  else
+    info "📄 install.log not found (尚未安装或首次运行)"
+  fi
+  info ""
+  # 2) docker compose logs 尾部 30 行(Docker 不可用则跳过)
+  LOGS_DOCKER=()
+  if ! command -v docker >/dev/null 2>&1; then
+    warn "🐳 Docker 未安装 — 容器日志略过"
+  elif docker info >/dev/null 2>&1; then
+    LOGS_DOCKER=(docker)
+  elif [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+    LOGS_DOCKER=($SUDO docker)
+    warn "🐳 Docker 守护进程需 sudo 访问, 下列命令将以 sudo 执行"
+  else
+    warn "🐳 Docker 守护进程未运行 — 容器日志略过"
+  fi
+  if [ "${#LOGS_DOCKER[@]}" -gt 0 ]; then
+    if "${LOGS_DOCKER[@]}" compose version >/dev/null 2>&1 && [ -f "docker-compose.yml" ]; then
+      info "🐳 docker compose logs (最近 30 行):"
+      "${LOGS_DOCKER[@]}" compose logs --tail 30 2>&1 | tail -n 30 | sed 's/^/  | /' || warn "compose logs 读取失败"
+    else
+      info "🐳 docker logs ${APP_NAME:-novel-system} (最近 30 行):"
+      "${LOGS_DOCKER[@]}" logs --tail 30 "${APP_NAME:-novel-system}" 2>&1 | tail -n 30 | sed 's/^/  | /' || warn "docker logs 读取失败"
+    fi
+  fi
+  info "═══════════════════════════════════════════════"
+  ok "日志打印完成 (exit 0)"
+  exit 0
+fi
+
+# ---------- --reset 子命令: 恢复出厂设置(删数据/备份/标记, 保留代码) ----------
+if [ "$RESET_ONLY" = "1" ]; then
+  if [ ! -f "docker-compose.yml" ]; then
+    trap - EXIT
+    err "未在当前目录找到 docker-compose.yml — 请进入 heis 项目目录后执行: bash install.sh --reset"
+    exit 1
+  fi
+  info "🔄 准备恢复出厂设置..."
+  # 1) 询问用户(非交互模式默认拒绝, 不做任何破坏性动作 — 非交互安全)
+  RESET_PROMPT="确认恢复出厂设置? 这会删除: 数据库(db/custom.db) + 封面/下载(data/) + 备份(db.bak.*) + .heis-installed-version 标记 + install.log。代码与配置不动。[y/N]"
+  if [ "$INTERACTIVE" -ne 1 ]; then
+    warn "非交互模式(管道), 默认不执行: ${RESET_PROMPT}"
+    info "如确需重置: 进入 heis 项目目录后交互执行: bash install.sh --reset"
+    exit 0
+  fi
+  if ! ask_yes_no "${RESET_PROMPT}"; then
+    info "已取消, 未做任何更改"
+    exit 0
+  fi
+  # 2) 停容器(用户确认后; 优先 compose v2, 兼容旧版; Docker 不可用则跳过, 数据照删)
+  RESET_DOCKER=()
+  if command -v docker >/dev/null 2>&1; then
+    if docker info >/dev/null 2>&1; then
+      RESET_DOCKER=(docker)
+    elif [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+      RESET_DOCKER=($SUDO docker)
+    fi
+  fi
+  if [ "${#RESET_DOCKER[@]}" -gt 0 ] && "${RESET_DOCKER[@]}" compose version >/dev/null 2>&1; then
+    info "停止容器 (docker compose down)..."
+    "${RESET_DOCKER[@]}" compose down 2>/dev/null || warn "compose down 失败, 继续(数据将删除)"
+  else
+    warn "Docker / Compose 不可用, 跳过容器停止(数据将直接删除)"
+  fi
+  # 3) 删除数据/备份/标记/日志(代码与配置不动)
+  info "删除数据/备份/标记/日志..."
+  rm -rf db data db.bak.* 2>/dev/null || warn "数据目录删除部分失败, 请手动: rm -rf db data db.bak.*"
+  rm -f .heis-installed-version install.log install.log.1 2>/dev/null || warn "标记/日志删除部分失败"
+  # 关闭 on_error trap: --reset 用户已确认, 任何残留不应触发安装失败排查清单
+  trap - EXIT
+  ok "✅ 已恢复出厂设置, 请运行 \`bash install.sh\` 重新安装"
+  exit 0
+fi
+
 # ---------- --uninstall 子命令(需 helper 与 SUDO 就绪后处理) ----------
 if [ "${1:-}" = "--uninstall" ]; then
   if [ ! -f "docker-compose.yml" ]; then
@@ -251,6 +363,8 @@ if [ "${1:-}" = "--uninstall" ]; then
   else
     info "Docker 镜像已保留"
   fi
+  # 清理升级标记与安装会话日志(彻底卸载: 下次重装视为全新安装, 不残留旧版本号)
+  rm -f .heis-installed-version install.log install.log.1 2>/dev/null || warn "标记/日志清理失败(不影响卸载结果)"
   ok "卸载完成。如需重装: bash install.sh"
   exit 0
 fi
@@ -1133,14 +1247,14 @@ if [ -f ".heis-installed-version" ]; then
   fi
 fi
 
-info "开始构建镜像并启动(首次构建需下载依赖, 约 3~10 分钟; 重复执行会利用缓存加速)..."
+info "开始构建镜像 (约 3-8 分钟, 取决于网络与机器)..."
 if [ "$REBUILD" = "1" ]; then
   "${COMPOSE[@]}" up -d --build
 else
   info "REBUILD=0(或 --no-rebuild), 仅 docker compose up -d(不重建镜像)"
   "${COMPOSE[@]}" up -d
 fi
-ok "容器已启动"
+ok "构建完成, 启动容器..."
 
 # 升级成功后记录当前版本到 .heis-installed-version(便于下次升级时打印 diff)
 echo "$UPGRADE_HEAD" > .heis-installed-version 2>/dev/null || warn "无法写入 .heis-installed-version(不影响部署)"
@@ -1148,7 +1262,7 @@ echo "$UPGRADE_HEAD" > .heis-installed-version 2>/dev/null || warn "无法写入
 # ============================================================
 # 步骤 5: 等待健康检查通过
 # ============================================================
-info "等待服务健康检查通过(最长 ${WAIT_TIMEOUT} 秒)..."
+info "等待健康检查通过 (最长 5 分钟)..."
 ELAPSED=0
 STATUS="starting"
 CONTAINER_STATE="starting"
@@ -1187,7 +1301,7 @@ if [ "$AUTO_FILL" = "1" ]; then
   info "自动填充已开启(站点: ${AUTO_FILL_RULES})"
   info "服务就绪后会自动导入采集规则、创建「自动填充·」任务并开跑, 稍等其引导日志..."
   sleep 10
-  AF_LOGS="$("${DOCKER[@]}" logs --since 10m "$APP_NAME" 2>&1 | grep -F '[自动填充]' || true)"
+  AF_LOGS="$("${DOCKER[@]}" logs --since 30m "$APP_NAME" 2>&1 | grep -F '[自动填充]' || true)"
   if [ -n "$AF_LOGS" ]; then
     info "自动填充引导日志(最近 15 条):"
     printf '%s\n' "$AF_LOGS" | tail -n 15 | sed 's/^/  | /'
@@ -1227,6 +1341,10 @@ fi
 info "数据都在宿主机当前目录: ./db (数据库) 与 ./data (采集产物), 备份 = 拷贝目录"
 info "常用命令: docker compose logs -f | docker compose ps | docker compose down"
 info "更多说明(升级/备份/改端口/常见问题)见项目内 DEPLOY.md"
+echo ""
+echo "═══════════════════════════════════════════════"
+ok "✅ 安装成功!"
+echo "═══════════════════════════════════════════════"
 # 版本与构建时间(便于 issue 反馈)
 GIT_HEAD=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE=$(date '+%Y-%m-%d %H:%M:%S')

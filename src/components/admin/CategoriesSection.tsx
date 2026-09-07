@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Dialog,
   DialogContent,
@@ -28,6 +27,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { ConfirmDialog } from './ConfirmDialog'
+import { AdminField } from './AdminField'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Skeleton } from '@/components/ui/skeleton'
 import { FolderTree, Inbox, Loader2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
@@ -297,8 +297,7 @@ export function CategoriesSection() {
             <DialogTitle className="text-base text-zinc-100">{editing ? '编辑分类' : '新建分类'}</DialogTitle>
             <DialogDescription className="text-xs text-zinc-500">分类名称全局唯一</DialogDescription>
           </DialogHeader>
-          <div className="space-y-1.5">
-            <Label htmlFor="create-category-name" className="text-xs text-zinc-400">名称 *</Label>
+          <AdminField label="名称 *" htmlFor="create-category-name">
             <Input
               id="create-category-name"
               className="h-9 border-zinc-700 bg-zinc-950 text-sm"
@@ -307,7 +306,7 @@ export function CategoriesSection() {
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && !saving && save()}
             />
-          </div>
+          </AdminField>
           <DialogFooter>
             <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent text-zinc-300 hover:bg-zinc-800" onClick={() => setDialogOpen(false)}>
               取消

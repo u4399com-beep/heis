@@ -6,6 +6,41 @@ import { createReadStream, promises as fsp } from 'fs'
 import { Readable } from 'stream'
 import { withGuard, str, safeJoin } from '../../_lib/http'
 
+// ---------- 简易内存限流 (Task 12-A P2): 防 IP 滥用反复下载最大书耗尽带宽 ----------
+// 无 Redis, 进程内 Map: 每书每 IP 10 分钟窗口内最多 5 次。重启归零(可接受: 仅防短时滥用)。
+// 老条目懒清理 + 偶发主动扫, 防无界增长。
+const RATE_LIMIT_MAX = 5
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000 // 10 分钟
+const RATE_LIMIT_EVICT_THRESHOLD = 5000 // 条目数触发主动扫
+const rateMap = new Map<string, { count: number; lastReset: number }>()
+
+function rateLimitCheck(key: string): boolean {
+  const now = Date.now()
+  // 主动扫: Map 过大时清理过期项(2× 窗口外视为冷数据)
+  if (rateMap.size > RATE_LIMIT_EVICT_THRESHOLD) {
+    for (const [k, e] of rateMap) {
+      if (now - e.lastReset > RATE_LIMIT_WINDOW_MS * 2) rateMap.delete(k)
+    }
+  }
+  const entry = rateMap.get(key)
+  if (!entry || now - entry.lastReset > RATE_LIMIT_WINDOW_MS) {
+    rateMap.set(key, { count: 1, lastReset: now })
+    return true
+  }
+  entry.count++
+  return entry.count <= RATE_LIMIT_MAX
+}
+
+function clientIpOf(req: Request): string {
+  // x-forwarded-for 首段(Caddy 已注入真实客户端 IP); 缺失回退 'unknown'(同 IP 共享限额)
+  const xff = req.headers.get('x-forwarded-for')
+  if (xff) {
+    const first = xff.split(',')[0]?.trim()
+    if (first) return first
+  }
+  return 'unknown'
+}
+
 /** RFC5987: UTF-8 文件名用 filename*=UTF-8'' 传输, 另附 ASCII 回退 */
 function contentDisposition(name: string): string {
   const encoded = encodeURIComponent(name).replace(/['()]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
@@ -36,6 +71,12 @@ export async function GET(req: Request) {
     const full = safeJoin(DATA_ROOT, job.filePath)
     if (!full || !full.startsWith(DOWNLOADS_DIR)) {
       return fail('文件路径非法', 400)
+    }
+
+    // 限流检查(Task 12-A P2): 每书每 IP 10 分钟内最多 5 次下载, 防滥用耗带宽
+    const rlKey = `${job.bookId}:${clientIpOf(req)}`
+    if (!rateLimitCheck(rlKey)) {
+      return fail('下载过于频繁, 请稍后再试', 429)
     }
 
     let stat

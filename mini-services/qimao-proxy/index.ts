@@ -270,5 +270,5 @@ async function handle(req: Request): Promise<Response> {
 }
 
 // ss-d 实证: Bun.serve 缺省 idleTimeout(~10s) 会杀在途无出字请求 — /health 探针与上游超时 15s×2, 需放宽
-Bun.serve({ port: PORT, idleTimeout: 120, fetch: (req) => handle(req) })
+Bun.serve({ port: PORT, hostname: '127.0.0.1', idleTimeout: 120, fetch: (req) => handle(req) })
 console.log(`[qimao-proxy] listening on http://127.0.0.1:${PORT} (upstream: ${API_BC} / ${API_KS})`)

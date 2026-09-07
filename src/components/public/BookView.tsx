@@ -347,7 +347,8 @@ export function BookView({ bookId, tocPage }: { bookId?: string; tocPage: number
     <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
       {loading || !book ? (
         <div className="space-y-6">
-          <div className="flex gap-6">
+          {/* 信息骨架: 移动端封面/信息上下排, sm 起左右排 —— 与真实信息区 flex-col sm:flex-row 对齐避免布局抖动 */}
+          <div className="flex flex-col gap-5 sm:flex-row sm:gap-7">
             <Sk className={`${coverW} aspect-[3/4] shrink-0`} />
             <div className="flex-1 space-y-3 py-2">
               <Sk className="h-8 w-2/3" />

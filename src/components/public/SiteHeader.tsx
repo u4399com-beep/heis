@@ -97,7 +97,7 @@ function CategoryNav({ cats, loading }: { cats: CategoryItem[]; loading: boolean
       <button
         type="button"
         onClick={() => navigate({ view: 'home' })}
-        className="shrink-0 rounded-full px-3 py-1 text-sm transition-opacity hover:opacity-80"
+        className="inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3 py-1.5 text-sm transition-opacity hover:opacity-80"
         style={{ color: v.primary, background: withAlpha(v.primary, theme.dark ? 0.16 : 0.08) }}
       >
         全部
@@ -107,7 +107,7 @@ function CategoryNav({ cats, loading }: { cats: CategoryItem[]; loading: boolean
           key={c.id}
           type="button"
           onClick={() => navigate({ view: 'category', cat: c.id })}
-          className="shrink-0 rounded-full px-3 py-1 text-sm transition-colors hover:opacity-80"
+          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3 py-1.5 text-sm transition-colors hover:opacity-80"
           style={{ color: v.text }}
         >
           {c.name}

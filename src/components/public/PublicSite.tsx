@@ -25,6 +25,7 @@ import { SearchView } from './SearchView'
 import { KeywordView } from './KeywordView'
 import { CategoryView } from './CategoryView'
 import { Sk } from './bits'
+import { ThemeAccentPicker, isValidHex, ACCENT_STORAGE_KEY } from './ThemeAccentPicker'
 import type { SiteInfo } from './types'
 
 export type { ViewParams, PublicView } from './ctx'
@@ -65,6 +66,28 @@ export default function PublicSite({
     }
     return null
   })
+  // 用户主题强调色覆盖(localStorage `heis:theme-accent`): 仅在浏览器侧读取, SSR 无 hydration 冲突。
+  // 当非空且为合法 #rrggbb 时, 覆盖 theme.vars.primary (theme.accent 同步用 withAlpha 派生处不变,
+  // 此处只覆盖 primary 一项以避免渐变 / 边框 / 阴影全面变色干扰阅读层级)
+  const [accentOverride, setAccentOverride] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null
+    try {
+      const a = window.localStorage.getItem(ACCENT_STORAGE_KEY)
+      return isValidHex(a) ? a : null
+    } catch {
+      return null
+    }
+  })
+  const handlePickAccent = useCallback((color: string | null) => {
+    setAccentOverride(color)
+    if (typeof window === 'undefined') return
+    try {
+      if (color) window.localStorage.setItem(ACCENT_STORAGE_KEY, color)
+      else window.localStorage.removeItem(ACCENT_STORAGE_KEY)
+    } catch {
+      /* 隐私模式 / 配额满 → 静默 */
+    }
+  }, [])
 
   // 挂载：加载站点列表并选定站点
   useEffect(() => {
@@ -128,7 +151,16 @@ export default function PublicSite({
 
   const site = useMemo(() => sites.find((s) => s.id === siteId) || null, [sites, siteId])
   // 主题解析: 预览覆盖(?theme=)优先于站点自身主题; getTheme 对非法 id 自带回退
-  const theme = useMemo(() => getTheme(themeOverride || site?.themeId), [themeOverride, site?.themeId])
+  // 强调色覆盖(accentOverride): 仅覆盖 vars.primary 一项, 其余 vars 保留主题自身配色,
+  // 避免渐变 / 阴影 / 边框连锁变色干扰阅读层级 (用户可经 ThemeAccentPicker 重置回 null)
+  const theme = useMemo(() => {
+    const base = getTheme(themeOverride || site?.themeId)
+    if (!accentOverride) return base
+    return {
+      ...base,
+      vars: { ...base.vars, primary: accentOverride },
+    }
+  }, [themeOverride, site?.themeId, accentOverride])
 
   const ctxValue: PublicCtxValue | null = useMemo(
     () =>
@@ -259,6 +291,9 @@ export default function PublicSite({
             预览主题：{theme.name}
           </div>
         )}
+
+        {/* 主题强调色选择器: 右下角浮动按钮 + Popover 色板; 仅在站点就绪后渲染(避免加载壳阶段错位) */}
+        <ThemeAccentPicker accent={accentOverride} onPick={handlePickAccent} />
       </div>
     </PublicProvider>
   )
