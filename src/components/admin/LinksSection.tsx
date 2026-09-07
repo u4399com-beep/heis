@@ -39,6 +39,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { AdminField } from './AdminField'
 import { Link2, Inbox, Loader2, Pencil, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { createLinkSchema, firstZodError } from '@/lib/validation'
 import { api, safeJsonParse } from './helpers'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -195,9 +196,14 @@ export function LinksSection() {
   }
 
   const save = async () => {
+    // zod 预检: name 长度 + url 形式 (允许裸域名, 保存前补 https)
+    const result = createLinkSchema.safeParse(form)
+    const err = firstZodError(result)
+    if (err) {
+      toast.error(err)
+      return
+    }
     const name = form.name.trim()
-    if (!name) return toast.error('名称必填')
-    if (name.length > 60) return toast.error('名称需在 60 字以内')
     const url = validateUrlLocal(form.url)
     if (!url) return toast.error('链接地址非法(仅支持 http/https)')
     const logo = validateLogoLocal(form.logo)

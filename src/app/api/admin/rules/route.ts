@@ -24,9 +24,26 @@ function regexGate(v: unknown): string | null {
   return `规则配置存在非法/危险正则, 已拒绝保存: ${issues.map((i) => `${i.field} ${i.reason}`).join('; ')}`
 }
 
-export async function GET() {
+// 19-A: 列表精简 select — 单条 config 可达 200KB, 100 条规则未精简前响应体可达 20MB。
+// 列表展示仅用 id/name/description/enabled/createdAt/updatedAt; 复制/导出等需要完整 config
+// 的场景显式带 ?full=1 拉全量(或调用 GET /api/admin/rules/[id])。
+const RULE_LIST_SELECT = {
+  id: true,
+  name: true,
+  description: true,
+  enabled: true,
+  createdAt: true,
+  updatedAt: true,
+} as const
+
+export async function GET(req: Request) {
   return withGuard(async () => {
-    const rules = await db.rule.findMany({ orderBy: { updatedAt: 'desc' } })
+    const url = new URL(req.url)
+    // ?full=1 显式 opt-in 拉取完整规则(含 config), 默认列表精简不含 config
+    const full = url.searchParams.get('full') === '1'
+    const rules = full
+      ? await db.rule.findMany({ orderBy: { updatedAt: 'desc' } })
+      : await db.rule.findMany({ orderBy: { updatedAt: 'desc' }, select: RULE_LIST_SELECT })
     return ok(rules)
   })
 }

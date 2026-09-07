@@ -65,6 +65,11 @@ model Book {
   @@index([wordCount])
   // 5-A: runner.ts findFirst({ where: { OR: [{ sourceUrl }, { name, author }] } }) 每本书采集开头跑, 加索引避全表扫
   @@index([sourceUrl])
+  // 19-A: public/search/route.ts LIKE 'foo%' 可用前缀索引(name/author); intro/keywords 全通配 LIKE 不加
+  @@index([name])
+  @@index([author])
+  // 19-A: public/books & admin/books 按 status 过滤
+  @@index([status])
 }
 
 // ==================== 章节 ====================

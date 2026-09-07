@@ -29,7 +29,11 @@
 #   --no-autofill     等价 AUTO_FILL=0, 不自动导入规则/任务
 #   --update          git pull --ff-only 后走正常安装流程(升级前自动备份 DB)
 #   --status          打印当前运行状态(容器/版本/数据大小) 后退出, 不安装
+#   --backup          手动备份 db + data → db.bak.<ts> 与 data.bak.<ts> (保留最近 5 份) 后退出
+#   --restore         列出 db 备份, 选一份恢复(停容器→安全网备份→覆盖 db→匹配时间戳的 data) 后退出
+#                     非交互模式默认选最新备份; 不自动启动容器, 提示用户运行 `bash install.sh --no-rebuild`
 #   --rollback        列出 db 备份, 选一份回滚(停容器→恢复→重启) 后退出
+#                     与 --restore 类似, 但默认即最新且自动重启容器; 两者均保留以兼容旧用法
 #   --logs            打印 install.log 尾部 + 容器最近日志 后退出(便于排查/反馈)
 #   --reset           恢复出厂设置: 停容器→删 db/data/备份/install.log/版本标记
 #                     (代码与配置不动, 确认后才执行) 后退出
@@ -58,14 +62,17 @@ DO_UPDATE="${DO_UPDATE:-0}"
 # STATUS_ONLY / ROLLBACK_ONLY: 1=执行对应只读/恢复子命令后 exit 0, 不进入安装流程
 STATUS_ONLY="${STATUS_ONLY:-0}"
 ROLLBACK_ONLY="${ROLLBACK_ONLY:-0}"
+# BACKUP_ONLY / RESTORE_ONLY: 1=执行手动备份/恢复子命令后 exit 0, 不进入安装流程
+BACKUP_ONLY="${BACKUP_ONLY:-0}"
+RESTORE_ONLY="${RESTORE_ONLY:-0}"
 # LOGS_ONLY: 1=打印 install.log + 容器日志尾部后 exit 0, 不进入安装流程
 LOGS_ONLY="${LOGS_ONLY:-0}"
 # RESET_ONLY: 1=执行恢复出厂设置(删数据/备份/标记, 保留代码)后 exit 0
 RESET_ONLY="${RESET_ONLY:-0}"
 case "${1:-}" in
   --help|-h)
-    # 打印脚本顶部 doc comment 块(2~49 行)作为帮助
-    sed -n '2,49p' "$0"
+    # 打印脚本顶部 doc comment 块(2~54 行, 含子命令与环境变量说明)作为帮助
+    sed -n '2,54p' "$0"
     exit 0
     ;;
   --no-rebuild)
@@ -79,6 +86,12 @@ case "${1:-}" in
     ;;
   --status)
     STATUS_ONLY=1
+    ;;
+  --backup)
+    BACKUP_ONLY=1
+    ;;
+  --restore)
+    RESTORE_ONLY=1
     ;;
   --rollback)
     ROLLBACK_ONLY=1
@@ -707,6 +720,195 @@ if [ "$ROLLBACK_ONLY" = "1" ]; then
   fi
 
   ok "✅ 已回滚到 ${CHOSEN} (数据库已恢复, 容器已重启)"
+  exit 0
+fi
+
+# ---------- --backup: 手动备份 db + data, 保留最近 5 份, 后退出 ----------
+# 与升级前自动备份不同: --backup 是显式手动备份, 同时备份 data/ (自动备份仅 db/);
+# 备份命名 db.bak.<ts> 与 data.bak.<ts> (同时间戳, 便于 --restore 配对恢复);
+# 保留策略: db/data 各保留最近 5 份(降序后 tail -n +6 删除), 比自动备份(3 份)更宽松。
+if [ "$BACKUP_ONLY" = "1" ]; then
+  info "🔄 手动备份 db + data ..."
+  # 停容器(Docker 不可用则跳过, 仅做文件备份)
+  BACKUP_DOCKER=()
+  if command -v docker >/dev/null 2>&1; then
+    if docker info >/dev/null 2>&1; then
+      BACKUP_DOCKER=(docker)
+    elif [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+      BACKUP_DOCKER=($SUDO docker)
+    fi
+  fi
+  if [ "${#BACKUP_DOCKER[@]}" -gt 0 ] && "${BACKUP_DOCKER[@]}" compose version >/dev/null 2>&1; then
+    info "停止容器 (docker compose down, 确保 SQLite 落盘一致)..."
+    "${BACKUP_DOCKER[@]}" compose down 2>/dev/null || warn "compose down 失败, 继续备份(数据仍在)"
+  else
+    warn "Docker / Compose 不可用, 跳过容器停止(仅做文件备份)"
+  fi
+
+  BACKUP_TS=$(date +%F-%H%M%S)
+  DB_BAK="db.bak.${BACKUP_TS}"
+  DATA_BAK="data.bak.${BACKUP_TS}"
+
+  # 备份 db(目录不存在 → warn, 不阻断 — 容许空库首次备份)
+  if [ -d "db" ]; then
+    info "备份 db → ${DB_BAK}"
+    if cp -r db "$DB_BAK"; then
+      ok "db 备份完成: ${DB_BAK}"
+    else
+      trap - EXIT
+      err "db 备份失败 (cp -r db ${DB_BAK})"
+      exit 1
+    fi
+  else
+    warn "db 目录不存在(尚未初始化数据库), 跳过 db 备份"
+  fi
+
+  # 备份 data(目录不存在 → 提示, 不阻断)
+  DATA_BAK_MADE=""
+  if [ -d "data" ]; then
+    info "备份 data → ${DATA_BAK}"
+    if cp -r data "$DATA_BAK"; then
+      ok "data 备份完成: ${DATA_BAK}"
+      DATA_BAK_MADE=1
+    else
+      warn "data 备份失败 (cp -r data ${DATA_BAK}); db 备份不受影响"
+    fi
+  else
+    info "data 目录不存在(尚无封面/下载产物), 跳过 data 备份"
+  fi
+
+  # 清理旧备份: db 与 data 各保留最近 5 份(按目录名降序后 tail -n +6 删除)
+  info "清理旧备份(保留最近 5 份)..."
+  prune_backups() { # prune_backups <glob> <kind>
+    local glob="$1" kind="$2" old_list old
+    old_list=$(ls -d $glob 2>/dev/null | sort -r | tail -n +6 || true)
+    if [ -n "$old_list" ]; then
+      while IFS= read -r old; do
+        [ -n "$old" ] && rm -rf "$old" && info "  ${kind} 已删除: ${old}"
+      done <<< "$old_list"
+    fi
+  }
+  prune_backups "db.bak.*"   "db"
+  prune_backups "data.bak.*" "data"
+
+  trap - EXIT
+  if [ -n "$DATA_BAK_MADE" ]; then
+    ok "✅ 已备份到 ${DB_BAK} 和 ${DATA_BAK}"
+  elif [ -d "db" ]; then
+    ok "✅ 已备份到 ${DB_BAK} (无 data 目录, 仅备份 db)"
+  else
+    ok "✅ 备份完成 (无 db/data 目录, 仅清理了旧备份)"
+  fi
+  exit 0
+fi
+
+# ---------- --restore: 从备份恢复 db + data, 后退出 ----------
+# 与 --rollback 区别: --restore 同时恢复匹配时间戳的 data 备份, 不自动启动容器;
+# --rollback 仅恢复 db 且自动重启容器(默认即最新备份); 两者均保留以兼容旧用法。
+if [ "$RESTORE_ONLY" = "1" ]; then
+  # 收集备份(按目录名降序, 即时间最新在前)
+  RESTORE_LIST=$(ls -1d db.bak.* 2>/dev/null | sort -r || true)
+  if [ -z "$RESTORE_LIST" ]; then
+    trap - EXIT
+    err "未找到 db 备份 (db.bak.* 目录) — 无法恢复"
+    err "  备份在每次升级时自动生成(NO_BACKUP=0 默认); 也可用 bash install.sh --backup 手动备份"
+    exit 1
+  fi
+
+  info "可用备份(按时间降序):"
+  RESTORE_ARRAY=()
+  i=0
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    i=$((i + 1))
+    RESTORE_ARRAY+=("$line")
+    # 标记是否同时间戳的 data 备份存在(便于用户挑选)
+    _ts="${line#db.bak.}"
+    if [ -d "data.bak.${_ts}" ]; then
+      info "  ${i}) ${line}  (含 data 备份 data.bak.${_ts})"
+    else
+      info "  ${i}) ${line}"
+    fi
+  done <<< "$RESTORE_LIST"
+
+  # 询问用户选一份(回车默认 = 最新即 1)
+  PICK=""
+  if [ "$INTERACTIVE" -eq 1 ]; then
+    read -r -p "$(printf '%s' "${C_Y}[询问]${C_0} 选择要恢复的备份编号 (回车=最新即 1): ")" PICK || PICK="1"
+  else
+    warn "非交互模式, 自动选择最新备份"
+    PICK="1"
+  fi
+  # 校验编号(空 → 1, 非数字/越界 → 报错)
+  if [ -z "$PICK" ]; then
+    PICK="1"
+  elif ! [[ "$PICK" =~ ^[0-9]+$ ]] || [ "$PICK" -lt 1 ] || [ "$PICK" -gt "${#RESTORE_ARRAY[@]}" ]; then
+    trap - EXIT
+    err "无效编号: ${PICK} (可选 1~${#RESTORE_ARRAY[@]})"
+    exit 1
+  fi
+  CHOSEN="${RESTORE_ARRAY[$((PICK - 1))]}"
+  info "将恢复: ${CHOSEN}"
+
+  # 停容器(Docker 不可用则跳过)
+  RESTORE_DOCKER=()
+  if command -v docker >/dev/null 2>&1; then
+    if docker info >/dev/null 2>&1; then
+      RESTORE_DOCKER=(docker)
+    elif [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+      RESTORE_DOCKER=($SUDO docker)
+    fi
+  fi
+  if [ "${#RESTORE_DOCKER[@]}" -gt 0 ] && "${RESTORE_DOCKER[@]}" compose version >/dev/null 2>&1; then
+    info "停止容器..."
+    "${RESTORE_DOCKER[@]}" compose down 2>/dev/null || warn "compose down 失败, 继续(将仅恢复文件)"
+  else
+    warn "Docker / Compose 不可用, 跳过容器停止(仅恢复文件)"
+  fi
+
+  # 安全网备份当前 db(万一恢复出错可从安全网再恢复)
+  if [ -d "db" ]; then
+    SAFETY="db.bak.pre-restore.$(date +%F-%H%M%S)"
+    info "先备份当前 db → ${SAFETY} (恢复前的安全网)"
+    cp -r db "$SAFETY" || warn "安全网备份失败, 继续恢复(请确认当前 db 可丢弃)"
+  fi
+
+  # 恢复 db
+  info "恢复 db 从 ${CHOSEN} ..."
+  if ! rm -rf db || ! cp -r "$CHOSEN" db; then
+    trap - EXIT
+    err "恢复失败 — rm/cp 命令异常。当前 db 可能已被删除"
+    err "  可手动从 ${CHOSEN} 复制回去: cp -r ${CHOSEN} db"
+    exit 1
+  fi
+  if [ ! -d "db" ]; then
+    trap - EXIT
+    err "恢复失败 — db 目录缺失"
+    err "  可手动: cp -r ${CHOSEN} db"
+    exit 1
+  fi
+  ok "db 已恢复"
+
+  # 同时恢复匹配时间戳的 data 备份(若存在)
+  # 从 db 备份名 db.bak.<ts> 推导 data 备份名 data.bak.<ts>
+  TS_SUFFIX="${CHOSEN#db.bak.}"
+  DATA_CHOSEN="data.bak.${TS_SUFFIX}"
+  if [ -d "$DATA_CHOSEN" ]; then
+    info "发现匹配的 data 备份: ${DATA_CHOSEN}, 同时恢复..."
+    if [ -d "data" ]; then
+      rm -rf data || warn "rm -rf data 失败, 继续覆盖"
+    fi
+    if cp -r "$DATA_CHOSEN" data; then
+      ok "data 已恢复: ${DATA_CHOSEN}"
+    else
+      warn "data 恢复失败 (db 已恢复, 不影响主流程)"
+    fi
+  else
+    info "未发现匹配时间戳的 data 备份(${DATA_CHOSEN}), 跳过 data 恢复"
+  fi
+
+  trap - EXIT
+  ok "✅ 已从 ${CHOSEN} 恢复, 启动容器: bash install.sh --no-rebuild"
   exit 0
 fi
 

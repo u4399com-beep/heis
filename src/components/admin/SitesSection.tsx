@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/select'
 import { Check, Download, Globe, Inbox, Loader2, Pencil, Plus, RefreshCw, Star, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { createSiteSchema, firstZodError } from '@/lib/validation'
 import {
   BatchActionButton,
   BatchBar,
@@ -144,8 +145,13 @@ export function SitesSection() {
   }
 
   const save = async () => {
-    if (!form.name.trim()) return toast.error('站点名称必填')
-    if (!form.domain.trim()) return toast.error('域名必填')
+    // zod 预检: name/domain 必填 + 域名正则 + ICBM 坐标格式 + 各字段长度上限
+    const result = createSiteSchema.safeParse(form)
+    const err = firstZodError(result)
+    if (err) {
+      toast.error(err)
+      return
+    }
     setSaving(true)
     try {
       const body = { ...form, domain: form.domain.trim().toLowerCase() }

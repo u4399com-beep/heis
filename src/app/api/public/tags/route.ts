@@ -21,13 +21,16 @@ function shuffle<T>(arr: readonly T[]): T[] {
 export async function GET(req: Request) {
   return withGuard(async () => {
     const url = new URL(req.url)
-    // 返回条数钳制 1~120(缺省 24), 防止超大 n 拖垮响应
-    const n = clampInt(url.searchParams.get('n'), 24, 1, 120)
+    // 19-A: 返回条数钳制 1~5000(缺省 500); 前台发 ?n=120 时返回 120 个, 大池场景可拉更多
+    const n = clampInt(url.searchParams.get('n'), 500, 1, 5000)
 
     // distinct 词池: 同一词挂在多本书时取最大 hits, 按热度降序截 400
+    // 19-A: groupBy 加 orderBy + take: 1000 限制 DB 侧返回(此前无 take, 10 万独立 tag 全量返回并在 JS 排序)
     const grouped = await db.bookTag.groupBy({
       by: ['tag'],
       _max: { hits: true },
+      orderBy: { _max: { hits: 'desc' } },
+      take: 1000,
     })
     const pool = grouped
       .map((g) => ({ tag: g.tag, hits: g._max.hits ?? 0 }))

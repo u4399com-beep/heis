@@ -68,6 +68,84 @@ const CIRCUIT_ERROR_LIMIT = 20
  *  而非连败降额链; 403/验证码等其余特征维持既有降额链不变 */
 const RATE_LIMIT_HINT_RE = /429|rate[ _-]?limit|too many requests/i
 
+// ---------- 智能调度 off-peak (Task 18-A) ----------
+// Task 13-A 在 TaskDialog 加了「仅夜间运行 (23:00-07:00)」UI 开关, 持久化到 task.fetchConfig
+// JSON 的 offPeak 布尔字段。runner 之前一直 TODO 未消费 —— 这里补上:
+//   - parseOffPeakConfig: 解析 fetchConfig JSON, 容忍脏/空/缺字段, 返回带默认值的结构
+//   - computeOffPeakDelayMs: 计算下一次自动刷新应等待的毫秒数 (跨午夜区间正确处理)
+interface OffPeakConfig {
+  offPeak: boolean
+  offPeakStart: number
+  offPeakEnd: number
+}
+
+const DEFAULT_OFF_PEAK_START = 23
+const DEFAULT_OFF_PEAK_END = 7
+
+/** 从 task.fetchConfig JSON 字符串解析 off-peak 配置 (容错: 脏 JSON/缺字段/类型错一律回退默认) */
+function parseOffPeakConfig(fetchConfig: string | null | undefined): OffPeakConfig {
+  const fallback: OffPeakConfig = { offPeak: false, offPeakStart: DEFAULT_OFF_PEAK_START, offPeakEnd: DEFAULT_OFF_PEAK_END }
+  if (!fetchConfig) return fallback
+  try {
+    const obj = JSON.parse(fetchConfig) as Record<string, unknown>
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return fallback
+    const start = typeof obj.offPeakStart === 'number' && Number.isFinite(obj.offPeakStart) && obj.offPeakStart >= 0 && obj.offPeakStart < 24
+      ? Math.floor(obj.offPeakStart)
+      : DEFAULT_OFF_PEAK_START
+    const end = typeof obj.offPeakEnd === 'number' && Number.isFinite(obj.offPeakEnd) && obj.offPeakEnd >= 0 && obj.offPeakEnd < 24
+      ? Math.floor(obj.offPeakEnd)
+      : DEFAULT_OFF_PEAK_END
+    return { offPeak: obj.offPeak === true, offPeakStart: start, offPeakEnd: end }
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * 智能调度 off-peak 延迟计算 (Task 18-A):
+ * 解析当前小时是否落在 [offPeakStart, offPeakEnd) 区间内, 命中即返回 defaultDelayMs (按原计划
+ * delayMin 分钟后刷新); 未命中即返回到下一个 offPeakStart 时刻的毫秒数 (推迟到夜间再跑)。
+ *
+ * 跨午夜区间 (offPeakStart > offPeakEnd, 如 23-7):
+ *   - currentHour >= offPeakStart (e.g. 23): 命中 (前半夜) → defaultDelayMs
+ *   - currentHour <  offPeakEnd   (e.g. 3):  命中 (后半夜) → defaultDelayMs
+ *   - offPeakEnd <= currentHour < offPeakStart (e.g. 14): 未命中 → 等到今日 offPeakStart
+ *
+ * 不跨午夜区间 (offPeakStart < offPeakEnd, 如 10-18):
+ *   - currentHour ∈ [start, end): 命中 → defaultDelayMs
+ *   - currentHour < start: 未命中 → 等到今日 start
+ *   - currentHour >= end: 未命中 → 等到明日 start
+ *
+ * 区间零长度 (start === end): 视为未启用 → 永远返回 defaultDelayMs (无意义区间不阻塞)
+ */
+function computeOffPeakDelayMs(
+  currentHour: number,
+  offPeakStart: number,
+  offPeakEnd: number,
+  defaultDelayMs: number,
+  now: Date = new Date(),
+): number {
+  // 跨午夜区间命中条件: hour >= start OR hour < end
+  if (offPeakStart > offPeakEnd) {
+    if (currentHour >= offPeakStart || currentHour < offPeakEnd) return defaultDelayMs
+  } else if (offPeakStart < offPeakEnd) {
+    if (currentHour >= offPeakStart && currentHour < offPeakEnd) return defaultDelayMs
+  } else {
+    // start === end: 零长度区间, 视为禁用 → 永远返回 defaultDelayMs
+    return defaultDelayMs
+  }
+  // 区间外: 计算到下一个 offPeakStart 时刻
+  const next = new Date(now)
+  next.setHours(offPeakStart, 0, 0, 0)
+  // 不跨午夜形态下, 若今日 start 已过 (currentHour >= start), 推到明天
+  if (offPeakStart < offPeakEnd && currentHour >= offPeakStart) {
+    next.setDate(next.getDate() + 1)
+  }
+  // 跨午夜形态走到这里必然 currentHour < offPeakStart (前分支已 return), 今日 start 仍在未来, 不需 +1
+  const ms = next.getTime() - now.getTime()
+  return Math.max(0, ms)
+}
+
 // ---------- 全局单例 ----------
 const globalForRunner = globalThis as unknown as { __novelTaskRunner?: TaskRunner }
 
@@ -89,12 +167,32 @@ export class TaskRunner {
     return globalForRunner.__novelTaskRunner
   }
 
-  /** autoRefresh 开启且任务处于终态时, delayMin 分钟后自动重新采集(jj-e 实时更新) */
-  scheduleAutoRefresh(taskId: string, delayMin: number, taskName = '') {
-    // TODO (ae round): when fetchConfig.offPeak is true, defer task start to off-peak hours (23:00-07:00).
-    // Currently offPeak is UI-only; the runner always starts at the scheduled time.
+  /** autoRefresh 开启且任务处于终态时, delayMin 分钟后自动重新采集(jj-e 实时更新)
+   *  Task 18-A: 当 task.fetchConfig.offPeak=true 时, 若当前时间在 off-peak 区间外则推迟到下一个
+   *  offPeakStart 时刻再跑(避开白天高峰, 仅夜间 23:00-07:00 采集); 区间内仍按 delayMin 分钟原计划。
+   *  调用方需传 fetchConfig 字符串以便解析 off-peak 配置; 未传时退回原行为(立即按 delayMin 排定)。 */
+  scheduleAutoRefresh(taskId: string, delayMin: number, taskName = '', fetchConfig?: string | null) {
     this.cancelAutoRefresh(taskId)
-    const ms = Math.max(0, Math.round(delayMin * 60_000))
+    const defaultMs = Math.max(0, Math.round(delayMin * 60_000))
+    const cfg = parseOffPeakConfig(fetchConfig)
+    let ms: number
+    let scheduleLabel: string
+    if (cfg.offPeak) {
+      const now = new Date()
+      ms = computeOffPeakDelayMs(now.getHours(), cfg.offPeakStart, cfg.offPeakEnd, defaultMs, now)
+      if (ms === defaultMs) {
+        // 命中夜间区间 → 按 delayMin 原计划(秒级显示精确, 分钟级显示分钟数)
+        scheduleLabel = delayMin >= 1 ? `${Math.round(delayMin)} 分钟` : `${Math.round(ms / 1000)} 秒`
+      } else {
+        // 区间外 → 推迟到下一个 offPeakStart; 显示「X 小时后 (HH:00 起)」便于管理员判断
+        const hours = ms / 3_600_000
+        const hh = String(cfg.offPeakStart).padStart(2, '0')
+        scheduleLabel = `${hours >= 1 ? hours.toFixed(1) : Math.round(ms / 60000)} 小时后 (${hh}:00 起)`
+      }
+    } else {
+      ms = defaultMs
+      scheduleLabel = delayMin >= 1 ? `${Math.round(delayMin)} 分钟` : `${Math.round(ms / 1000)} 秒`
+    }
     const timer = setTimeout(async () => {
       this.refreshTimers.delete(taskId)
       // 触发时复核: 任务仍存在/autoRefresh 仍开/未在运行/仍处终态(期间被 stop/pause 则放弃)
@@ -105,12 +203,11 @@ export class TaskRunner {
         const res = await this.control(taskId, 'start')
         if (!res.ok) await this.log(taskId, 'warn', `⟳ 自动刷新启动失败: ${res.message}`)
       } catch { /* 任务已删除等 */ }
-    }, ms)
+    }, Math.max(0, ms))
     // bun/node 的 timeout 在进程内不阻止退出(无 unref 场景需求), 但避免持旧引用: Map 记录便于清除
     this.refreshTimers.set(taskId, timer)
     if (taskName) {
-      const label = delayMin >= 1 ? `${Math.round(delayMin)} 分钟` : `${Math.round(ms / 1000)} 秒`
-      this.log(taskId, 'info', `⟳ 已排定自动刷新: ${label}后重新采集「${taskName}」`).catch(() => {})
+      this.log(taskId, 'info', `⟳ 已排定自动刷新: ${scheduleLabel}后重新采集「${taskName}」`).catch(() => {})
     }
   }
 
@@ -151,12 +248,13 @@ export class TaskRunner {
         await this.log(t.id, 'warn', '服务重启, 任务自动转入暂停状态, 可点击继续恢复采集')
       }
       // jj-e: 重启后恢复 autoRefresh 任务的定时刷新(进程内 timer 随进程消失; 终态任务重新排定)
+      // Task 18-A: select 加上 fetchConfig 字段, 透传给 scheduleAutoRefresh 以消费 off-peak 配置
       const autoTasks = await db.task.findMany({
         where: { autoRefresh: true, status: { in: ['done', 'error', 'stopped'] } },
-        select: { id: true, name: true, refreshIntervalMin: true },
+        select: { id: true, name: true, refreshIntervalMin: true, fetchConfig: true },
       })
       for (const t of autoTasks) {
-        this.scheduleAutoRefresh(t.id, t.refreshIntervalMin)
+        this.scheduleAutoRefresh(t.id, t.refreshIntervalMin, '', t.fetchConfig)
         await this.log(t.id, 'info', `⟳ 服务已重启, 自动刷新已恢复排定(${t.refreshIntervalMin} 分钟后重新采集)`).catch(() => {})
       }
     } catch { /* 表不存在等 */ }
@@ -456,8 +554,9 @@ export class TaskRunner {
             if (e?.code !== 'P2025') throw e
           })
           // jj-e: autoRefresh 开启 → 排定下一次自动采集(实时更新)
+          // Task 18-A: 透传 cfg.task.fetchConfig 以消费 off-peak 配置
           if (cfg?.task.autoRefresh) {
-            this.scheduleAutoRefresh(taskId, cfg.task.refreshIntervalMin, cfg.task.name)
+            this.scheduleAutoRefresh(taskId, cfg.task.refreshIntervalMin, cfg.task.name, cfg.task.fetchConfig)
           }
         }
         await this.saveProgress(taskId, progress, stats)
@@ -468,8 +567,9 @@ export class TaskRunner {
         await this.log(taskId, 'error', `任务崩溃: ${e?.message || e}`)
         await db.task.update({ where: { id: taskId }, data: { status: 'error' } }).catch(() => {})
         // jj-e: autoRefresh 任务崩溃同样自动重试(实时更新的鲁棒性; 触发时会复核终态)
+        // Task 18-A: 透传 cfg.task.fetchConfig 以消费 off-peak 配置
         try {
-          if (cfg?.task.autoRefresh) this.scheduleAutoRefresh(taskId, cfg.task.refreshIntervalMin, cfg.task.name)
+          if (cfg?.task.autoRefresh) this.scheduleAutoRefresh(taskId, cfg.task.refreshIntervalMin, cfg.task.name, cfg.task.fetchConfig)
         } catch { /* cfg 可能未加载 */ }
       }
     } finally {

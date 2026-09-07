@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { FolderOpen, Loader2, Save, Settings } from 'lucide-react'
 import { toast } from 'sonner'
+import { settingsSchema, firstZodError } from '@/lib/validation'
 import { api, safeJsonParse } from './helpers'
 
 interface DownloadSetting {
@@ -42,6 +43,13 @@ export function SettingsSection() {
   }, [])
 
   const save = async () => {
+    // zod 预检: siteUrl 仅 http(s) 或裸域名 (拒绝 javascript: 等危险 scheme)
+    const result = settingsSchema.safeParse({ siteName, siteUrl })
+    const err = firstZodError(result)
+    if (err) {
+      toast.error(err)
+      return
+    }
     setSaving(true)
     try {
       await api.put('/api/admin/settings', { download: { siteName, siteUrl } })

@@ -32,6 +32,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import { FolderTree, Inbox, Loader2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { createCategorySchema, firstZodError } from '@/lib/validation'
 import {
   BatchActionButton,
   BatchBar,
@@ -86,8 +87,11 @@ export function CategoriesSection() {
   }
 
   const save = async () => {
-    if (!name.trim()) {
-      toast.error('请输入分类名称')
+    // zod 预检: name 必填且长度 ≤ 50
+    const result = createCategorySchema.safeParse({ name })
+    const err = firstZodError(result)
+    if (err) {
+      toast.error(err)
       return
     }
     setSaving(true)

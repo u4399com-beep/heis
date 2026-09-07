@@ -10,10 +10,15 @@
 //     localStorage `heis:read:prefs` = { lineHeight, measure, fontSize? }, 缺省 { 1.8, 820 }
 // - 字号/行距/宽度 3 档阅读预设 (Task 13-A 新功能):
 //     紧凑 / 标准 / 舒适, 点击同步设置三参数 + 高亮当前匹配档
+// - 自动夜间模式按时切换 (Task 18-A 新功能):
+//     localStorage `heis:auto-night` = { enabled, startHour, endHour }
+//     开启后, 进入阅读页 + 每 5 分钟复查时, 若本地时间落在 [startHour, endHour) 区间
+//     自动 setNight(true); 手动切换仍可临时覆盖, 下个 interval tick 在区间内会再次应用
 // ============================================================
 'use client'
 
 import { useEffect, useState } from 'react'
+import { Clock } from 'lucide-react'
 import { fetchChapter } from './data'
 import type { ChapterData } from './types'
 import { usePublic } from './ctx'
@@ -25,10 +30,14 @@ import { ReadImmersive } from './read-layouts/ReadImmersive'
 import { ReadPaginated } from './read-layouts/ReadPaginated'
 import { ReadPili } from './read-layouts/ReadPili'
 import { DEFAULT_READ_LINE_HEIGHT, DEFAULT_READ_MEASURE } from './read-layouts/shared'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Switch } from '@/components/ui/switch'
 
 const READER_FONT_KEY = 'public_reader_fontSize'
 const READER_NIGHT_KEY = 'public_reader_night'
 const READER_PREFS_KEY = 'heis:read:prefs'
+const AUTO_NIGHT_KEY = 'heis:auto-night'
+const AUTO_NIGHT_INTERVAL_MS = 5 * 60 * 1000 // 5 分钟复查一次, 长会话跨过 19:00 自动切换
 const bookmarkKey = (bookId: string) => `heis:bookmark:${bookId}`
 
 /** 阅读预设 (Task 13-A 新功能): 字号 / 行距 / 宽度 三参数一档, 点击同步设置 */
@@ -138,6 +147,53 @@ function readStoredNight(): boolean {
   }
 }
 
+// ---------- 自动夜间模式按时切换 (Task 18-A 新功能) ----------
+// 用户可配置时间区间 (startHour..endHour), 命中区间自动 setNight(true)。
+// 持久化到 localStorage `heis:auto-night`, 缺省 { enabled: false, startHour: 19, endHour: 6 }。
+// 与 runner.ts 的 off-peak 调度同款跨午夜区间判定逻辑 (start > end 即视为跨午夜)。
+interface AutoNightConfig {
+  enabled: boolean
+  startHour: number
+  endHour: number
+}
+
+const DEFAULT_AUTO_NIGHT: AutoNightConfig = { enabled: false, startHour: 19, endHour: 6 }
+
+/** 3 个常见时间预设 (19-6 傍晚-清晨 / 20-7 略晚 / 22-8 深夜); 用户也可后续自定义 */
+const AUTO_NIGHT_PRESETS: Array<{ label: string; startHour: number; endHour: number }> = [
+  { label: '19-6', startHour: 19, endHour: 6 },
+  { label: '20-7', startHour: 20, endHour: 7 },
+  { label: '22-8', startHour: 22, endHour: 8 },
+]
+
+/** SSR-safe 读取自动夜间配置: 隐私模式/脏 JSON/缺字段一律回退默认 */
+function readStoredAutoNight(): AutoNightConfig {
+  if (typeof window === 'undefined') return DEFAULT_AUTO_NIGHT
+  try {
+    const raw = window.localStorage.getItem(AUTO_NIGHT_KEY)
+    if (!raw) return DEFAULT_AUTO_NIGHT
+    const p = JSON.parse(raw) as Partial<AutoNightConfig>
+    if (!p || typeof p !== 'object') return DEFAULT_AUTO_NIGHT
+    const enabled = p.enabled === true
+    const startHour = typeof p.startHour === 'number' && Number.isFinite(p.startHour) && p.startHour >= 0 && p.startHour < 24
+      ? Math.floor(p.startHour)
+      : DEFAULT_AUTO_NIGHT.startHour
+    const endHour = typeof p.endHour === 'number' && Number.isFinite(p.endHour) && p.endHour >= 0 && p.endHour < 24
+      ? Math.floor(p.endHour)
+      : DEFAULT_AUTO_NIGHT.endHour
+    return { enabled, startHour, endHour }
+  } catch {
+    return DEFAULT_AUTO_NIGHT
+  }
+}
+
+/** 判定当前小时是否落在 [start, end) 区间 (跨午夜: start > end 时 hour>=start OR hour<end 命中) */
+function inNightRange(hour: number, start: number, end: number): boolean {
+  if (start === end) return false // 零长度区间视为永不命中
+  if (start > end) return hour >= start || hour < end
+  return hour >= start && hour < end
+}
+
 /**
  * 读取用户阅读偏好 (行高 + 阅读宽度 + 字号预设); Task 8-B + 13-A。
  * SSR 侧返回缺省值, 前台客户端渲染无 hydration 冲突。
@@ -191,6 +247,8 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
   const [night, setNight] = useState(readStoredNight)
   // 行高/阅读宽度用户偏好持久化 (Task 8-B); 同款 SSR-safe localStorage 模式
   const [readPrefs, setReadPrefs] = useState<ReadPrefs>(readStoredPrefs)
+  // 自动夜间模式按时切换配置 (Task 18-A): localStorage `heis:auto-night`
+  const [autoNight, setAutoNight] = useState<AutoNightConfig>(readStoredAutoNight)
   const [prevCh, setPrevCh] = useState(chapterId)
   // 书签续读 toast: 从外部进入一本书且当前章节 != 上次保存章节时, 顶部浮现"上次阅读到: X [继续阅读]"
   const [resumeToast, setResumeToast] = useState<{ id: string; title: string } | null>(null)
@@ -328,6 +386,32 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     }
   }, [readPrefs])
 
+  // 自动夜间配置持久化 (Task 18-A): localStorage `heis:auto-night`
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AUTO_NIGHT_KEY, JSON.stringify(autoNight))
+    } catch {
+      /* 隐私模式 / 配额满 → 静默 */
+    }
+  }, [autoNight])
+
+  // 自动夜间模式按时切换 (Task 18-A): 挂载时立即检查 + 每 5 分钟 setInterval 复查
+  // 命中区间即 setNight(true) (不强制 setNight(false) —— 区间外保留用户手动选择)。
+  // 用户手动 toggle 后下个 interval tick 在区间内会再次自动应用 (按需求: 间隔重新应用)。
+  // 自动检查在用户手动 toggle 之前完成 mount 时的初始判定 —— 与既有 night state 互不冲突。
+  useEffect(() => {
+    if (!autoNight.enabled) return
+    const check = () => {
+      const h = new Date().getHours()
+      if (inNightRange(h, autoNight.startHour, autoNight.endHour)) {
+        setNight(true)
+      }
+    }
+    check()
+    const id = window.setInterval(check, AUTO_NIGHT_INTERVAL_MS)
+    return () => window.clearInterval(id)
+  }, [autoNight])
+
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   useSiteSEO({
     title: data ? `${data.chapter.title}_${data.book.name} - ${site.name}` : `阅读 - ${site.name}`,
@@ -464,11 +548,94 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     </div>
   ) : null
 
+  // 自动夜间模式触发按钮 (Task 18-A 新功能): 右上角浮节点, 点击开 Popover 配置。
+  // 与 presetsBar / resumeNotice 同样只在数据就绪后渲染; 与顶部 resumeNotice 错开位置 (右上 vs 顶部居中)。
+  // 按钮隐含状态语义: 启用时以 primary 色高亮 + 显示当前区间 (如 "19-6"), 未启用时弱化 + 仅显 "自动"。
+  const autoNightPill = data ? (
+    <div
+      className="fixed right-3 top-2 z-[55] sm:right-4"
+      role="group"
+      aria-label="自动夜间模式设置"
+    >
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="inline-flex h-9 min-w-[3.25rem] items-center gap-1 rounded-full px-3 text-xs font-medium shadow-lg backdrop-blur transition-transform hover:scale-105"
+            style={{
+              background: v.surfaceAlt,
+              color: autoNight.enabled ? v.primary : v.textMuted,
+              border: `1px solid ${autoNight.enabled ? v.primary : v.border}`,
+              borderRadius: v.radius,
+            }}
+            aria-label={`自动夜间模式${autoNight.enabled ? ` (已启用, ${autoNight.startHour}:00-${autoNight.endHour}:00 区间)` : ' (未启用)'}`}
+            aria-haspopup="dialog"
+          >
+            <Clock className="h-3.5 w-3.5" aria-hidden />
+            <span className="hidden sm:inline">{autoNight.enabled ? `${autoNight.startHour}-${autoNight.endHour}` : '自动'}</span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          sideOffset={6}
+          className="w-64 p-3"
+          style={{ background: v.surface, color: v.text, borderColor: v.border, borderRadius: v.radius }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col">
+              <span className="text-sm font-medium">自动夜间模式</span>
+              <span className="mt-0.5 text-[11px]" style={{ color: v.textMuted }}>
+                按本地时间自动切换
+              </span>
+            </div>
+            <Switch
+              checked={autoNight.enabled}
+              onCheckedChange={(checked) => setAutoNight((p) => ({ ...p, enabled: checked }))}
+              aria-label="启用自动夜间模式"
+            />
+          </div>
+          <div className="mt-3">
+            <span className="mb-1.5 block text-[11px] uppercase tracking-wide" style={{ color: v.textMuted }}>
+              时间范围
+            </span>
+            <div className="flex gap-1.5">
+              {AUTO_NIGHT_PRESETS.map((preset) => {
+                const active = autoNight.startHour === preset.startHour && autoNight.endHour === preset.endHour
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setAutoNight((p) => ({ ...p, startHour: preset.startHour, endHour: preset.endHour }))}
+                    aria-pressed={active}
+                    className="inline-flex h-8 flex-1 items-center justify-center rounded-md text-xs font-medium transition-colors"
+                    style={
+                      active
+                        ? { background: v.primary, color: v.primaryText, borderRadius: v.radius }
+                        : { border: `1px solid ${v.border}`, color: v.text, borderRadius: v.radius }
+                    }
+                  >
+                    {preset.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+          {autoNight.enabled && (
+            <p className="mt-3 text-[11px] leading-relaxed" style={{ color: v.textMuted }}>
+              进入阅读页与每 5 分钟复查时, 若本地时间在 {autoNight.startHour}:00-{autoNight.endHour}:00 区间内, 自动启用墨黑模式; 手动切换仍可临时覆盖。
+            </p>
+          )}
+        </PopoverContent>
+      </Popover>
+    </div>
+  ) : null
+
   if (layout === 'immersive')
     return (
       <>
         {resumeNotice}
         {presetsBar}
+        {autoNightPill}
         <ReadImmersive key={`ri-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -477,6 +644,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
       <>
         {resumeNotice}
         {presetsBar}
+        {autoNightPill}
         <ReadPaginated key={`rp-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -485,6 +653,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
       <>
         {resumeNotice}
         {presetsBar}
+        {autoNightPill}
         <ReadPili key={`rpl-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -492,6 +661,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     <>
       {resumeNotice}
       {presetsBar}
+      {autoNightPill}
       <ReadClassic key={`rc-${chapterId || ''}`} {...shared} />
     </>
   )

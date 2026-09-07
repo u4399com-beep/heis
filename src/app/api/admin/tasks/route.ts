@@ -1,18 +1,21 @@
 // 采集任务 CRUD
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str } from '../../_lib/http'
+import { withGuard, str, clampInt } from '../../_lib/http'
 import { normalizeTaskData, validateTaskPair, TASK_STATUSES, type NormalizedTask } from './_shared'
 
 export async function GET(req: Request) {
   return withGuard(async () => {
     const url = new URL(req.url)
     const status = str(url.searchParams.get('status'), 20).trim()
-    // 状态白名单过滤: 非法值忽略(不报错, 保持列表可用)
+    // 状态白名单过滤: 非法值或 'all' 视为不过滤(保持列表可用)
     const validStatus = (TASK_STATUSES as readonly string[]).includes(status) ? status : undefined
+    // take 钳制 [1, 500], 默认 100 — 长跑实例数千 done 任务每 3s 轮询不再全量返回
+    const take = clampInt(url.searchParams.get('take'), 100, 1, 500)
     const tasks = await db.task.findMany({
       where: validStatus ? { status: validStatus } : undefined,
       orderBy: { updatedAt: 'desc' },
+      take,
       include: { rule: { select: { id: true, name: true } } },
     })
     return ok(tasks)

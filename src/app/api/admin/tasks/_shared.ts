@@ -27,9 +27,12 @@ export interface NormalizedTask {
 /**
  * 任务字段白名单规范化: 全量模式(POST)时给默认值, 增量模式(PUT)时仅返回出现的字段。
  * 返回 { data, error } — error 为面向用户的错误消息。
+ *
+ * 19-A: body 类型由 Record<string, any> 收紧为 Record<string, unknown>;
+ * 各字段在读取点用 `as string` / `isPlainObject` / `clampInt` 等显式窄化, 与原运行时行为一致。
  */
 export function normalizeTaskData(
-  body: Record<string, any>,
+  body: Record<string, unknown>,
   mode: 'full' | 'partial'
 ): { data: Partial<NormalizedTask> & Record<string, unknown>; error?: string } {
   const out: Record<string, unknown> = {}
@@ -44,7 +47,9 @@ export function normalizeTaskData(
 
   // 模式(显式提供非法值时报错, 不静默改写为 range 造成误解)
   if (full || body?.mode !== undefined) {
-    if (body?.mode !== undefined && !['single', 'range'].includes(body.mode)) {
+    // 19-A: body.mode 为 unknown, 此处 as string 让 Array.includes 类型通过; 运行时仍按原语义
+    // (非 'single'/'range' 的任意值, 含数字/null/对象, 均触发 400 报错)
+    if (body?.mode !== undefined && !['single', 'range'].includes(body.mode as string)) {
       return { data: {}, error: '采集模式必须是 single(单本) 或 range(范围)' }
     }
     out.mode = body?.mode === 'single' ? 'single' : 'range'

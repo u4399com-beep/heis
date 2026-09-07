@@ -18,10 +18,15 @@ let inFlightGenerations = 0
  *  POST 入口顺带清扫置 error */
 const STALE_DOWNLOAD_JOB_MS = 60 * 60 * 1000
 
-export async function GET() {
+export async function GET(req: Request) {
   return withGuard(async () => {
+    // 19-A: 加 take 钳制 [1, 500] 缺省 200; 长跑实例积累数千 done 任务时不全量返回。
+    // 支持 ?take= 查询参数供前端按需拉取
+    const url = new URL(req.url)
+    const take = clampInt(url.searchParams.get('take'), 200, 1, 500)
     const jobs = await db.downloadJob.findMany({
       orderBy: { createdAt: 'desc' },
+      take,
       include: { book: { select: { name: true, author: true } } },
     })
     return ok(jobs)

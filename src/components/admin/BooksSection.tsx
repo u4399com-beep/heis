@@ -43,6 +43,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { createBookSchema, firstZodError } from '@/lib/validation'
 import { BookDetail } from './BookDetail'
 import {
   BatchActionButton,
@@ -605,8 +606,11 @@ function CreateBookDialog({
   }, [open])
 
   const save = async () => {
-    if (!form.name.trim()) {
-      toast.error('书名必填')
+    // zod 预检: 阻断非法提交并弹出友好提示
+    const result = createBookSchema.safeParse(form)
+    const err = firstZodError(result)
+    if (err) {
+      toast.error(err)
       return
     }
     setSaving(true)

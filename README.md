@@ -34,14 +34,17 @@ git clone https://github.com/u4399com-beep/heis.git novel-system && cd novel-sys
 bash install.sh
 
 # 常用命令:
-#   bash install.sh --no-autofill   # 不自动填充
-#   bash install.sh --update        # 拉取最新并升级
-#   bash install.sh --status        # 查看运行状态
-#   bash install.sh --logs          # 查看安装/容器日志
-#   bash install.sh --rollback      # 回滚到上一版本
-#   bash install.sh --reset         # 恢复出厂设置 (删数据, 保留代码)
-#   bash install.sh --uninstall     # 卸载
-#   bash install.sh --help          # 完整帮助
+#   bash install.sh                  # 一键安装
+#   bash install.sh --no-autofill    # 不自动填充
+#   bash install.sh --update         # 拉取最新并升级
+#   bash install.sh --status         # 查看运行状态
+#   bash install.sh --logs           # 查看日志
+#   bash install.sh --backup         # 手动备份 db + data
+#   bash install.sh --restore        # 从备份恢复
+#   bash install.sh --rollback       # 回滚到上一版本 (等价 --restore 选最近备份)
+#   bash install.sh --reset          # 恢复出厂设置
+#   bash install.sh --uninstall      # 卸载
+#   bash install.sh --help           # 完整帮助
 # 装完访问: http://localhost:3000/ (后台)  ·  http://localhost:3000/?view=home (前台)
 ```
 
@@ -125,7 +128,14 @@ bunx tsc --noEmit     # 主代码 + scripts 零错误
 
 ## 数据备份
 
-本地模式下数据全部在 `db/custom.db` 与 `data/`：停掉 dev server 后直接拷贝这两个目录即可。Docker 模式见 DEPLOY.md FAQ 第 2 条。
+本地模式下数据全部在 `db/custom.db` 与 `data/`：停掉 dev server 后直接拷贝这两个目录即可。Docker 模式可用一键命令：
+
+```bash
+bash install.sh --backup     # 手动备份 db + data → db.bak.<ts> + data.bak.<ts> (保留最近 5 份)
+bash install.sh --restore    # 从备份恢复 (交互选备份; 非交互默认最新)
+```
+
+或参考 DEPLOY.md 的「备份与恢复」节与 FAQ 第 2 条。
 
 ## 免责声明
 

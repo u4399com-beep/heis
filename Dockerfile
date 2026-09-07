@@ -96,9 +96,11 @@ ENV NODE_ENV=production \
     PORT=3000 \
     DATABASE_URL=file:/app/db/custom.db
 
-# openssl: Prisma 引擎运行时依赖(slim 镜像默认不含); ca-certificates: 采集目标站 https 证书链
+# openssl: Prisma 引擎运行时依赖(slim 镜像默认不含); ca-certificates: 采集目标站 https 证书链;
+# tini: PID 1 信号转发(agent 19-B) —— 收 SIGTERM/SIGINT 后转发给所有子进程
+#       (node server + 5 个 bun 采集代理 + autofill 引导), 10s 优雅退出窗口后再 SIGKILL
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && apt-get install -y --no-install-recommends openssl ca-certificates tini \
  && rm -rf /var/lib/apt/lists/*
 
 # standalone 产物: server.js + 追踪的精简 node_modules + .next/static + public
@@ -137,4 +139,9 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/api/admin/stats').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+# 19-B: tini 作 PID 1 负责 SIGTERM/SIGINT 信号转发给所有子进程
+#   (node server + 5 个 bun 代理 + autofill 引导子进程), docker stop 给 10s 优雅退出窗口;
+#   CMD 走 docker-entrypoint.sh, 它在 setup 后 exec node server.js 取代自身,
+#   node 直接成为 tini 的子进程(代理已先被孤儿化 reparent 到 tini)。
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["/usr/local/bin/docker-entrypoint.sh"]

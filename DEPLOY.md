@@ -26,7 +26,9 @@
 | 拉取并升级 | `bash install.sh --update`（自动 `git pull --ff-only` + 备份 DB + 重建） |
 | 查看运行状态 | `bash install.sh --status`（容器/版本/数据大小，只读不安装） |
 | 查看安装/容器日志 | `bash install.sh --logs`（install.log 尾部 + 容器日志尾部，只读） |
-| 回滚到备份 | `bash install.sh --rollback`（列出 `db.bak.*`，选一份恢复+重启） |
+| 手动备份 | `bash install.sh --backup`（备份 `db` + `data`，保留最近 5 份） |
+| 从备份恢复 | `bash install.sh --restore`（列出 `db.bak.*`，选一份恢复 db + 匹配时间戳的 data） |
+| 回滚到备份 | `bash install.sh --rollback`（与 `--restore` 类似但自动选最新且自动重启容器） |
 | 恢复出厂设置 | `bash install.sh --reset`（删数据/备份/日志，保留代码与镜像） |
 | 卸载 | `bash install.sh --uninstall` |
 | 帮助 | `bash install.sh --help` |
@@ -35,7 +37,7 @@
 | 数据库文件 | `db/custom.db` |
 | 封面/下载 | `data/` |
 | 日志 | `docker compose logs -f` 或 `docker logs <container>` |
-| 备份 | `cp -r db data db-backup-$(date +%F)` |
+| 备份 | `cp -r db data db-backup-$(date +%F)` 或 `bash install.sh --backup` |
 | 升级 | `git pull && bash install.sh` (脚本会自动备份) |
 | 版本 | `git rev-parse --short HEAD` |
 | 安装会话日志 | `install.log`（每次 `bash install.sh` 全程 tee，便于回看/反馈） |
@@ -175,15 +177,31 @@ AUTO_FILL_RULES=fanqie,qimao bash install.sh                 # 只自动填充�
 
 ### 2. 怎么备份数据
 
-数据全部在宿主机项目目录下，备份 = 拷贝目录：
+数据全部在宿主机项目目录下，备份 = 拷贝目录。一键命令（推荐）：
+
+```bash
+bash install.sh --backup
+# 输出:
+#   [信息] 备份 db → db.bak.2025-09-07-203600
+#   [完成] db 备份完成: db.bak.2025-09-07-203600
+#   [信息] 备份 data → data.bak.2025-09-07-203600
+#   [完成] data 备份完成: data.bak.2025-09-07-203600
+#   [完成] ✅ 已备份到 db.bak.2025-09-07-203600 和 data.bak.2025-09-07-203600
+```
+
+或手动等价命令（同语义）：
 
 ```bash
 docker compose down                 # 停服（保证 SQLite 落盘一致）
-cp -r db data /你的备份路径/         # 整体拷走
+cp -r db data db.bak.$(date +%F-%H%M%S) data.bak.$(date +%F-%H%M%S)  # 整体拷走
 docker compose up -d                # 再启动
 ```
 
-恢复：把备份的 `db/`、`data/` 放回项目目录后 `docker compose up -d`。
+恢复：`bash install.sh --restore`（交互选备份；非交互模式默认选最新，详见「三·六、备份与恢复」），
+或把备份的 `db/`、`data/` 放回项目目录后 `docker compose up -d`。
+
+> **Q: 如何手动备份？** A: `bash install.sh --backup`（推荐，自动停容器 + 备份 + 清理旧备份保留 5 份），
+> 或手动等价命令 `cp -r db data <dest>`（停服后执行，保证 SQLite 落盘一致）。
 
 ### 3. 怎么升级到新版本
 
@@ -574,6 +592,110 @@ bash install.sh --status
 
 > 备注：`install.log` 会记录每次 `bash install.sh` 全程会话（stdout + stderr tee），
 > 反馈 issue 或回溯安装过程时附上即可；`.gitignore` 已含 `*.log`，install.log 不会误入库。
+
+---
+
+## 三·六、备份与恢复（一键命令）
+
+`--backup` / `--restore` 是 `--update` 自动备份之外的**显式手动备份与恢复**子命令。
+两者均 `exit 0` 后退出，不进入安装流程；备份目录命名为 `db.bak.<时间戳>` 与 `data.bak.<时间戳>`，
+同时间戳配对便于 `--restore` 同时恢复 db 与 data。
+
+### `bash install.sh --backup` — 手动备份 db + data
+
+流程：停容器 → 备份 `db/` → `db.bak.<ts>` → 备份 `data/` → `data.bak.<ts>`（若存在）→ 清理保留最近 5 份 → `exit 0`。
+
+- 备份命名 `db.bak.<时间戳>` 与 `data.bak.<时间戳>`（同时间戳便于 `--restore` 配对）；
+- **保留策略**：db 与 data 各保留最近 5 份（按目录名降序后 `tail -n +6` 删除旧的），
+  比升级前自动备份（保留 3 份 db）更宽松；
+- Docker / Compose 不可用时仅做文件备份，跳过容器停止（不会失败）；
+- `db/` 目录不存在时跳过 db 备份并 warn；`data/` 目录不存在时跳过 data 备份（不阻断）。
+
+```bash
+bash install.sh --backup
+# 输出示例:
+#   [信息] 🔄 手动备份 db + data ...
+#   [信息] 停止容器 (docker compose down, 确保 SQLite 落盘一致)...
+#   [信息] 备份 db → db.bak.2025-09-07-203600
+#   [完成] db 备份完成: db.bak.2025-09-07-203600
+#   [信息] 备份 data → data.bak.2025-09-07-203600
+#   [完成] data 备份完成: data.bak.2025-09-07-203600
+#   [信息] 清理旧备份(保留最近 5 份)...
+#   [完成] ✅ 已备份到 db.bak.2025-09-07-203600 和 data.bak.2025-09-07-203600
+```
+
+### `bash install.sh --restore` — 从备份恢复 db + data
+
+流程：列出 `db.bak.*`（按时间降序）→ 交互选编号（非交互模式默认最新）→ 停容器 →
+安全网备份当前 `db/` → 用所选备份覆盖 `db/` → 若存在同时间戳的 `data.bak.<ts>` 也覆盖 `data/` → `exit 0`。
+
+- 与 `--rollback` 的区别：`--restore` 同时恢复匹配时间戳的 `data` 备份，**不自动启动容器**
+  （提示用户运行 `bash install.sh --no-rebuild`）；`--rollback` 仅恢复 `db` 且自动重启容器
+  （非交互默认选最新）。两者均保留以兼容旧用法，**`--restore` 是更通用的版本**；
+- 安全网备份命名 `db.bak.pre-restore.<时间戳>`（万一恢复出错可从此再恢复）；
+- 无备份时报错 + `exit 1`（不会进入安装流程）。
+
+```bash
+bash install.sh --restore
+# 输出示例(交互模式):
+#   [信息] 可用备份(按时间降序):
+#   [信息]   1) db.bak.2025-09-07-203600  (含 data 备份 data.bak.2025-09-07-203600)
+#   [信息]   2) db.bak.2025-09-05-103000
+#   [询问] 选择要恢复的备份编号 (回车=最新即 1):
+#   [信息] 将恢复: db.bak.2025-09-07-203600
+#   [信息] 停止容器...
+#   [信息] 先备份当前 db → db.bak.pre-restore.2025-09-08-080000 (恢复前的安全网)
+#   [信息] 恢复 db 从 db.bak.2025-09-07-203600 ...
+#   [完成] db 已恢复
+#   [信息] 发现匹配的 data 备份: data.bak.2025-09-07-203600, 同时恢复...
+#   [完成] data 已恢复: data.bak.2025-09-07-203600
+#   [完成] ✅ 已从 db.bak.2025-09-07-203600 恢复, 启动容器: bash install.sh --no-rebuild
+#
+# 非交互/管道模式(默认选最新备份, 不会卡在询问):
+#   [信息] 可用备份(按时间降序):
+#   [信息]   1) db.bak.2025-09-07-203600
+#   [注意] 非交互模式, 自动选择最新备份
+#   ...
+```
+
+### `bash install.sh --rollback` — 快速回滚到最新备份（与 `--restore` 等价）
+
+`--rollback` 与 `--restore` 是同源子命令，行为差异：
+
+| 子命令 | 交互默认 | 自动启动容器 | 恢复 data |
+| --- | --- | --- | --- |
+| `--rollback` | 选最新 | 是 (`docker compose up -d`，不带 `--build`) | 否（仅 db） |
+| `--restore`  | 选最新 | 否（提示用户运行 `--no-rebuild`） | 是（匹配时间戳） |
+
+二者均保留以兼容旧用法；想保留 data 同步恢复或不想自动重启容器用 `--restore`，
+想一步到位快速恢复 + 重启用 `--rollback`。`--rollback` 详细输出见上一节「三·五」。
+
+### 手动备份与恢复（一键命令失败时的兜底）
+
+`--backup` / `--restore` 已覆盖常见场景，下列手动步骤作为兜底（脚本损坏或权限异常）：
+
+```bash
+# 1) 备份(db + data 同时间戳, 便于配对恢复)
+docker compose down
+TS=$(date +%F-%H%M%S)
+cp -r db   "db.bak.$TS"
+[ -d data ] && cp -r data "data.bak.$TS"
+docker compose up -d
+
+# 2) 列出备份(按时间降序)
+ls -1d db.bak.* | sort -r
+
+# 3) 恢复
+docker compose down
+cp -r db db.bak.pre-restore.$(date +%F-%H%M%S)        # 安全网(可选但推荐)
+rm -rf db && cp -r db.bak.<所选时间戳> db
+# 若有匹配的 data 备份也恢复:
+rm -rf data && cp -r data.bak.<所选时间戳> data
+docker compose up -d
+
+# 4) 检查状态
+bash install.sh --status
+```
 
 ---
 

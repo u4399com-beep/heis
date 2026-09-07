@@ -1,73 +1,215 @@
 // ============================================================
-// 小说管理系统 — 主入口 (唯一路由)
+// 小说管理系统 — 主入口 (唯一路由, server component)
 // 通过查询串在 后台管理 / 前台站群站点 之间切换:
 //   /                → 后台管理
-//   /?view=home|book|read|search|keyword|category → 前台站点
-//   /?admin=1        → 强制后台
+//   /?view=home|book|read|search|keyword|category → 前台站点 (SSR metadata)
+//   /?admin=1        → 强制后台 (无 view 时也走后台)
 // 站群: /?view=...&site=<siteId> 指定站点(或按域名自动匹配)
+// 服务端 generateMetadata 读 DB 给爬虫产 title/description/canonical/OG
 // ============================================================
-'use client'
-
-import { useSearchParams } from 'next/navigation'
-import { Suspense } from 'react'
+import type { Metadata } from 'next'
+import { headers } from 'next/headers'
+import { db } from '@/lib/db'
 import AdminApp from '@/components/admin/AdminApp'
 import PublicSite from '@/components/public/PublicSite'
 
-function Shell() {
-  const searchParams = useSearchParams()
-  const view = searchParams.get('view')
-  const forceAdmin = searchParams.get('admin') === '1'
-  const isSite = !!view && !forceAdmin
+const VIEW_LIST = ['home', 'book', 'read', 'search', 'keyword', 'category'] as const
+type PublicView = (typeof VIEW_LIST)[number]
 
-  const publicView = isSite
-    ? {
-        view: view as 'home' | 'book' | 'read' | 'search' | 'keyword' | 'category',
-        bookId: searchParams.get('id') || undefined,
-        chapterId: searchParams.get('chapter') || undefined,
-        q: searchParams.get('q') || undefined,
-        tag: searchParams.get('tag') || undefined,
-        cat: searchParams.get('cat') || undefined,
-        site: searchParams.get('site') || undefined,
-        page: searchParams.get('page') ? Number(searchParams.get('page')) : undefined,
-        // 主题预览覆盖(?theme=): 仅首载入口参数, PublicSite 用后即弃不入持久化路由
-        theme: searchParams.get('theme') || undefined,
-      }
-    : undefined
-
-  if (isSite) {
-    return (
-      <PublicSite
-        initialSiteId={publicView?.site}
-        initialView={publicView}
-        embedMode
-        onBack={() => {
-          window.location.href = '/?admin=1'
-        }}
-      />
-    )
-  }
-
-  return (
-    <AdminApp
-      onPreviewSite={(themeId) => {
-        // 主题卡片"预览前台"携带 themeId → 前台以 ?theme= 覆盖预览对应主题
-        // (PublicSite 仅首载入口解析该参数, 站内导航/切站后自然还原站点自身主题)
-        window.location.href = themeId ? `/?view=home&theme=${encodeURIComponent(themeId)}` : '/?view=home'
-      }}
-    />
-  )
+interface ParsedView {
+  isSite: boolean
+  view?: PublicView
+  site?: string
+  bookId?: string
+  chapterId?: string
+  q?: string
+  tag?: string
+  cat?: string
+  page: number
+  theme?: string
 }
 
-export default function Home() {
-  return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen flex items-center justify-center bg-zinc-950 text-zinc-400 text-sm">
-          正在加载系统…
-        </div>
+function parseView(sp: Record<string, string | undefined>): ParsedView {
+  const rawView = sp.view
+  const forceAdmin = sp.admin === '1'
+  const view: PublicView | undefined =
+    rawView && (VIEW_LIST as readonly string[]).includes(rawView) ? (rawView as PublicView) : undefined
+  const isSite = !!view && !forceAdmin
+  const pageN = Number(sp.page) || 1
+  return {
+    isSite,
+    view,
+    site: sp.site,
+    bookId: sp.id,
+    chapterId: sp.chapter,
+    q: sp.q,
+    tag: sp.tag,
+    cat: sp.cat,
+    page: pageN > 0 ? pageN : 1,
+    theme: sp.theme,
+  }
+}
+
+/** 兜底元数据 (admin 模式 / 无站点) */
+const FALLBACK_METADATA: Metadata = {
+  title: '小说在线阅读',
+  description: '精品小说在线阅读, 支持站群主题、检索与 TXT 下载。',
+}
+
+/** 把相对封面路径转绝对 URL; 仅 http(s) 直接返回, 否则拼 origin */
+function absoluteCover(cover: string | null | undefined, origin: string): string | null {
+  if (!cover) return null
+  const c = cover.trim()
+  if (!c) return null
+  if (/^https?:\/\//i.test(c)) return c
+  if (c.startsWith('covers/')) return `${origin}/api/public/cover?file=${encodeURIComponent(c.replace(/^covers\//, ''))}`
+  if (c.startsWith('/')) return `${origin}${c}`
+  return null
+}
+
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}): Promise<Metadata> {
+  const sp = await searchParams
+  const parsed = parseView(sp)
+
+  // admin 模式 / 无 view → 兜底元数据 (admin 不需要 SEO)
+  if (!parsed.isSite || !parsed.view) {
+    return FALLBACK_METADATA
+  }
+
+  // 取 host header 决定当前访问的站群站点 (sandbox 通常是 localhost:3000)
+  let hostHeader = ''
+  let origin = ''
+  try {
+    const hdrs = await headers()
+    hostHeader = hdrs.get('host') || ''
+    const proto = hdrs.get('x-forwarded-proto') || (hostHeader.startsWith('localhost') ? 'http' : 'https')
+    origin = hostHeader ? `${proto}://${hostHeader}` : ''
+  } catch {
+    /* headers() 在某些边缘环境不可用 → 静默降级 */
+  }
+
+  // 站点解析: 显式 ?site= → 域名匹配 → 默认站 → 任意启用站
+  let site: { id: string; name: string; title: string; description: string; keywords: string; domain: string } | null = null
+  try {
+    if (parsed.site) {
+      const explicit = await db.site.findUnique({ where: { id: parsed.site } })
+      if (explicit && explicit.status) site = explicit
+    }
+    if (!site && hostHeader) {
+      site = await db.site.findFirst({ where: { domain: hostHeader, status: true } })
+    }
+    if (!site) {
+      site = await db.site.findFirst({ where: { isDefault: true, status: true } })
+    }
+    if (!site) {
+      site = await db.site.findFirst({ where: { status: true } })
+    }
+  } catch {
+    /* DB 不可用 → 静默降级到 fallback */
+  }
+
+  const siteTitle = site?.title || site?.name || '小说在线阅读'
+  const siteDesc = site?.description || '精品小说在线阅读, 支持站群主题、检索与 TXT 下载。'
+  const siteKeywords = site?.keywords || ''
+
+  let title = siteTitle
+  let description = siteDesc
+  let cover: string | null = null
+
+  try {
+    if (parsed.view === 'book' && parsed.bookId) {
+      const book = await db.book.findUnique({ where: { id: parsed.bookId } })
+      if (book) {
+        title = `${book.name} - ${siteTitle}`
+        description =
+          (book.intro || `${book.author || ''} ${book.keywords || ''}`.trim() || book.name).slice(0, 200) ||
+          `${book.name} ${book.author || ''}`.trim()
+        cover = absoluteCover(book.cover, origin)
       }
-    >
-      <Shell />
-    </Suspense>
-  )
+    } else if (parsed.view === 'read' && parsed.chapterId) {
+      const chapter = await db.chapter.findUnique({
+        where: { id: parsed.chapterId },
+        include: { book: true },
+      })
+      if (chapter) {
+        title = `${chapter.title} - ${chapter.book.name} - ${siteTitle}`
+        const plain = (chapter.content || '').replace(/<[^>]+>/g, '').trim()
+        description = plain.slice(0, 200) || chapter.title
+        cover = absoluteCover(chapter.book.cover, origin)
+      }
+    } else if (parsed.view === 'search' && parsed.q) {
+      title = `搜索"${parsed.q}" - ${siteTitle}`
+      description = `在 ${siteTitle} 中搜索"${parsed.q}"相关的小说, ${siteDesc}`.slice(0, 200)
+    } else if (parsed.view === 'keyword' && parsed.tag) {
+      title = `标签:${parsed.tag} - ${siteTitle}`
+      description = `"${parsed.tag}"相关小说 - ${siteDesc}`.slice(0, 200)
+    } else if (parsed.view === 'category' && parsed.cat) {
+      title = `分类:${parsed.cat} - ${siteTitle}`
+      description = `${parsed.cat}分类下的小说 - ${siteDesc}`.slice(0, 200)
+    }
+  } catch {
+    /* 单条查询失败 → 用站点级元数据兜底 */
+  }
+
+  // canonical: 重组当前 view 的查询串 (去掉 admin/theme 等非持久参数)
+  const canonSp = new URLSearchParams()
+  if (parsed.view) canonSp.set('view', parsed.view)
+  if (parsed.bookId) canonSp.set('id', parsed.bookId)
+  if (parsed.chapterId) canonSp.set('chapter', parsed.chapterId)
+  if (parsed.q) canonSp.set('q', parsed.q)
+  if (parsed.tag) canonSp.set('tag', parsed.tag)
+  if (parsed.cat) canonSp.set('cat', parsed.cat)
+  if (parsed.site) canonSp.set('site', parsed.site)
+  if (parsed.page && parsed.page > 1) canonSp.set('page', String(parsed.page))
+  const canonicalPath = `/?${canonSp.toString()}`
+  const canonical = origin ? `${origin}${canonicalPath}` : canonicalPath
+
+  const og: Metadata['openGraph'] = {
+    title,
+    description,
+    type: 'website',
+    siteName: siteTitle,
+  }
+  if (cover) og.images = [{ url: cover, alt: title }]
+
+  return {
+    title,
+    description,
+    keywords: siteKeywords ? siteKeywords.split(/[,，、;；\s]+/).filter(Boolean) : undefined,
+    openGraph: og,
+    alternates: { canonical },
+    robots: parsed.view === 'search' || parsed.view === 'keyword' ? 'noindex,follow' : 'index,follow',
+  }
+}
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
+  const sp = await searchParams
+  const parsed = parseView(sp)
+
+  if (parsed.isSite && parsed.view) {
+    // 前台站点: 透传 initialView (parseView 同构, 逐字段传, 含 theme 预览覆盖)
+    const initialView = {
+      view: parsed.view,
+      bookId: parsed.bookId,
+      chapterId: parsed.chapterId,
+      q: parsed.q,
+      tag: parsed.tag,
+      cat: parsed.cat,
+      page: parsed.page,
+      site: parsed.site,
+      theme: parsed.theme,
+    }
+    return <PublicSite initialSiteId={parsed.site} initialView={initialView} />
+  }
+
+  // 后台管理: 默认入口 (?admin=1 或无 view)
+  return <AdminApp />
 }
