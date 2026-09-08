@@ -29,7 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Check, Download, Globe, Inbox, Loader2, Pencil, Plus, RefreshCw, Star, Trash2 } from 'lucide-react'
+import { Check, Download, Globe, Inbox, Loader2, Pencil, Plus, RefreshCw, Star, Trash2, Activity } from 'lucide-react'
 import { toast } from 'sonner'
 import { createSiteSchema, firstZodError } from '@/lib/validation'
 import {
@@ -98,6 +98,8 @@ export function SitesSection() {
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false)
   const [pendingTheme, setPendingTheme] = useState('')
   const [pendingOffset, setPendingOffset] = useState('')
+  // ---- 健康检查状态 (Task 23-A 新功能): 单次探活进行中的站点 ID 集合 ----
+  const [healthChecking, setHealthChecking] = useState<Set<string>>(new Set())
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -235,6 +237,32 @@ export function SitesSection() {
       { action: 'offset', payload: { offset } },
       (r) => `已将 ${r.affected ?? 0} 个站点的书库偏移量设为 ${offset}`
     )
+  }
+
+  // ---- 单站健康检查 (Task 23-A 新功能): 调 /api/admin/sites/[id]/health HEAD 探活 ----
+  // 5s 超时; 站点 loopback 直接 reachable: false; toast 反馈"✅ 站点可达 (code, ms)" 或 "❌ 站点不可达: <error>"
+  const checkHealth = async (s: SiteRow) => {
+    if (healthChecking.has(s.id)) return
+    setHealthChecking((prev) => new Set(prev).add(s.id))
+    try {
+      const data = await api.get<{ reachable: boolean; statusCode: number; responseTimeMs: number; error?: string }>(
+        `/api/admin/sites/${s.id}/health`
+      )
+      if (data.reachable) {
+        toast.success(`✅ 站点可达 (${data.statusCode}, ${data.responseTimeMs}ms)`, { description: `「${s.name}」 ${s.domain}` })
+      } else {
+        const reason = data.error || (data.statusCode === 0 ? '网络层失败或本地地址' : `HTTP ${data.statusCode}`)
+        toast.error(`❌ 站点不可达: ${reason}`, { description: `「${s.name}」 ${s.domain}` })
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '健康检查请求失败')
+    } finally {
+      setHealthChecking((prev) => {
+        const next = new Set(prev)
+        next.delete(s.id)
+        return next
+      })
+    }
   }
 
   return (
@@ -432,6 +460,22 @@ export function SitesSection() {
                       <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs text-zinc-400 hover:text-zinc-100" onClick={() => openEdit(s)}>
                         <Pencil className="h-3 w-3" />
                         编辑
+                      </Button>
+                      {/* Task 23-A 新功能: 单站健康检查 — HEAD 探活站点域名, 5s 超时, toast 反馈结果 */}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 gap-1 px-2 text-xs text-emerald-400/80 hover:text-emerald-400"
+                        title={`探活「${s.name}」域名可达性 (5s 超时)`}
+                        disabled={healthChecking.has(s.id)}
+                        onClick={() => checkHealth(s)}
+                      >
+                        {healthChecking.has(s.id) ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Activity className="h-3 w-3" />
+                        )}
+                        健康检查
                       </Button>
                       {/* Task 12-A 新功能: 全站书籍 CSV 导出 — 新 tab 打开流式 CSV 下载 */}
                       <Button

@@ -123,4 +123,4 @@ async function main() {
   console.log('入库结果: OK id=' + j.data?.id)
 }
 
-main()
+if (import.meta.main) main().catch((e) => { console.error(e); process.exit(1) })

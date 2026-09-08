@@ -28,6 +28,10 @@ export function TestPanel({ section, rule, fetchConfig, cleanConfig, defaultUrl 
   const [result, setResult] = useState<RuleTestResult | null>(null)
   const [error, setError] = useState('')
   const aliveRef = useRef(true)
+  // 22-A: 请求序列号防竞态 — 多次快速点击"开始测试"会并发 fetch, 后发先至者 setResult 会覆盖最新结果
+  // (stale-overwrite race). aliveRef 只防 unmount, 不防 in-flight 竞态。每次 fetch 前自增计数器,
+  // 仅当响应返回时计数器仍为自己 ID 才允许 setResult/setError, 旧响应被静默丢弃。
+  const reqIdRef = useRef(0)
 
   // 卸载后(编辑器关闭/切页签)停止异步 setState
   useEffect(() => {
@@ -41,6 +45,7 @@ export function TestPanel({ section, rule, fetchConfig, cleanConfig, defaultUrl 
       setError('请输入测试 URL')
       return
     }
+    const myId = ++reqIdRef.current
     setLoading(true)
     setError('')
     setResult(null)
@@ -53,13 +58,14 @@ export function TestPanel({ section, rule, fetchConfig, cleanConfig, defaultUrl 
         // 清洗配置仅在 content 段生效(后端只在该段消费), 缺省时后端用默认清洗
         ...(section === 'content' && cleanConfig ? { clean: cleanConfig } : {}),
       })
-      if (!aliveRef.current) return
+      // 22-A: 仅当仍是最新请求才提交结果, 否则丢弃旧响应(stale-overwrite 防护)
+      if (!aliveRef.current || myId !== reqIdRef.current) return
       setResult(data)
     } catch (e) {
-      if (!aliveRef.current) return
+      if (!aliveRef.current || myId !== reqIdRef.current) return
       setError(e instanceof Error ? e.message : '测试失败')
     } finally {
-      if (aliveRef.current) setLoading(false)
+      if (aliveRef.current && myId === reqIdRef.current) setLoading(false)
     }
   }
 

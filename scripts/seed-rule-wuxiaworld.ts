@@ -128,6 +128,6 @@ async function main() {
   if (!json.ok) process.exit(1)
 }
 
-main()
+if (import.meta.main) main().catch((e) => { console.error(e); process.exit(1) })
 
 export {}

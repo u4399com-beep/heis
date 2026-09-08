@@ -83,6 +83,8 @@ export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProp
   const [enabled, setEnabled] = useState(true)
   const [config, setConfig] = useState<RuleConfig>(() => safeParseRuleConfig(''))
   const [saving, setSaving] = useState(false)
+  // 22-A: 记忆上次编辑的段页签, 重开编辑器不再恒落列表页; 持久化到 localStorage.
+  const [activeTab, setActiveTab] = useState<string>('list')
 
   useEffect(() => {
     if (open) {
@@ -93,6 +95,19 @@ export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProp
       setConfig(safeParseRuleConfig(rule?.config))
     }
   }, [open, rule])
+
+  // 22-A: mount 时读 localStorage 恢复上次 tab, 后续变更同步写回.
+  // 避开 SSR 窗口检测防 hydration mismatch; 首次渲染恒 'list' 与服务端一致.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const saved = window.localStorage.getItem('heis:rule-editor-tab')
+    if (saved) setActiveTab(saved)
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    window.localStorage.setItem('heis:rule-editor-tab', activeTab)
+  }, [activeTab])
 
   const setSection = (section: RuleSection, patch: Partial<PageRule>) => {
     setConfig((c) => ({ ...c, [section]: { ...c[section], ...patch } }))
@@ -169,7 +184,8 @@ export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProp
           </div>
 
           {/* forceMount: 页签切换不卸载面板, 保留各段测试面板的 URL/结果/加载状态(隐藏由 .rule-tabs CSS 负责) */}
-          <Tabs defaultValue="list" className="rule-tabs mt-5">
+          {/* 22-A: value/onValueChange 受控 + localStorage 持久化, 重开编辑器记忆上次页签 */}
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="rule-tabs mt-5">
             <TabsList className="h-9 w-full justify-start gap-1 overflow-x-auto border border-zinc-800 bg-zinc-950">
               <TabsTrigger value="list" className="px-3 text-xs">列表页</TabsTrigger>
               <TabsTrigger value="book" className="px-3 text-xs">书籍信息页</TabsTrigger>
@@ -460,9 +476,10 @@ function FetchPanel({ fetch: fc, onChange }: { fetch: FetchConfig; onChange: (p:
             <Label className="text-xs text-zinc-400">超时 (ms)</Label>
             <Input
               type="number"
+              min={0}
               className="h-9 border-zinc-700 bg-zinc-950 text-sm"
               value={fc.timeout}
-              onChange={(e) => onChange({ timeout: Number(e.target.value) || 20000 })}
+              onChange={(e) => onChange({ timeout: Math.max(0, Number(e.target.value) || 20000) })}
             />
           </div>
           <div className="space-y-1.5">
@@ -472,7 +489,7 @@ function FetchPanel({ fetch: fc, onChange }: { fetch: FetchConfig; onChange: (p:
               min={0}
               className="h-9 border-zinc-700 bg-zinc-950 text-sm"
               value={fc.retries}
-              onChange={(e) => onChange({ retries: Number(e.target.value) || 0 })}
+              onChange={(e) => onChange({ retries: Math.max(0, Number(e.target.value) || 0) })}
             />
           </div>
         </div>
@@ -779,7 +796,7 @@ function CleanPanel({ clean, onChange }: { clean: CleanConfig; onChange: (p: Par
             className="h-9 border-zinc-700 bg-zinc-950 font-mono text-xs"
             placeholder="p, br, b, strong, em, i, u"
             value={(clean.whitelist || []).join(', ')}
-            onChange={(e) => onChange({ whitelist: e.target.value.split(/[,,]/).map((s) => s.trim()).filter(Boolean) })}
+            onChange={(e) => onChange({ whitelist: e.target.value.split(/[,，、]/).map((s) => s.trim()).filter(Boolean) })}
           />
         </div>
         <ToggleRow label="规范段落 (合并空段 / 缩进清理)" checked={clean.normalize} onChange={(v) => onChange({ normalize: v })} />

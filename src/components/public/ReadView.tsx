@@ -14,6 +14,10 @@
 //     localStorage `heis:auto-night` = { enabled, startHour, endHour }
 //     开启后, 进入阅读页 + 每 5 分钟复查时, 若本地时间落在 [startHour, endHour) 区间
 //     自动 setNight(true); 手动切换仍可临时覆盖, 下个 interval tick 在区间内会再次应用
+// - 阅读时长统计 (Task 23-A 新功能):
+//     localStorage `heis:read-time:<bookId>` 按书累加秒数; 30s setInterval tick,
+//     隐藏 tab 不计时(document.visibilityState 暂停), unmount 时按真实间隔 flush。
+//     右下角小角标显示 "已读 X 分钟" (≥60min 显示 "X 小时 Y 分钟")
 // ============================================================
 'use client'
 
@@ -39,6 +43,16 @@ const READER_PREFS_KEY = 'heis:read:prefs'
 const AUTO_NIGHT_KEY = 'heis:auto-night'
 const AUTO_NIGHT_INTERVAL_MS = 5 * 60 * 1000 // 5 分钟复查一次, 长会话跨过 19:00 自动切换
 const bookmarkKey = (bookId: string) => `heis:bookmark:${bookId}`
+// 阅读时长统计 (Task 23-A): localStorage 累计秒数, 按书 ID 分桶
+const readTimeKey = (bookId: string) => `heis:read-time:${bookId}`
+const READ_TIME_TICK_MS = 30 * 1000 // 30s 一次 tick, 避免高频写 localStorage
+
+/** 阅读时长格式化: <60min → "X 分钟", ≥60min → "X 小时 Y 分钟" */
+function formatReadTime(sec: number): string {
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min} 分钟`
+  return `${Math.floor(min / 60)} 小时 ${min % 60} 分钟`
+}
 
 /** 阅读预设 (Task 13-A 新功能): 字号 / 行距 / 宽度 三参数一档, 点击同步设置 */
 interface ReadPreset {
@@ -249,6 +263,9 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
   const [readPrefs, setReadPrefs] = useState<ReadPrefs>(readStoredPrefs)
   // 自动夜间模式按时切换配置 (Task 18-A): localStorage `heis:auto-night`
   const [autoNight, setAutoNight] = useState<AutoNightConfig>(readStoredAutoNight)
+  // 阅读时长统计 (Task 23-A): 按书累加秒数, 仅当 >0 时右下角小角标显示
+  // SSR 侧初始 0, mount 时从 localStorage 读取后 setState(客户端渲染无 hydration 冲突)
+  const [readTime, setReadTime] = useState(0)
   const [prevCh, setPrevCh] = useState(chapterId)
   // 书签续读 toast: 从外部进入一本书且当前章节 != 上次保存章节时, 顶部浮现"上次阅读到: X [继续阅读]"
   const [resumeToast, setResumeToast] = useState<{ id: string; title: string } | null>(null)
@@ -411,6 +428,58 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     const id = window.setInterval(check, AUTO_NIGHT_INTERVAL_MS)
     return () => window.clearInterval(id)
   }, [autoNight])
+
+  // 阅读时长统计 (Task 23-A 新功能): 按 bookId 累加秒数到 localStorage,
+  // 30s tick 一次, 隐藏 tab 暂停计数(document.visibilityState), unmount 时按真实间隔 flush。
+  // 与 ae 滚动位置 / af 自动夜间 effect 使用不同 localStorage key, 互不冲突。
+  // 仅在 bookId 已知(data 加载完毕)后启动, 避免空 key 误写。
+  const readTimeBookId = data?.book.id
+  useEffect(() => {
+    if (!readTimeBookId) return
+    const key = readTimeKey(readTimeBookId)
+    // 初次进入读取已有累计, 防止跨 mount 丢失(同书换章时 remount 会重新进 effect)。
+    // 用 setTimeout(0) 把 setState 推迟到 effect body 之外, 避免 react-hooks/set-state-in-effect 告警。
+    const initFromStorage = () => {
+      try {
+        const raw = localStorage.getItem(key)
+        if (raw) {
+          const n = Number(raw) || 0
+          if (n > 0) setReadTime(n)
+        }
+      } catch {
+        /* 隐私模式 / 配额满 → 静默 */
+      }
+    }
+    let lastTick = Date.now()
+    const flush = () => {
+      const now = Date.now()
+      const delta = Math.round((now - lastTick) / 1000)
+      // 仅在可见时累计(隐藏 tab 不计时, 避免后台停留虚高)
+      if (delta > 0 && document.visibilityState === 'visible') {
+        try {
+          const total = (Number(localStorage.getItem(key)) || 0) + delta
+          localStorage.setItem(key, String(total))
+          setReadTime(total)
+        } catch {
+          /* 隐私模式 / 配额满 → 静默 */
+        }
+      }
+      lastTick = now
+    }
+    const initTimer = window.setTimeout(initFromStorage, 0)
+    const interval = window.setInterval(flush, READ_TIME_TICK_MS)
+    // 切回可见时重置 lastTick, 避免长时间隐藏后首 tick 把隐藏期秒数累加
+    const onVis = () => {
+      if (document.visibilityState === 'visible') lastTick = Date.now()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.clearTimeout(initTimer)
+      window.clearInterval(interval)
+      flush() // unmount 时按真实间隔 flush 残余(用户 45s 关闭页 → 加 45s 非 30s)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [readTimeBookId])
 
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   useSiteSEO({
@@ -630,12 +699,30 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     </div>
   ) : null
 
+  // 阅读时长小角标 (Task 23-A 新功能): 右下角浮节点, 仅当累计 > 0 时显示。
+  // 位置避开 autoNightPill(右上)与 resumeNotice(顶部居中), 放右下 z 较低, 不遮挡阅读内容。
+  // 与 autoNightPill 同款 backdrop-blur + surfaceAlt 背景, 视觉一致。
+  const readTimeBadge = data && readTime > 0 ? (
+    <div
+      className="fixed bottom-3 right-3 z-[50] inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] shadow-lg backdrop-blur sm:bottom-4 sm:right-4"
+      style={{ background: v.surfaceAlt, color: v.textMuted, border: `1px solid ${v.border}`, borderRadius: v.radius }}
+      role="status"
+      aria-live="polite"
+      aria-label={`已阅读 ${formatReadTime(readTime)}`}
+      title={`本书累计阅读时长 (按书 ID 分桶, 隐藏 tab 不计时)`}
+    >
+      <Clock className="h-3 w-3" aria-hidden />
+      <span>已读 {formatReadTime(readTime)}</span>
+    </div>
+  ) : null
+
   if (layout === 'immersive')
     return (
       <>
         {resumeNotice}
         {presetsBar}
         {autoNightPill}
+        {readTimeBadge}
         <ReadImmersive key={`ri-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -645,6 +732,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
         {resumeNotice}
         {presetsBar}
         {autoNightPill}
+        {readTimeBadge}
         <ReadPaginated key={`rp-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -654,6 +742,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
         {resumeNotice}
         {presetsBar}
         {autoNightPill}
+        {readTimeBadge}
         <ReadPili key={`rpl-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -662,6 +751,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
       {resumeNotice}
       {presetsBar}
       {autoNightPill}
+      {readTimeBadge}
       <ReadClassic key={`rc-${chapterId || ''}`} {...shared} />
     </>
   )

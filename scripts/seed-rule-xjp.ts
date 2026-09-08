@@ -186,4 +186,4 @@ async function main() {
   if (!json.ok) process.exit(1)
 }
 
-if (import.meta.main) main()
+if (import.meta.main) main().catch((e) => { console.error(e); process.exit(1) })

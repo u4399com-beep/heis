@@ -373,6 +373,6 @@ async function main() {
   }
 }
 
-main()
+if (import.meta.main) main().catch((e) => { console.error(e); process.exit(1) })
 
 export {}

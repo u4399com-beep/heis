@@ -246,6 +246,6 @@ async function main() {
   if (!allPass) process.exit(2)
 }
 
-main()
+if (import.meta.main) main().catch((e) => { console.error(e); process.exit(1) })
 
 export {}

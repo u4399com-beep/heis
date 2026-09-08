@@ -320,6 +320,6 @@ async function main() {
 }
 
 // 直接执行时才入库; 被 import(离线验证脚本复用 rule)时不触发副作用
-if (import.meta.main) main()
+if (import.meta.main) main().catch((e) => { console.error(e); process.exit(1) })
 
 export {}

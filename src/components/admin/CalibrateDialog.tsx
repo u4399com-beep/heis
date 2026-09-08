@@ -529,18 +529,27 @@ export function CalibrateDialog({ open, onOpenChange, rule }: CalibrateDialogPro
       }
       // ② 降级: apply 路由未实现(404/405)或异常 → 读规则 config JSON,
       //    改写 config.fetch.hostGateLimit 后经 PUT 部分更新回写
+      // 22-A: 拆分 GET vs PUT catch — 原宽 catch 让 GET 404(规则详情拉不到) 也走兜底 JSON,
+      //    用户误以为 apply 未实现而非权限/网络问题; 现在分别提示, GET 失败直接 return,
+      //    仅 PUT 失败才进 JSON 兜底。
+      let detail: { config: string } | undefined
       try {
-        const detail = await api.get<{ config: string }>(`/api/admin/rules/${ruleId}`)
-        const rawCfg = safeJsonParse<Record<string, unknown>>(detail?.config ?? '', {})
-        const fetchCfg: Record<string, unknown> = isPlainObj(rawCfg.fetch) ? { ...rawCfg.fetch } : {}
-        fetchCfg.hostGateLimit = hostGateLimit
+        detail = await api.get<{ config: string }>(`/api/admin/rules/${ruleId}`)
+      } catch (e) {
+        toast.error('规则详情拉取失败: ' + (e instanceof Error ? e.message : '未知错误'))
+        return
+      }
+      const rawCfg = safeJsonParse<Record<string, unknown>>(detail?.config ?? '', {})
+      const fetchCfg: Record<string, unknown> = isPlainObj(rawCfg.fetch) ? { ...rawCfg.fetch } : {}
+      fetchCfg.hostGateLimit = hostGateLimit
+      try {
         await api.put(`/api/admin/rules/${ruleId}`, { config: { ...rawCfg, fetch: fetchCfg } })
         setApplied(true)
         toast.success('已写入规则(经规则配置回写)')
-      } catch {
+      } catch (e) {
         // ③ 终极兜底: 展示可复制 JSON, 引导手动填入规则
         setFallbackJson(JSON.stringify({ fetch: { hostGateLimit } }, null, 2))
-        toast.error('自动写入失败, 推荐值请手动填入规则(已生成可复制配置)')
+        toast.error('写回失败, 推荐值请手动填入规则: ' + (e instanceof Error ? e.message : '未知错误'))
       }
     } finally {
       setApplying(false)

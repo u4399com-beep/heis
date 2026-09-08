@@ -38,6 +38,8 @@ bash install.sh
 #   bash install.sh --no-autofill    # 不自动填充
 #   bash install.sh --update         # 拉取最新并升级
 #   bash install.sh --status         # 查看运行状态
+#   bash install.sh --doctor         # 健康诊断 (13 项检查)
+#   bash install.sh --upgrade-config # 配置迁移检查
 #   bash install.sh --logs           # 查看日志
 #   bash install.sh --backup         # 手动备份 db + data
 #   bash install.sh --restore        # 从备份恢复

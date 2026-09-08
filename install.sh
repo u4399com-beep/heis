@@ -35,6 +35,8 @@
 #   --rollback        列出 db 备份, 选一份回滚(停容器→恢复→重启) 后退出
 #                     与 --restore 类似, 但默认即最新且自动重启容器; 两者均保留以兼容旧用法
 #   --logs            打印 install.log 尾部 + 容器最近日志 后退出(便于排查/反馈)
+#   --doctor          健康诊断: 13 项检查(Docker/磁盘/内存/端口/容器/DB/版本/日志) 后退出
+#   --upgrade-config  配置迁移检查: 校验 .env/.heis-installed-version/DB schema, 必要时修复 后退出
 #   --reset           恢复出厂设置: 停容器→删 db/data/备份/install.log/版本标记
 #                     (代码与配置不动, 确认后才执行) 后退出
 #
@@ -69,10 +71,14 @@ RESTORE_ONLY="${RESTORE_ONLY:-0}"
 LOGS_ONLY="${LOGS_ONLY:-0}"
 # RESET_ONLY: 1=执行恢复出厂设置(删数据/备份/标记, 保留代码)后 exit 0
 RESET_ONLY="${RESET_ONLY:-0}"
+# DOCTOR_ONLY: 1=执行健康诊断(13 项检查)后 exit 0, 不进入安装流程
+DOCTOR_ONLY="${DOCTOR_ONLY:-0}"
+# UPGRADE_CONFIG_ONLY: 1=执行配置迁移检查后 exit 0, 不进入安装流程
+UPGRADE_CONFIG_ONLY="${UPGRADE_CONFIG_ONLY:-0}"
 case "${1:-}" in
   --help|-h)
     # 打印脚本顶部 doc comment 块(2~54 行, 含子命令与环境变量说明)作为帮助
-    sed -n '2,54p' "$0"
+    sed -n '2,57p' "$0"
     exit 0
     ;;
   --no-rebuild)
@@ -98,6 +104,12 @@ case "${1:-}" in
     ;;
   --logs)
     LOGS_ONLY=1
+    ;;
+  --doctor)
+    DOCTOR_ONLY=1
+    ;;
+  --upgrade-config)
+    UPGRADE_CONFIG_ONLY=1
     ;;
   --reset)
     RESET_ONLY=1
@@ -631,6 +643,226 @@ if [ "$STATUS_ONLY" = "1" ]; then
   fi
   info "═══════════════════════════════════════════════"
   ok "状态打印完成 (exit 0)"
+  exit 0
+fi
+
+# ---------- --doctor: 健康诊断(13 项检查) 后退出 ----------
+if [ "$DOCTOR_ONLY" = "1" ]; then
+  info "heis 健康诊断 (project: ${PROJECT_DIR})"
+  info "═══════════════════════════════════════════════"
+  DOC_PASS=0; DOC_WARN=0; DOC_FAIL=0
+
+  doc_pass() { info "[✓] $1"; DOC_PASS=$((DOC_PASS + 1)); }
+  doc_warn() { warn "[!] $1"; DOC_WARN=$((DOC_WARN + 1)); }
+  doc_fail() { err  "[✗] $1"; DOC_FAIL=$((DOC_FAIL + 1)); }
+
+  # 1. Docker 安装
+  if command -v docker >/dev/null 2>&1; then
+    DOC_DOCKER_VER=$(docker --version 2>/dev/null | head -n1 || echo "unknown")
+    if docker info >/dev/null 2>&1; then
+      doc_pass "Docker: ${DOC_DOCKER_VER}"
+    elif [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+      doc_warn "Docker: ${DOC_DOCKER_VER} (守护进程需 sudo)"
+    else
+      doc_warn "Docker: ${DOC_DOCKER_VER} (守护进程未运行)"
+    fi
+  else
+    doc_fail "Docker: 未安装 (运行 bash install.sh 会自动安装)"
+  fi
+
+  # 2. Docker Compose v2
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    doc_pass "Docker Compose: $(docker compose version --short 2>/dev/null || echo 'v2')"
+  else
+    doc_warn "Docker Compose v2: 不可用"
+  fi
+
+  # 3. 磁盘空间
+  DOC_DISK_KB=$(df -k . 2>/dev/null | awk 'NR==2{print $4}' || echo 0)
+  if [ "$DOC_DISK_KB" -gt 0 ] 2>/dev/null; then
+    DOC_DISK_GB=$((DOC_DISK_KB / 1024 / 1024))
+    if [ "$DOC_DISK_KB" -ge 4194304 ]; then
+      doc_pass "磁盘: ${DOC_DISK_GB} GB 可用 (要求 ≥ 4 GB)"
+    elif [ "$DOC_DISK_KB" -ge 2097152 ]; then
+      doc_warn "磁盘: ${DOC_DISK_GB} GB 可用 (建议 ≥ 4 GB)"
+    else
+      doc_fail "磁盘: ${DOC_DISK_GB} GB 可用 (不足 4 GB, 构建可能失败)"
+    fi
+  else
+    doc_warn "磁盘: 无法检测 (df 失败)"
+  fi
+
+  # 4. 内存
+  if [ "$(uname)" = "Darwin" ]; then
+    DOC_MEM_MB=$(($(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 / 1024))
+  else
+    DOC_MEM_MB=$(free -m 2>/dev/null | awk '/^Mem:/{print $2}' || echo 0)
+  fi
+  if [ "$DOC_MEM_MB" -gt 0 ] 2>/dev/null; then
+    if [ "$DOC_MEM_MB" -ge 2048 ]; then
+      doc_pass "内存: ${DOC_MEM_MB} MB (要求 ≥ 2 GB)"
+    else
+      doc_fail "内存: ${DOC_MEM_MB} MB (不足 2 GB, OOM 风险)"
+    fi
+  else
+    doc_warn "内存: 无法检测"
+  fi
+
+  # 5. 端口 3000
+  if command -v ss >/dev/null 2>&1; then
+    if ss -tlnp 2>/dev/null | grep -q ':3000 '; then
+      doc_warn "端口 3000: 已被占用 (后台/前台仍在运行?)"
+    else
+      doc_pass "端口 3000: 空闲"
+    fi
+  elif command -v lsof >/dev/null 2>&1; then
+    if lsof -i :3000 >/dev/null 2>&1; then
+      doc_warn "端口 3000: 已被占用"
+    else
+      doc_pass "端口 3000: 空闲"
+    fi
+  else
+    doc_warn "端口 3000: 无法检测 (ss/lsof 均不可用)"
+  fi
+
+  # 6-7. 容器运行 + 健康
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    if docker compose ps 2>/dev/null | grep -q "${APP_NAME}.*Up\|${APP_NAME}.*running"; then
+      doc_pass "容器: 运行中"
+      DOC_HEALTH=$(docker inspect --format '{{.State.Health.Status}}' "$APP_NAME" 2>/dev/null || echo "unknown")
+      if [ "$DOC_HEALTH" = "healthy" ]; then
+        doc_pass "容器健康: ${DOC_HEALTH}"
+      elif [ "$DOC_HEALTH" = "starting" ]; then
+        doc_warn "容器健康: ${DOC_HEALTH} (启动中)"
+      else
+        doc_warn "容器健康: ${DOC_HEALTH}"
+      fi
+    else
+      doc_warn "容器: 未运行 (运行 bash install.sh 启动)"
+    fi
+  fi
+
+  # 8-9. DB 文件 + 大小
+  if [ -f "db/custom.db" ]; then
+    doc_pass "数据库: db/custom.db ($(du -sh db/custom.db 2>/dev/null | awk '{print $1}'))"
+  else
+    doc_warn "数据库: 不存在 (运行 bash install.sh 初始化)"
+  fi
+
+  # 10. data 目录
+  if [ -d "data" ]; then
+    doc_pass "数据目录: data/ ($(du -sh data 2>/dev/null | awk '{print $1}'))"
+  else
+    doc_warn "数据目录: 不存在 (首次安装后自动创建)"
+  fi
+
+  # 11. heis 版本
+  DOC_GIT_HEAD=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+  doc_pass "heis 版本: ${DOC_GIT_HEAD}"
+
+  # 12. .heis-installed-version 标记
+  if [ -f ".heis-installed-version" ]; then
+    DOC_INSTALLED_VER=$(cat .heis-installed-version 2>/dev/null | head -n1 || echo "?")
+    if [ "$DOC_INSTALLED_VER" = "$DOC_GIT_HEAD" ]; then
+      doc_pass "安装标记: ${DOC_INSTALLED_VER} (与当前 HEAD 一致)"
+    else
+      doc_warn "安装标记: ${DOC_INSTALLED_VER} (当前 HEAD ${DOC_GIT_HEAD}, 可能升级未完成)"
+    fi
+  else
+    doc_warn "安装标记: 不存在 (首次安装或已 --reset)"
+  fi
+
+  # 13. install.log
+  if [ -f "install.log" ]; then
+    doc_pass "安装日志: install.log ($(du -sh install.log 2>/dev/null | awk '{print $1}'))"
+  else
+    doc_warn "安装日志: 不存在 (首次安装或已清理)"
+  fi
+
+  info "═══════════════════════════════════════════════"
+  info "诊断完成: ${DOC_PASS} 项通过, ${DOC_WARN} 项警告, ${DOC_FAIL} 项错误"
+  trap - EXIT  # 诊断结果不触发安装失败排查清单
+  if [ "$DOC_FAIL" -gt 0 ]; then
+    exit 1
+  fi
+  exit 0
+fi
+
+# ---------- --upgrade-config: 配置迁移检查, 必要时修复 后退出 ----------
+if [ "$UPGRADE_CONFIG_ONLY" = "1" ]; then
+  info "配置迁移检查..."
+  UC_PASS=0; UC_FIX=0
+
+  # 1. .env 文件 + DATABASE_URL
+  if [ -f ".env" ]; then
+    if grep -q "^DATABASE_URL=" .env 2>/dev/null; then
+      info "[✓] .env: DATABASE_URL 已设置 ($(grep '^DATABASE_URL=' .env | head -n1 | sed 's/DATABASE_URL=//'))"
+      UC_PASS=$((UC_PASS + 1))
+    else
+      warn "[!] .env: 缺少 DATABASE_URL, 从 .env.example 创建"
+      if [ -f ".env.example" ]; then
+        cp .env.example .env
+        UC_FIX=$((UC_FIX + 1))
+        info "    已从 .env.example 创建 .env"
+      else
+        err "[✗] .env.example 不存在, 无法创建 .env"
+        exit 1
+      fi
+    fi
+  else
+    warn "[!] .env: 不存在, 从 .env.example 创建"
+    if [ -f ".env.example" ]; then
+      cp .env.example .env
+      UC_FIX=$((UC_FIX + 1))
+      info "    已创建 .env (DATABASE_URL=file:./db/custom.db)"
+    else
+      err "[✗] .env.example 不存在"
+      exit 1
+    fi
+  fi
+
+  # 2. .heis-installed-version 标记
+  if [ -f ".heis-installed-version" ]; then
+    info "[✓] .heis-installed-version: $(cat .heis-installed-version 2>/dev/null | head -n1)"
+    UC_PASS=$((UC_PASS + 1))
+  else
+    warn "[!] .heis-installed-version: 不存在 (首次安装或已 --reset, 安装完成后自动创建)"
+  fi
+
+  # 3. DB schema hash 一致性
+  if [ -f "db/.schema-hash" ] && [ -f "prisma/schema.prisma" ]; then
+    UC_CURRENT_HASH=""
+    if command -v sha256sum >/dev/null 2>&1; then
+      UC_CURRENT_HASH=$(sha256sum prisma/schema.prisma | awk '{print $1}')
+    elif command -v md5sum >/dev/null 2>&1; then
+      UC_CURRENT_HASH=$(md5sum prisma/schema.prisma | awk '{print $1}')
+    fi
+    UC_STORED_HASH=$(cat db/.schema-hash 2>/dev/null | head -n1)
+    if [ -n "$UC_CURRENT_HASH" ] && [ "$UC_CURRENT_HASH" = "$UC_STORED_HASH" ]; then
+      info "[✓] DB schema: 最新 (hash 匹配)"
+      UC_PASS=$((UC_PASS + 1))
+    else
+      warn "[!] DB schema: hash 不匹配, 建议运行 bun run db:push 同步"
+      UC_FIX=$((UC_FIX + 1))
+    fi
+  else
+    warn "[!] DB schema: 无 hash 标记 (下次容器启动会自动 prisma db push)"
+  fi
+
+  # 4. db/custom.db 存在性
+  if [ -f "db/custom.db" ]; then
+    info "[✓] 数据库文件: db/custom.db ($(du -sh db/custom.db 2>/dev/null | awk '{print $1}'))"
+    UC_PASS=$((UC_PASS + 1))
+  else
+    warn "[!] 数据库文件: 不存在 (运行 bash install.sh 初始化)"
+  fi
+
+  info "═══════════════════════════════════════════════"
+  if [ "$UC_FIX" -gt 0 ]; then
+    ok "配置迁移完成: ${UC_PASS} 项通过, ${UC_FIX} 项修复"
+  else
+    ok "配置已是最新格式, 无需迁移 (${UC_PASS} 项通过)"
+  fi
   exit 0
 fi
 

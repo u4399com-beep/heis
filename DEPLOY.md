@@ -25,6 +25,8 @@
 | 不自动填充 | `AUTO_FILL=0 bash install.sh` 或 `bash install.sh --no-autofill` |
 | 拉取并升级 | `bash install.sh --update`（自动 `git pull --ff-only` + 备份 DB + 重建） |
 | 查看运行状态 | `bash install.sh --status`（容器/版本/数据大小，只读不安装） |
+| 健康诊断 | `bash install.sh --doctor`（13 项检查: Docker/磁盘/内存/端口/容器/DB/版本/日志） |
+| 配置迁移检查 | `bash install.sh --upgrade-config`（校验 .env/版本标记/DB schema, 必要时修复） |
 | 查看安装/容器日志 | `bash install.sh --logs`（install.log 尾部 + 容器日志尾部，只读） |
 | 手动备份 | `bash install.sh --backup`（备份 `db` + `data`，保留最近 5 份） |
 | 从备份恢复 | `bash install.sh --restore`（列出 `db.bak.*`，选一份恢复 db + 匹配时间戳的 data） |
@@ -695,6 +697,42 @@ docker compose up -d
 
 # 4) 检查状态
 bash install.sh --status
+```
+
+---
+
+## 三·七、诊断与配置迁移（一键命令）
+
+### `bash install.sh --doctor` — 健康诊断（13 项检查）
+
+13 项检查: Docker 安装 / Docker Compose v2 / 磁盘空间(≥4GB) / 内存(≥2GB) / 端口 3000 / 容器运行 / 容器健康 /
+DB 文件 / DB 大小 / data 目录 / heis 版本 / .heis-installed-version 标记 / install.log。
+
+每项输出 `[✓]` 通过 / `[!]` 警告 / `[✗]` 错误, 末尾汇总 `X 项通过, Y 项警告, Z 项错误`。
+有错误则 `exit 1`, 全过或仅警告则 `exit 0`。
+
+```bash
+bash install.sh --doctor
+# 输出示例:
+# [✓] 磁盘: 12 GB 可用 (要求 ≥ 4 GB)
+# [✓] 内存: 8192 MB (要求 ≥ 2 GB)
+# [!] 端口 3000: 已被占用 (后台/前台仍在运行?)
+# [✓] heis 版本: 7ab5d3d
+# 诊断完成: 10 项通过, 1 项警告, 0 项错误
+```
+
+### `bash install.sh --upgrade-config` — 配置迁移检查
+
+校验 4 项: `.env` 含 DATABASE_URL / `.heis-installed-version` 标记 / DB schema hash 一致性 / `db/custom.db` 存在。
+缺失项自动修复（从 `.env.example` 创建 `.env`, 提示运行 `bun run db:push`）。
+
+```bash
+bash install.sh --upgrade-config
+# 输出示例:
+# [✓] .env: DATABASE_URL 已设置 (file:./db/custom.db)
+# [✓] DB schema: 最新 (hash 匹配)
+# [✓] 数据库文件: db/custom.db (444 KB)
+# 配置已是最新格式, 无需迁移 (3 项通过)
 ```
 
 ---

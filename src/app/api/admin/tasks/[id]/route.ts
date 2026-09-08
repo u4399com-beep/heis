@@ -64,7 +64,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         if (mergedAuto === false) {
           TaskRunner.instance.cancelAutoRefresh(id)
         } else if (['done', 'error', 'stopped'].includes(exist.status) && !TaskRunner.instance.isRunning(id)) {
-          TaskRunner.instance.scheduleAutoRefresh(id, mergedInterval, task.name)
+          // 22-A: 透传 task.fetchConfig 让 runner.ts 内 computeOffPeakDelayMs 解析 offPeak 配置,
+          // 否则 PUT 在线调参(改 autoRefresh/refreshIntervalMin) 时 offPeak 字段被忽略, 任务立即排定而非等到夜间窗口。
+          TaskRunner.instance.scheduleAutoRefresh(id, mergedInterval, task.name, task.fetchConfig)
         }
       } catch { /* 排定面异常不影响任务更新主流程 */ }
     }

@@ -50,17 +50,20 @@ interface TaskForm {
   bookEnd: number
   recrawlMode: 'full' | 'incremental'
   storageMode: 'db' | 'txt'
-  threadMin: number
-  threadMax: number
-  intervalMin: number
-  intervalMax: number
+  // 22-A: 线程/间隔输入需允许临时空串便于清空重输, 改为 string 状态; 提交时才钳制为 number.
+  // 原 number 状态受控输入清空时 Math.max(1, Number('')=0)=1 会立即跳到 1, 用户无法清空再输新值.
+  threadMin: string
+  threadMax: string
+  intervalMin: string
+  intervalMax: string
   smartCategory: boolean
   smartComplete: boolean
   autoSuggest: boolean
   autoRefresh: boolean
   refreshIntervalMin: number
-  /** 仅夜间运行 (Task 13-A 新功能): UI-only 标志, 持久化到 fetchConfig JSON 的 offPeak 字段;
-   *  runner 当前不消费此字段(下方留 TODO ae round 实现), 仅作 UI 表达 + 入库存储 */
+  /** 仅夜间运行 (Task 13-A 新功能): UI 标志, 持久化到 fetchConfig JSON 的 offPeak 字段;
+   *  af round 已实装 runner 消费 — scheduleAutoRefresh 内通过 computeOffPeakDelayMs
+   *  解析此字段, 非夜间窗口会推迟到下个夜间窗口执行, 22-A 修复 PUT 透传 fetchConfig */
   offPeak: boolean
 }
 
@@ -76,10 +79,11 @@ const emptyForm: TaskForm = {
   bookEnd: 0,
   recrawlMode: 'incremental',
   storageMode: 'db',
-  threadMin: 1,
-  threadMax: 3,
-  intervalMin: 500,
-  intervalMax: 2000,
+  // 22-A: string 状态, 与输入框 value 类型一致
+  threadMin: '1',
+  threadMax: '3',
+  intervalMin: '500',
+  intervalMax: '2000',
   smartCategory: true,
   smartComplete: true,
   autoSuggest: true,
@@ -139,10 +143,12 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
         bookEnd: task.bookEnd ?? 0,
         recrawlMode: task.recrawlMode === 'full' ? 'full' : 'incremental',
         storageMode: task.storageMode === 'txt' ? 'txt' : 'db',
-        threadMin: task.threadMin,
-        threadMax: task.threadMax,
-        intervalMin: task.intervalMin,
-        intervalMax: task.intervalMax,
+        // 22-A: string 状态 + ?? 1 兑底(防御性, schema 有 default 不会真为 null),
+        // interval 默认 0 与下限语义一致; String() 转换与输入框 value 类型对齐.
+        threadMin: String(task.threadMin ?? 1),
+        threadMax: String(task.threadMax ?? 1),
+        intervalMin: String(task.intervalMin ?? 1),
+        intervalMax: String(task.intervalMax ?? 1),
         smartCategory: task.smartCategory,
         smartComplete: task.smartComplete,
         autoSuggest: task.autoSuggest,
@@ -193,16 +199,23 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
         return
       }
     }
-    if (form.threadMin > form.threadMax) {
+    if (form.autoRefresh && (form.refreshIntervalMin < 5 || form.refreshIntervalMin > 1440)) {
+      toast.error('自动刷新间隔需在 5 ~ 1440 分钟之间')
+      return
+    }
+    // 22-A: 字符串 -> 数值转换 + 钳制, 空串/非法值兜底为 1 或 0.
+    // threadMin/Max 至少 1, intervalMin/Max 至少 0; 用 Number 转换以兼容用户输入的 '5', ' 5 ' 等.
+    // 必须先转 number 再比较 — 字符串字典序比较 '5' > '10' 为 true 会导致误报.
+    const threadMin = Math.max(1, Number(form.threadMin) || 1)
+    const threadMax = Math.max(1, Number(form.threadMax) || 1)
+    const intervalMin = Math.max(0, Number(form.intervalMin) || 0)
+    const intervalMax = Math.max(0, Number(form.intervalMax) || 0)
+    if (threadMin > threadMax) {
       toast.error('线程数下限不能大于上限')
       return
     }
-    if (form.intervalMin > form.intervalMax) {
+    if (intervalMin > intervalMax) {
       toast.error('请求间隔下限不能大于上限 (ms)')
-      return
-    }
-    if (form.autoRefresh && (form.refreshIntervalMin < 5 || form.refreshIntervalMin > 1440)) {
-      toast.error('自动刷新间隔需在 5 ~ 1440 分钟之间')
       return
     }
     setSaving(true)
@@ -210,7 +223,16 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
       // 构造 fetchConfig JSON 字符串: 保留 task 原有 fetchConfig 字段, 仅覆盖/插入 offPeak
       // (Task 13-A). 新建任务时 task 为 null, base 为空对象, 仅含 offPeak 字段或 '{}'。
       const fetchConfigJson = buildFetchConfig(task?.fetchConfig, form.offPeak)
-      const body = { ...form, name: form.name.trim(), fetchConfig: fetchConfigJson }
+      // 22-A: 提交时显式转换为 number 覆盖 form 中的 string 状态, 与服务端 schema 一致.
+      const body = {
+        ...form,
+        name: form.name.trim(),
+        fetchConfig: fetchConfigJson,
+        threadMin,
+        threadMax,
+        intervalMin,
+        intervalMax,
+      }
       if (task) {
         await api.put(`/api/admin/tasks/${task.id}`, body)
         toast.success('任务已更新')
@@ -432,7 +454,7 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
                 min={1}
                 className="h-9 border-zinc-700 bg-zinc-950 text-sm"
                 value={form.threadMin}
-                onChange={(e) => patch({ threadMin: Math.max(1, num(Number(e.target.value))) })}
+                onChange={(e) => patch({ threadMin: e.target.value })}
               />
             </div>
             <div className="space-y-1.5">
@@ -442,7 +464,7 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
                 min={1}
                 className="h-9 border-zinc-700 bg-zinc-950 text-sm"
                 value={form.threadMax}
-                onChange={(e) => patch({ threadMax: Math.max(1, num(Number(e.target.value))) })}
+                onChange={(e) => patch({ threadMax: e.target.value })}
               />
             </div>
             <div className="space-y-1.5">
@@ -452,7 +474,7 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
                 min={0}
                 className="h-9 border-zinc-700 bg-zinc-950 text-sm"
                 value={form.intervalMin}
-                onChange={(e) => patch({ intervalMin: Math.max(0, num(Number(e.target.value))) })}
+                onChange={(e) => patch({ intervalMin: e.target.value })}
               />
             </div>
             <div className="space-y-1.5">
@@ -462,7 +484,7 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
                 min={0}
                 className="h-9 border-zinc-700 bg-zinc-950 text-sm"
                 value={form.intervalMax}
-                onChange={(e) => patch({ intervalMax: Math.max(0, num(Number(e.target.value))) })}
+                onChange={(e) => patch({ intervalMax: e.target.value })}
               />
             </div>
           </div>
@@ -500,8 +522,9 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
             )}
           </div>
 
-          {/* 仅夜间运行 (Task 13-A 新功能): UI-only 开关, 持久化到 fetchConfig.offPeak;
-              runner 当前不消费此字段, 仅作 UI 表达 + 入库存储, ae round 实现 scheduleAutoRefresh 内的延迟启动 */}
+          {/* 仅夜间运行 (Task 13-A 新功能): UI 开关, 持久化到 fetchConfig.offPeak;
+              af round 已实装 runner 消费 — scheduleAutoRefresh 内通过 computeOffPeakDelayMs
+              解析此字段, 非夜间窗口会推迟到下个夜间窗口执行, 22-A 修复 PUT 透传 fetchConfig */}
           <div className="space-y-1 rounded-md border border-zinc-800 bg-zinc-950/60 p-3">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">

@@ -190,4 +190,4 @@ async function main() {
   console.log('✅ 四段测试全部过线(list=8, toc=60, content≥100)')
 }
 
-if (import.meta.main) main()
+if (import.meta.main) main().catch((e) => { console.error(e); process.exit(1) })
