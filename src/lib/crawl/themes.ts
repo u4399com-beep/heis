@@ -1,5 +1,5 @@
 // ============================================================
-// 主题模版注册表 — 9 套完全不同风格的前台主题
+// 主题模版注册表 — 10 套完全不同风格的前台主题
 // 样式 / 颜色 / 布局 / 阅读版式 全部差异化, 均适配 TDK / SEO / GEO
 //
 // 双布局维度:
@@ -338,6 +338,34 @@ export const THEMES: ThemeDef[] = [
       headerStyle: 'pili',
     },
     preview: ['#ffffff', '#fd8929', '#d71704'],
+  },
+  {
+    id: 'ingml',
+    name: '瀚海书阁',
+    desc: '仿 ingml.cc·Tailwind 双模式(亮/暗)·横向卡片列表·典书版阅读',
+    layout: 'list',
+    dark: false, // 支持亮暗双模式, 默认亮
+    read: {
+      layout: 'classic', measure: 820, lineHeight: 1.8, fontBase: 18,
+      indent: true, justify: false, toolbar: 'inline', texture: 'none', chapterDeco: 'none',
+    },
+    vars: {
+      bg: '#ffffff',
+      surface: '#f8fafc',
+      surfaceAlt: '#f1f5f9',
+      text: '#1e293b',
+      textMuted: '#64748b',
+      // 项目色规禁止 indigo/blue, 改用 teal-600 替代 ingml.cc 原蓝主色
+      primary: '#0d9488',
+      primaryText: '#ffffff',
+      accent: '#f59e0b',
+      border: '#e2e8f0',
+      radius: '8px',
+      fontFamily: '"PingFang SC","Microsoft YaHei","Helvetica Neue",sans-serif',
+      cardShadow: '0 1px 3px rgba(0,0,0,0.08)',
+      headerStyle: 'solid',
+    },
+    preview: ['#ffffff', '#0d9488', '#f59e0b'],
   },
 ]
 
