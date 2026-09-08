@@ -347,11 +347,22 @@ function reorderWithVolumes(items: TocItem[]): TocItem[] {
   return out
 }
 
+/** URL 归一键(去重目录条目用):
+ *  - host 小写化(原实现保留大小写 → `Example.com/x` 与 `example.com/x` 被视为不同)
+ *  - 末尾斜杠折叠为空(`/a/b/` → `/a/b`, 根路径回退为 `/`)
+ *  - query 参数按字典序排序(原实现保留原始顺序 → `?b=2&a=1` 与 `?a=1&b=2` 视为不同)
+ *  修前同章多个 URL 仅参数顺序不同 → 误判为多条, 触发排序误排/重复清洗;
+ *  修后同章不同写法 URL 收敛为同一键, 优雅去重 */
 function normalizeUrlKey(u: string): string {
   if (!u) return ''
   try {
     const url = new URL(u)
-    return url.host + url.pathname.replace(/\/+$/, '') + url.search
+    const host = url.host.toLowerCase()
+    const pathname = url.pathname.replace(/\/+$/, '') || '/'
+    const params = new URLSearchParams(url.search)
+    const sorted = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
+    const qs = sorted.length > 0 ? '?' + sorted.map(([k, v]) => `${k}=${v}`).join('&') : ''
+    return `${host}${pathname}${qs}`
   } catch {
     return u
   }

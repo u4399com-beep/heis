@@ -119,6 +119,8 @@ export async function generateMetadata({
   let title = siteTitle
   let description = siteDesc
   let cover: string | null = null
+  // 用于 OG 图: read 视图 URL 不含 ?id=bookId, 需从 chapter 反查 bookId
+  let ogBookId: string | undefined = parsed.view === 'book' ? parsed.bookId : undefined
 
   try {
     if (parsed.view === 'book' && parsed.bookId) {
@@ -140,6 +142,8 @@ export async function generateMetadata({
         const plain = (chapter.content || '').replace(/<[^>]+>/g, '').trim()
         description = plain.slice(0, 200) || chapter.title
         cover = absoluteCover(chapter.book.cover, origin)
+        // 记录 chapter 的 book id 给 OG 图用(让 read 视图也用 type=book OG 图)
+        ogBookId = chapter.book.id
       }
     } else if (parsed.view === 'search' && parsed.q) {
       title = `搜索"${parsed.q}" - ${siteTitle}`
@@ -174,13 +178,35 @@ export async function generateMetadata({
     type: 'website',
     siteName: siteTitle,
   }
-  if (cover) og.images = [{ url: cover, alt: title }]
+  // 动态 OG 图: 优先 /api/public/og 路由(支持中文字体 + 主题色品牌化预览)
+  // - book/read 视图: type=book&id=<bookId>(read 视图用 chapter 反查得到的 ogBookId)
+  // - home/search/keyword/category 视图: type=home
+  // 兜底: 若有 book cover 也作 images[1] 备用(OG 路由不可达时社交平台可回退)
+  const ogImages: { url: string; alt?: string }[] = []
+  if (origin) {
+    if (ogBookId) {
+      ogImages.push({ url: `${origin}/api/public/og?type=book&id=${encodeURIComponent(ogBookId)}&site=${encodeURIComponent(site?.id || '')}`, alt: title })
+    } else if (site) {
+      ogImages.push({ url: `${origin}/api/public/og?type=home&site=${encodeURIComponent(site.id)}`, alt: title })
+    }
+  }
+  if (cover) ogImages.push({ url: cover, alt: title })
+  if (ogImages.length > 0) og.images = ogImages
+
+  // twitter: summary_large_image 卡片让社交平台展示与 OG 一致的大图预览
+  const twitter: Metadata['twitter'] = {
+    card: 'summary_large_image',
+    title,
+    description,
+    images: ogImages.map((i) => i.url),
+  }
 
   return {
     title,
     description,
     keywords: siteKeywords ? siteKeywords.split(/[,，、;；\s]+/).filter(Boolean) : undefined,
     openGraph: og,
+    twitter,
     alternates: { canonical },
     robots: parsed.view === 'search' || parsed.view === 'keyword' ? 'noindex,follow' : 'index,follow',
   }

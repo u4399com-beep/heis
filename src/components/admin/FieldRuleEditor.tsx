@@ -4,7 +4,7 @@
 // FieldRule 编辑器 — 可复用的单字段提取规则编辑组件
 // 支持 css选择器 / XPath / 正则表达式 三种提取方式
 // ============================================================
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -38,6 +38,10 @@ const TYPE_OPTIONS: { value: FieldRule['type']; label: string }[] = [
 
 export function FieldRuleEditor({ label, value, onChange, placeholder }: FieldRuleEditorProps) {
   const [advanced, setAdvanced] = useState(false)
+  // useId 生成稳定唯一 id: 原实现用中文 label 直接拼 `strip-${label}`, 同表单中存在
+  // 两个相同 label(如多 FieldRuleEditor 实例同字段名) → id 撞键 → checkbox 关联错误 label
+  const uid = useId()
+  const stripId = `strip-${uid}`
 
   if (!value) {
     return (
@@ -136,12 +140,12 @@ export function FieldRuleEditor({ label, value, onChange, placeholder }: FieldRu
         <div className="mt-2 space-y-2 rounded border border-zinc-800 bg-zinc-950/60 p-2">
           <div className="flex items-center gap-2">
             <Checkbox
-              id={`strip-${label}`}
+              id={stripId}
               checked={!!value.stripTags}
               onCheckedChange={(v) => patch({ stripTags: v === true })}
               className="border-zinc-600"
             />
-            <Label htmlFor={`strip-${label}`} className="text-xs text-zinc-400">
+            <Label htmlFor={stripId} className="text-xs text-zinc-400">
               剔除 HTML 标签(只留文本)
             </Label>
           </div>

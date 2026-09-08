@@ -103,16 +103,18 @@ const PASS_FAIL_RATIO = 0.1 // 探测档通过阈值: (429+403)/requests ≤ 0.1
 const VERIFY_REQUESTS = 20 // 阶段3 验证请求数
 const HOST_GATE_CLAMP_MAX = 8 // hostGateLimit 钳制上限(hostgate 上限 10, 保守 8)
 
-/** 探测 UA 池(真实浏览器指纹, 逐请求轮换 — 对齐生产 uaMode=rotate 行为) */
+/** 探测 UA 池(真实浏览器指纹, 逐请求轮换 — 对齐生产 uaMode=rotate 行为)
+ *  30-A: 与 fetcher.UA_POOL 对齐到 Chrome 137-140 / Firefox 127+ / Safari 17.5,
+ *  原 Chrome 128-131 池与生产 fetcher 池主版本号差 6+ → 校准阶段 UA 与生产抓取阶段
+ *  UA 主版本不一致, sec-ch-ua 派生的 brand list 与 fetcher 探测阶段不同 →
+ *  校准通过后切到生产抓取时站点侧 sec-ch-ua 指纹突变(校准身份 ≠ 生产身份),
+ *  可能误判校准通过但生产抓取仍被拦 */
 const UA_POOL = [
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0',
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15',
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 Edg/128.0.0.0',
-  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1',
-  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
 ]
 
 /** 外部取消信号(shouldAbort 命中时抛出, 路由层按 name 识别转"已取消") */

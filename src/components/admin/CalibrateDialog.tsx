@@ -463,12 +463,18 @@ export function CalibrateDialog({ open, onOpenChange, rule }: CalibrateDialogPro
   // ---- 开始校准 ----
   const startCalibrate = async () => {
     if (!ruleId || starting) return
+    // siteBase URL 格式校验 (31-A): 防止垃圾输入直送 API
+    const base = siteBase.trim()
+    if (base && !/^https?:\/\/.+/i.test(base)) {
+      toast.error('源站地址需以 http:// 或 https:// 开头')
+      return
+    }
     setStarting(true)
     setErrorMsg('')
     try {
       const res = await rawFetch(`/api/admin/rules/${ruleId}/calibrate`, {
         method: 'POST',
-        body: JSON.stringify({ profile, siteBase: siteBase.trim() || undefined }),
+        body: JSON.stringify({ profile, siteBase: base || undefined }),
       })
       if (httpOk(res)) {
         localStartRef.current = Date.now()

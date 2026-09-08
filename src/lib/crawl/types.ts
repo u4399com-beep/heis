@@ -843,9 +843,21 @@ export function collectRegexIssues(config: unknown): RegexIssue[] {
 }
 
 /** 代理条目形态校验(types.ts 侧与 fetcher.ts 运行时池解析共用口径):
- *  scheme 白名单 + 无空白/逗号的 host[:port][:path] 形态, 单条 ≤500 字符 */
+ *  scheme 白名单 + URL 结构校验(hostname 非空 + port 范围 1-65535) + 单条 ≤500 字符.
+ *  与 fetcher.ts 的 isValidProxySpec 保持一致 — 不再仅正则, 防止端口 > 65535 / 主机名空
+ *  通过保存却在运行时被 parseProxyPool 静默拒绝("保存成功但运行时拒"bug).
+ *  本文件不 import fetcher 以避免循环依赖, 直接复制严格实现 */
 function isValidProxySpec(s: string): boolean {
-  return s.length <= 500 && /^(https?|socks5h?|socks4a?):\/\/[^\s,]+$/.test(s)
+  if (!s || typeof s !== 'string' || s.length > 500) return false
+  if (!/^(https?|socks5h?|socks4a?):\/\/[^\s,]+$/.test(s)) return false
+  try {
+    const u = new URL(s)
+    if (!u.hostname) return false
+    if (u.port && (+u.port > 65535 || +u.port < 1)) return false
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** CleanConfig 消毒: 选择器/广告正则/白名单标签三数组+布尔重建 */

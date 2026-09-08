@@ -178,7 +178,8 @@ export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProp
                 className="h-9 border-zinc-700 bg-zinc-950 text-sm"
                 placeholder="适用站点 / 备注"
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                maxLength={500}
+                onChange={(e) => setDescription(e.target.value.slice(0, 500))}
               />
             </div>
           </div>

@@ -129,7 +129,10 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
 
   useEffect(() => {
     if (!open) return
-    api.get<RuleRow[]>('/api/admin/rules').then((rs) => setRules(Array.isArray(rs) ? rs : [])).catch(() => setRules([]))
+    let alive = true
+    api.get<RuleRow[]>('/api/admin/rules')
+      .then((rs) => { if (alive) setRules(Array.isArray(rs) ? rs : []) })
+      .catch(() => { if (alive) setRules([]) })
     if (task) {
       setForm({
         name: task.name,
@@ -159,6 +162,7 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
     } else {
       setForm(emptyForm)
     }
+    return () => { alive = false }
   }, [open, task])
 
   const patch = (p: Partial<TaskForm>) => setForm((f) => ({ ...f, ...p }))

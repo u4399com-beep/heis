@@ -17,6 +17,16 @@ export const runtime = 'nodejs'
 // ISR: 渲染结果缓存 5 分钟(数据库变更可及时反映, 同时避免每请求都做字体加载+DB 查询)
 export const revalidate = 300
 
+// 字体候选路径: 优先 LXGW WenKai(中文字形最美), 找不到则回退 Noto Sans CJK(Debian/Ubuntu 常见),
+// 都没有就放弃字体 → satori 退回默认字体(可能渲染中文为 tofu, 但至少不会 crash 500)
+const FONT_PATHS = [
+  '/usr/share/fonts/truetype/lxgw-wenkai/LXGWWenKai-Regular.ttf',
+  '/usr/share/fonts/lxgw-wenkai/LXGWWenKai-Regular.ttf',
+  '/usr/share/fonts/truetype/noto-cjk/NotoSansCJK-Regular.ttc',
+  '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+  '/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',
+]
+
 // 模块级单例: 字体仅加载一次, 后续请求直接复用 ArrayBuffer
 // LXGW WenKai 是中文字体, satori 默认会从 Google Fonts CDN 拉 Noto Sans, 沙箱无外网 → 必须本地喂字体
 let FONT_DATA: ArrayBuffer | null = null
@@ -24,20 +34,21 @@ let FONT_LOAD_TRIED = false
 function getFontData(): ArrayBuffer | null {
   if (FONT_LOAD_TRIED) return FONT_DATA
   FONT_LOAD_TRIED = true
-  try {
-    const buf = readFileSync(
-      '/usr/share/fonts/truetype/lxgw-wenkai/LXGWWenKai-Regular.ttf'
-    )
-    // Buffer 是 Uint8Array 子类, satori 接受 ArrayBuffer; 取底层 slice 避免被 GC 后失效
-    FONT_DATA = buf.buffer.slice(
-      buf.byteOffset,
-      buf.byteOffset + buf.byteLength
-    ) as ArrayBuffer
-    return FONT_DATA
-  } catch {
-    FONT_DATA = null
-    return null
+  for (const p of FONT_PATHS) {
+    try {
+      const buf = readFileSync(p)
+      // Buffer 是 Uint8Array 子类, satori 接受 ArrayBuffer; 取底层 slice 避免被 GC 后失效
+      FONT_DATA = buf.buffer.slice(
+        buf.byteOffset,
+        buf.byteOffset + buf.byteLength
+      ) as ArrayBuffer
+      return FONT_DATA
+    } catch {
+      // 该路径不存在 → 继续尝试下一个候选
+    }
   }
+  FONT_DATA = null
+  return null
 }
 
 const DEFAULT_THEME: ThemeDef = getTheme('aurora')

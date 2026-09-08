@@ -89,6 +89,27 @@ function uaPlatformHint(ua: string): string {
   return 'Windows'
 }
 
+/** Accept-Language 按实际 UA 派生 (30-A: 修原硬编码 zh-CN 指纹矛盾):
+ *  - 桌面 Windows/Mac/Linux zh-CN 池默认 zh-CN,zh;q=0.9,en;q=0.6 (保持原行为)
+ *  - UA 中含 ja 标记 → ja-JP,ja;q=0.9,en;q=0.7 (日文站点)
+ *  - UA 中含 en-US 但无 zh → en-US,en;q=0.9 (英文站点)
+ *  - 移动端 iPhone/Android 同规则; 其余场景一律回落 zh-CN 池默认
+ *  cfg.headers 显式 Accept-Language 仍可覆盖本派生(合并次序保证规则最优先) */
+function acceptLanguageForUa(ua: string): string {
+  const lower = ua.toLowerCase()
+  if (/windows nt 10/.test(lower) || /macintosh/.test(lower) || /linux x86/.test(lower)) {
+    // 桌面 — 检测 UA 中的 locale 提示
+    if (lower.includes('ja')) return 'ja-JP,ja;q=0.9,en;q=0.7'
+    if (lower.includes('en-us') && !lower.includes('zh')) return 'en-US,en;q=0.9'
+    return 'zh-CN,zh;q=0.9,en;q=0.6' // zh-CN 池默认
+  }
+  if (/iphone|android/.test(lower)) {
+    if (lower.includes('ja')) return 'ja-JP,ja;q=0.9,en;q=0.7'
+    return 'zh-CN,zh;q=0.9,en;q=0.6'
+  }
+  return 'zh-CN,zh;q=0.9,en;q=0.6'
+}
+
 /** 注册域推导(简化版, 无 PSL): 去前导 www. 后取最后两段.
  *  真实"同 site"判定需 public suffix list, 此处仅做"主域相同"启发式匹配 ——
  *  典型场景 a.com→b.a.com / api.example.com→www.example.com 同 site 即可命中,
@@ -742,7 +763,7 @@ function buildHeaders(url: string, cfg: FetchConfig, ua: string, opts?: { finger
   const headers: Record<string, string> = {
     'User-Agent': ua,
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.6',
+    'Accept-Language': acceptLanguageForUa(ua),
   }
   // 27-A: opts.referer 显式覆盖(用于重定向链); 优先级 chainReferer > opts.referer > origin
   const chainReferer = cfg.refererChain && cfg.refererUrl ? cfg.refererUrl : ''
