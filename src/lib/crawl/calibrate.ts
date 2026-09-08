@@ -141,6 +141,8 @@ interface ProbeReply {
   status: number
   /** Retry-After 头解析(→ms), 无则 0 */
   retryAfterMs: number
+  /** 3xx 重定向目标(redirect:'manual' 下保留); 用于检测"302 跳限流/封禁页"软拦截 */
+  location?: string
 }
 
 /** 单次探测请求: 浏览器指纹头 + 超时控制 + Retry-After 解析 */
@@ -148,24 +150,66 @@ async function probeFetch(url: string, timeoutMs: number): Promise<ProbeReply> {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), timeoutMs)
   try {
+    // P1 反反爬(26-C #6): 探测头组补 Sec-Fetch-*/sec-ch-ua —— 真实 Chrome 必发这些
+    // Client Hints 与 Fetch Metadata 头, 仅带 UA/Accept/Accept-Language 是明显爬虫指纹,
+    // 源站可识别"校准探测模式"针对性放行/限流。Sec-Fetch-Site 按 same-origin(同 base 域
+    // 直采) 推导; sec-ch-ua 用 stable brand 串(与 Chrome 130+ 主流版本对齐), mobile 头
+    // 按 UA 是否含 Mobile 切换。
+    const ua = UA_POOL[Math.floor(Math.random() * UA_POOL.length)]
+    const isMobile = /Mobile|Android|iPhone/i.test(ua)
+    const headers: Record<string, string> = {
+      'User-Agent': ua,
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      'Sec-Fetch-Site': 'none',
+      'Sec-Fetch-Mode': 'navigate',
+      'Sec-Fetch-User': '?1',
+      'Sec-Fetch-Dest': 'document',
+      'Upgrade-Insecure-Requests': '1',
+      'sec-ch-ua': '"Not/A)Brand";v="8", "Chromium";v="131", "Google Chrome";v="131"',
+      'sec-ch-ua-mobile': isMobile ? '?1' : '?0',
+      'sec-ch-ua-platform': isMobile ? '"Android"' : '"Windows"',
+    }
     const res = await fetch(url, {
-      headers: {
-        'User-Agent': UA_POOL[Math.floor(Math.random() * UA_POOL.length)],
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-      },
+      headers,
       redirect: 'manual',
       signal: ctl.signal,
     })
     // 小页面直接读干, 释放连接
     await res.text().catch(() => '')
-    const ra = parseFloat(res.headers.get('retry-after') || '')
-    return { status: res.status, retryAfterMs: Number.isFinite(ra) && ra > 0 ? ra * 1000 : 0 }
+    // P1 反反爬(26-C #7): Retry-After 现支持 HTTP 日期形态(RFC 7231), 整数秒与 HTTP 日期
+    // 均解析为毫秒(上限 5min 钳制防病态值死等); 缺失/空/垃圾 → 0(上层走默认冷却)。
+    const ra = parseRetryAfterMs(res.headers.get('retry-after'))
+    // P1 反反爬(26-C #8): 保留 3xx 重定向目标 —— redirect:'manual' 下 3xx 不自动跟随,
+    // 部分源站用 302 跳限流/封禁页(而非直接 429), 上层 probeLevel 据目标 URL 特征判定
+    // 是软拦截(计入 other 失败)还是合法跳转(计入通过)
+    const loc = res.headers.get('location') || undefined
+    return { status: res.status, retryAfterMs: ra, location: loc ?? undefined }
   } catch {
     return { status: 0, retryAfterMs: 0 }
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * P1 反反爬(26-C #7): Retry-After 头解析(RFC 7231 两种形态):
+ *  - 整数秒: '60' → 60000ms, '0' → 0(上层按 <1s 噪声底走默认冷却);
+ *  - HTTP 日期: 'Wed, 21 Oct 2025 07:28:00 GMT' → 距现时刻毫秒(已过期返回 0 或负→钳 0);
+ *  - 缺失/空/不可解析 → 0(上层走默认冷却);
+ *  - 上限 5min 钳制防病态值(如 Date.parse 命中 9999 年)死等整个校准流程。
+ */
+function parseRetryAfterMs(value: string | null): number {
+  if (!value) return 0
+  const s = value.trim()
+  if (!s) return 0
+  if (/^\d+$/.test(s)) {
+    const sec = parseInt(s, 10)
+    return Number.isSafeInteger(sec) && sec >= 0 ? Math.min(sec * 1000, 300_000) : 0
+  }
+  const t = Date.parse(s)
+  if (!Number.isFinite(t)) return 0
+  return Math.min(Math.max(0, t - Date.now()), 300_000)
 }
 
 interface LevelOutcome {
@@ -212,8 +256,20 @@ async function probeLevel(
       else if (rp.status === 410) {
         other++
         banEscalated = true
-      } else if (rp.status === 0 || rp.status >= 400) other++ // 网络错误/5xx/其他异常
-      // 2xx/3xx 正常响应
+      } else if (rp.status === 0 || rp.status >= 400) {
+        other++ // 网络错误/5xx/其他异常
+      } else if (rp.status >= 300 && rp.status < 400) {
+        // P1 反反爬(26-C #8): 3xx 软拦截检测 —— redirect:'manual' 下 3xx 不自动跟随,
+        // 源站用 302 跳限流/封禁/验证码页(而非直接 429)时, 原 3xx 落到"通过"分支导致
+        // 校准误判通过。检查 location 是否含 block/ban/rate/limit/forbidden/captcha/verify
+        // 等限流/封禁特征: 命中则计入 other(失败); 否则视为合法跳转(正常 2xx/3xx 通道)
+        const loc = rp.location || ''
+        if (/block|ban|rate|limit|forbidden|captcha|verify|denied|拒绝|封禁|限制/i.test(loc)) {
+          other++
+        }
+        // 否则视为通过(合法 3xx, 如登录跳转/CDN 跳源)
+      }
+      // 2xx 正常响应
     }
     if (r < rounds - 1) await sleepAbortable(gapMs, opts.shouldAbort)
   }
@@ -378,7 +434,16 @@ async function stageVerify(
       else if (rp.status === 410) {
         other++
         banEscalated = true
-      } else if (rp.status === 0 || rp.status >= 400) other++
+      } else if (rp.status === 0 || rp.status >= 400) {
+        other++
+      } else if (rp.status >= 300 && rp.status < 400) {
+        // P1 反反爬(26-C #8): 同 probeLevel 3xx 软拦截检测 —— 验证阶段零异常才算过,
+        // 302 跳限流/封禁页应判失败而非通过
+        const loc = rp.location || ''
+        if (/block|ban|rate|limit|forbidden|captcha|verify|denied|拒绝|封禁|限制/i.test(loc)) {
+          other++
+        }
+      }
     }
     if (done < VERIFY_REQUESTS) {
       const gap = intervalMin + Math.random() * Math.max(0, intervalMax - intervalMin)

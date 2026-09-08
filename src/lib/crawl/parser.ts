@@ -8,7 +8,7 @@
 import * as cheerio from 'cheerio'
 import { DOMParser } from '@xmldom/xmldom'
 import xpath from 'xpath'
-import { type FieldRule, type PageRule, type TocItem, type ParsedBook, type ParsedContent } from './types'
+import { type FieldRule, type PageRule, type TocItem, type ParsedBook, type ParsedContent, hasNestedQuantifier } from './types'
 import { fetchPage } from './fetcher'
 
 // ---------------- 后处理 ----------------
@@ -159,8 +159,21 @@ function xpathAttr(node: any, name: string): string {
 }
 
 // ---------------- 正则 ----------------
+// P1 反反爬(26-C #11): 运行时 ReDoS 闸门 —— API 保存层经 validateRegexSafety 校验拒绝灾难型
+// 嵌套量词正则, 但 DB 被直接写入(管理员 raw SQL / 旧规则迁移 / 历史脏数据)的灾难型正则
+// ((a+)+/(a|aa)+ 等)在运行时直接 new RegExp + exec 会挂起单线程事件循环(无 JSC 式回溯
+// 预算, V8 实测 41 字符输入 47s)。此处复用 types.ts 的 hasNestedQuantifier 在执行前做
+// defense-in-depth 检查, 命中即跳过执行返回空结果(与原 catch 返回空结果语义一致, 不破
+// 坏字段缺失时上层兜底链); 同时拒绝超长正则(>2000 字符)防 DoS 输入向量
+function isSafeRegexPattern(pattern: string): boolean {
+  if (typeof pattern !== 'string' || pattern.length === 0) return true
+  if (pattern.length > 2000) return false
+  return !hasNestedQuantifier(pattern)
+}
+
 function regexExtract(html: string, rule: FieldRule): string {
   try {
+    if (!isSafeRegexPattern(rule.expression || '')) return ''
     const flags = rule.flags || 'gis'
     const re = new RegExp(rule.expression, flags)
     const m = re.exec(html)
@@ -172,6 +185,7 @@ function regexExtract(html: string, rule: FieldRule): string {
 
 function regexExtractAll(html: string, rule: FieldRule): string[] {
   try {
+    if (!isSafeRegexPattern(rule.expression || '')) return []
     const flags = rule.flags || 'gi'
     const re = new RegExp(rule.expression, flags)
     const group = rule.attr && /^\d+$/.test(rule.attr) ? parseInt(rule.attr) : (re.source.includes('(') ? 1 : 0)

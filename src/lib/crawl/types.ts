@@ -542,9 +542,19 @@ export function sanitizeFetchConfig(v: unknown): Partial<FetchConfig> {
 
 /** 镜像条目形态校验(types.ts 消毒与 fetcher.ts 运行时组解析共用口径, 改动需同步):
  *  无 scheme/无 path/无空白的 host[:port] 形态(host 标签字母数字连字符, 允许纯数字 IP
- *  如 127.0.0.1 与 localhost), 单条 ≤500 字符; 不支持 IPv6 字面量(冒号与端口定界冲突, 列表形态固有) */
+ *  如 127.0.0.1 与 localhost), 单条 ≤500 字符; 不支持 IPv6 字面量(冒号与端口定界冲突, 列表形态固有)
+ *  P1 bug(26-C #15): 端口范围校验 —— 原 `:\d{1,5}` 仅校验 1-5 位数字, 不校验 ≤65535,
+ *  `host:99999` 通过 sanitize 但运行时 fetch 抛不透明错。改为解析出端口后校验 1-65535。 */
 export function isValidMirrorHost(s: string): boolean {
-  return s.length <= 500 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/.test(s)
+  if (s.length > 500) return false
+  const m = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*)(:(\d{1,5}))?$/.exec(s)
+  if (!m) return false
+  // 端口存在时校验范围 1-65535(m[6] 为端口字符串; m[5] 含冒号)
+  if (m[6] !== undefined) {
+    const port = parseInt(m[6], 10)
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65535) return false
+  }
+  return true
 }
 
 // ============================================================

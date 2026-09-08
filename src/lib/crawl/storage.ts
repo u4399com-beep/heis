@@ -12,6 +12,18 @@ export const NOVELS_DIR = path.join(DATA_ROOT, 'novels')
 export const COVERS_DIR = path.join(DATA_ROOT, 'covers')
 export const DOWNLOADS_DIR = path.join(DATA_ROOT, 'downloads')
 
+// P0 安全(26-C #1): 路径穿越守门 —— deleteBookTxt/saveChapterTxt 等以 DB id (bookId) 拼
+// 接路径的函数, id 字段在 Prisma 层是 cuid 默认安全, 但 API 路由 `/api/admin/books/[id]`
+// 的 id 来自 URL 参数, 经 findUnique 预检但 id 字段本身无格式约束。若 DB 被直接写入
+// (管理员 raw SQL / 旧规则迁移) `../../etc` 类 id, fs.rm 递归删除任意目录。
+// 钳制为 cuid 形态(字母数字下划线连字符, 长度 1-60, 覆盖 cuid 的 24 字符与所有合法
+// 用户态 id); 不合法即抛错而非静默吞 —— 上层路由按 400 处理比"递归删错目录"安全得多。
+// 同款守门覆盖所有以 DB id/外部输入拼路径的函数: deleteBookTxt/saveChapterTxt/
+// saveCoverWebp/saveDownloadTxt/openDownloadTxtWriter。
+function isSafeId(id: string): boolean {
+  return typeof id === 'string' && /^[a-zA-Z0-9_-]{1,60}$/.test(id)
+}
+
 export async function ensureDirs() {
   await Promise.all([
     fs.mkdir(NOVELS_DIR, { recursive: true }),
@@ -27,6 +39,7 @@ export async function saveChapterTxt(
   title: string,
   content: string
 ): Promise<string> {
+  if (!isSafeId(bookId)) throw new Error('unsafe id: ' + bookId)
   await ensureDirs()
   const dir = path.join(NOVELS_DIR, bookId)
   await fs.mkdir(dir, { recursive: true })
@@ -63,6 +76,7 @@ export async function readChapterTxt(relPath: string): Promise<string | null> {
 }
 
 export async function deleteBookTxt(bookId: string) {
+  if (!isSafeId(bookId)) throw new Error('unsafe id: ' + bookId)
   try {
     await fs.rm(path.join(NOVELS_DIR, bookId), { recursive: true, force: true })
   } catch { /* ignore */ }
@@ -75,6 +89,7 @@ export async function saveCoverWebp(
   buf: Buffer,
   name: string
 ): Promise<string | null> {
+  if (!isSafeId(name)) throw new Error('unsafe id: ' + name)
   try {
     await ensureDirs()
     if (!buf || buf.length === 0 || buf.length > 20 * 1024 * 1024) return null // 空文件/超大文件保护
@@ -125,6 +140,7 @@ export async function readCover(fileName: string): Promise<Buffer | null> {
 
 /** 下载成品txt: data/downloads/{name}.txt */
 export async function saveDownloadTxt(name: string, content: string): Promise<{ rel: string; size: number }> {
+  if (!isSafeId(name)) throw new Error('unsafe id: ' + name)
   const { filePath, rel } = downloadTxtTarget(name)
   await ensureDirs()
   // fsync 落盘保证(Task 12-A): 与 saveChapterTxt 同源, 防断电留空文件被误标 done
@@ -164,6 +180,7 @@ export interface DownloadTxtWriter {
 }
 
 export async function openDownloadTxtWriter(name: string): Promise<DownloadTxtWriter> {
+  if (!isSafeId(name)) throw new Error('unsafe id: ' + name)
   await ensureDirs()
   const { filePath, rel } = downloadTxtTarget(name)
   const fh = await fs.open(filePath, 'w')

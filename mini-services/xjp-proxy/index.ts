@@ -30,7 +30,19 @@
 const PORT = Number(process.env.PORT || 3015)
 const UPSTREAM = 'https://www.xinjianpan.com'
 const UPSTREAM_TIMEOUT_MS = 15000
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+// 27-B#6: UA 池轮换 — 原单条 Chrome 131 全请求共用 = 单一指纹, 站点侧 UA 维度聚类即识别。
+// 池源与 src/lib/crawl/fetcher.ts UA_POOL 同源(近 3 个 Chrome 主版本 + Firefox + Safari)
+const UA_POOL = [
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+]
+function randomUa(): string { return UA_POOL[Math.floor(Math.random() * UA_POOL.length)] }
 /** ss-d 实证: Bun.serve 缺省 idleTimeout ~10s 会杀在途无出字请求(上游 fetch 最长 15s×2) */
 const IDLE_TIMEOUT_S = 120
 
@@ -102,11 +114,33 @@ function extractChapterInner(html: string): { ok: boolean; inner: string } {
     if (depth === 0) {
       const inner = html.slice(i, m.index)
       // 摘除 morecontent 占位(SSR 态为"加载中/失败提示", 真后半由 var c 解密补充)
-      const stripped = inner.replace(/<div[^>]*id="morecontent"[^>]*>[\s\S]*?<\/div>/, '')
+      // 27-B#4: 平衡扫描剥 morecontent(原正则非贪婪遇嵌套 </div> 残留内层)
+      const stripped = stripDivById(inner, 'morecontent')
       return { ok: true, inner: stripped }
     }
   }
   return { ok: false, inner: '' }
+}
+
+/** 摘除指定 id 的 div(含嵌套 div 平衡扫描) — 免正则非贪婪遇嵌套 </div> 残留内层(27-B#4) */
+function stripDivById(html: string, id: string): string {
+  const openRe = new RegExp(`<div[^>]*\\sid="${id}"[^>]*>`, 'g')
+  const openMatch = openRe.exec(html)
+  if (!openMatch) return html
+  const start = openMatch.index
+  const i = openMatch.index + openMatch[0].length
+  let depth = 1
+  const re = /<div\b|<\/div>/g
+  re.lastIndex = i
+  let m: RegExpExecArray | null
+  while ((m = re.exec(html))) {
+    depth += m[0].startsWith('<div') ? 1 : -1
+    if (depth === 0) {
+      const end = m.index + m[0].length
+      return html.slice(0, start) + html.slice(end)
+    }
+  }
+  return html
 }
 
 /** HTML 片段 → 纯文本: <p>/<br>断行, 剥标签, 解实体, 压空行, 掐行首空白 */
@@ -148,6 +182,12 @@ async function getRes(url: string, headers: Record<string, string>): Promise<{ o
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) })
+      // 27-B#3: 5xx/429 瞬态重试 + res.body?.cancel() 卫生(原直返不重试 → 上游瞬态 503/429 直降级)
+      if ((res.status >= 500 || res.status === 429) && attempt === 1) {
+        await res.body?.cancel().catch(() => {}) // 重试前泄掉未消费响应体(连接归还, rr-c3 卫生同款)
+        await new Promise((r) => setTimeout(r, 600))
+        continue
+      }
       return { ok: res.ok, status: res.status, buf: await res.arrayBuffer() }
     } catch (e) {
       if (attempt === 2) return { ok: false, status: -1, buf: new ArrayBuffer(0), error: String(e).slice(0, 120) }
@@ -157,10 +197,19 @@ async function getRes(url: string, headers: Record<string, string>): Promise<{ o
   return { ok: false, status: -1, buf: new ArrayBuffer(0), error: 'unreachable' }
 }
 
-function chapterHeaders(): Record<string, string> {
+/** 章节页头组: UA+Referer+Accept+Accept-Language
+ *  27-B#6: per-request UA 轮换(原 UA 钉单条 Chrome 131)
+ *  27-B#11: Referer 推导为书籍目录页 /txt/{code}/(真实用户从目录导航至章节, 非首页直跳) */
+function chapterHeaders(chapterUrl: string): Record<string, string> {
+  let referer = `${UPSTREAM}/`
+  try {
+    const u = new URL(chapterUrl)
+    const m = u.pathname.match(/^(\/txt\/[A-Za-z0-9]+)\//)
+    if (m) referer = `${u.origin}${m[1]}/`
+  } catch { /* 路径异常时回退首页 */ }
   return {
-    'User-Agent': UA,
-    Referer: `${UPSTREAM}/`,
+    'User-Agent': randomUa(),
+    Referer: referer,
     Accept: 'text/html,*/*;q=0.8',
     'Accept-Language': 'zh-CN,zh;q=0.9',
   }
@@ -172,7 +221,7 @@ type ContentResult = { ok: true; content: string } | { ok: false; error: string 
 async function fetchContent(chapterUrl: string): Promise<ContentResult> {
   const pc = parseChapterUrl(chapterUrl)
   if (!pc.ok) return { ok: false, error: `u 必须为 xinjianpan 章节页 URL(/txt/{code}/{page}.html), 收到: ${chapterUrl.slice(0, 120)}` }
-  const res = await getRes(pc.norm, chapterHeaders())
+  const res = await getRes(pc.norm, chapterHeaders(pc.norm))
   if (!res.ok) return { ok: false, error: `章节页上游失败(${res.status}${res.error ? ' ' + res.error : ''})` }
   const html = new TextDecoder('utf-8', { fatal: false }).decode(res.buf)
 
@@ -198,6 +247,23 @@ function json(data: unknown, status = 200): Response {
   })
 }
 
+// ---------- per-process 并发闸(27-B#10: /content 走 8 并发, 防 N×upstream → 上游 429 级联失败) ----------
+const MAX_CONCURRENT = 8
+let inflight = 0
+const waiters: Array<() => void> = []
+async function withLimit<T>(fn: () => Promise<T>): Promise<T> {
+  while (inflight >= MAX_CONCURRENT) {
+    await new Promise<void>((r) => waiters.push(r))
+  }
+  inflight++
+  try {
+    return await fn()
+  } finally {
+    inflight--
+    if (waiters.length > 0) waiters.shift()!()
+  }
+}
+
 let upstreamReachable = false
 let upstreamStatus: number | null = null
 let lastProbe = 0
@@ -210,7 +276,7 @@ async function handle(req: Request): Promise<Response> {
     const now = Date.now()
     if (now - lastProbe > 60_000) {
       // 可达性探针: 首页仅 ~55KB 且无业务副作用
-      const r = await getRes(`${UPSTREAM}/`, { 'User-Agent': UA })
+      const r = await getRes(`${UPSTREAM}/`, { 'User-Agent': randomUa() })
       const body = r.ok ? new TextDecoder('utf-8', { fatal: false }).decode(r.buf) : ''
       upstreamReachable = r.ok && body.includes('新键盘小说网')
       upstreamStatus = r.status
@@ -220,19 +286,33 @@ async function handle(req: Request): Promise<Response> {
   }
 
   if (p === '/content') {
-    const target = u.searchParams.get('u') || ''
-    if (!target) return json({ ok: false, error: '缺 u 参数(章节URL)' }, 400)
-    try {
-      const r = await fetchContent(target)
-      if (!r.ok) return json(r, 502)
-      return json({ ok: true, len: r.content.length, content: r.content })
-    } catch (e) {
-      return json({ ok: false, error: `代理内部错误: ${String(e).slice(0, 160)}` }, 500)
-    }
+    // 27-B#10: /content 走 withLimit 防 /content 洪泛 → N×upstream 并发打上游 → 全任务 429 级联失败
+    return withLimit(async () => {
+      const target = u.searchParams.get('u') || ''
+      if (!target) return json({ ok: false, error: '缺 u 参数(章节URL)' }, 400)
+      try {
+        const r = await fetchContent(target)
+        if (!r.ok) return json(r, 502)
+        return json({ ok: true, len: r.content.length, content: r.content })
+      } catch (e) {
+        return json({ ok: false, error: `代理内部错误: ${String(e).slice(0, 160)}` }, 500)
+      }
+    })
   }
 
   return json({ ok: false, error: `未知路径 ${p}(可用: /health /content?u=)` }, 404)
 }
 
-Bun.serve({ port: PORT, hostname: '127.0.0.1', idleTimeout: IDLE_TIMEOUT_S, fetch: (req) => handle(req) })
+const server = Bun.serve({ port: PORT, hostname: '127.0.0.1', idleTimeout: IDLE_TIMEOUT_S, fetch: (req) => handle(req) })
+
+// 27-B#1: 优雅停机 — Docker SIGTERM 时 stop(true) 拒新连接 + drain 在途 + 5s 硬退兜底
+process.on('SIGTERM', () => {
+  server.stop(true)
+  setTimeout(() => process.exit(0), 5000)
+})
+process.on('SIGINT', () => {
+  server.stop(true)
+  setTimeout(() => process.exit(0), 5000)
+})
+
 console.log(`[xjp-proxy] listening on http://127.0.0.1:${PORT} (upstream: ${UPSTREAM})`)

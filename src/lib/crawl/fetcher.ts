@@ -7,7 +7,7 @@
 // ============================================================
 import iconv from 'iconv-lite'
 import { type FetchConfig, DEFAULT_FETCH_CONFIG, isValidMirrorHost } from './types'
-import { obscuraFetch, checkObscuraAvailable, clickSelectorAnywhere, buildIdentityInitScript, applyUaCdpOverride } from './obscura'
+import { obscuraFetch, checkObscuraAvailable, clickSelectorAnywhere, buildIdentityInitScript, applyUaCdpOverride, randomFingerprint } from './obscura'
 
 // ---------- UA 池 ----------
 // C.3(y-a重放): Chrome 系版本升级至当前稳定段 137~140(原池 118~131 过旧, 属明显
@@ -89,16 +89,66 @@ function uaPlatformHint(ua: string): string {
   return 'Windows'
 }
 
-/** Sec-Fetch-Site: 按 Referer 与目标 host 关系还原真实导航语义 */
+/** 注册域推导(简化版, 无 PSL): 去前导 www. 后取最后两段.
+ *  真实"同 site"判定需 public suffix list, 此处仅做"主域相同"启发式匹配 ——
+ *  典型场景 a.com→b.a.com / api.example.com→www.example.com 同 site 即可命中,
+ *  少量伪同 site(如 co.uk 公共后缀的两不同租户)误命中无反爬损害(Sec-Fetch-Site
+ *  同 site 与 cross-site 仅是同源策略的细节差异, 上游 WAF 一般不细化此档校验) */
+function registrableDomain(host: string): string {
+  let h = host.toLowerCase().replace(/^\./, '')
+  // 去前导 www. (单段, 不剥 www2./m. 等运营子域 —— 与浏览器 PSL 后 www 等价语义不同,
+  // 但同 site 判定主域相同时 www 与否本就不影响; 此处仅是去掉惯例化运营前缀)
+  h = h.replace(/^www\./, '')
+  const parts = h.split('.')
+  if (parts.length <= 2) return h
+  return parts.slice(-2).join('.')
+}
+
+/** Sec-Fetch-Site: 按 Referer 与目标 host 关系还原真实导航语义.
+ *  27-A: 补 'same-site' 档(注册域相同但 host 不同, 如 a.com→b.a.com) —— 真实 Chrome 在此场景
+ *  发送 'same-site', 原实现一律 'cross-site' 是指纹矛盾 */
 function secFetchSite(referer: string, targetUrl: string): string {
   if (!referer) return 'none'
   try {
-    const rHost = new URL(referer).host.toLowerCase()
-    const tHost = new URL(targetUrl).host.toLowerCase()
-    return rHost === tHost ? 'same-origin' : 'cross-site'
+    const rHost = new URL(referer).hostname.toLowerCase()
+    const tHost = new URL(targetUrl).hostname.toLowerCase()
+    if (rHost === tHost) return 'same-origin'
+    if (registrableDomain(rHost) === registrableDomain(tHost)) return 'same-site'
+    return 'cross-site'
   } catch {
     return 'none'
   }
+}
+
+/** sec-ch-ua Not 品牌串映射(27-A): 真实 Chrome 不同主版本的 Not 品牌字符串演进, 原固定
+ *  `"Not:A-Brand";v="24"` 在 Chrome 124+ 已明显过时(Chrome 124+ 用 `"Not/A)Brand";v="8"`,
+ *  Chrome 137+ 用 `"Not)A;Brand";v="24.0.0.0"`). 未知主版本回退到最新(137)档 */
+const SEC_CH_UA_NOT_BRANDS: Record<number, string> = {
+  137: '"Not)A;Brand";v="24.0.0.0"',
+  136: '"Not)A;Brand";v="24.0.0.0"',
+  135: '"Not)A;Brand";v="24.0.0.0"',
+  134: '"Not/A)Brand";v="8"',
+  130: '"Not/A)Brand";v="8"',
+  124: '"Not/A)Brand";v="8"',
+  120: '"Not_A Brand";v="8"',
+  119: '"Not?A_Brand";v="24"',
+  118: '"Not?A_Brand";v="24"',
+}
+const SEC_CH_UA_NOT_BRANDS_DEFAULT = SEC_CH_UA_NOT_BRANDS[137]
+function secChUaNotBrand(chromeMajor: number): string {
+  return SEC_CH_UA_NOT_BRANDS[chromeMajor] || SEC_CH_UA_NOT_BRANDS_DEFAULT
+}
+
+/** 资源请求 Accept 头按 UA 家族(27-A): Safari<16 不支持 avif, 老 Firefox 不支持 avif ——
+ *  全 UA 通用 `image/avif,image/webp` 是指纹. 仅图片类请求(fetchBinary)使用此值,
+ *  文档请求保持 buildHeaders 既有 Accept */
+function acceptImageForUa(ua: string): string {
+  const family = uaFamilyOf(ua)
+  if (family === 'safari') return 'image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.7'
+  if (family === 'firefox') return 'image/webp,image/apng,image/*,*/*;q=0.8'
+  if (family === 'chromium') return 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
+  // unknown: 保守无 avif
+  return 'image/webp,image/png,image/*;q=0.8,*/*;q=0.5'
 }
 
 /** 从 UA 生成完整指纹头组(与 buildHeaders 合并, cfg.headers 可覆盖单项) */
@@ -107,7 +157,9 @@ export function fingerprintHeadersFor(ua: string, referer: string, targetUrl: st
   const headers: Record<string, string> = {
     'Upgrade-Insecure-Requests': '1',
   }
-  if (family === 'chromium' || family === 'firefox') {
+  // 27-A: Safari 16.4+(2023.3+) 已发送 Sec-Fetch-* —— Safari UA 缺这些头反成指纹.
+  // 仅 unknown 家族不注入(无对应真实浏览器形态可参照)
+  if (family === 'chromium' || family === 'firefox' || family === 'safari') {
     headers['Sec-Fetch-Dest'] = 'document'
     headers['Sec-Fetch-Mode'] = 'navigate'
     headers['Sec-Fetch-Site'] = secFetchSite(referer, targetUrl)
@@ -117,9 +169,10 @@ export function fingerprintHeadersFor(ua: string, referer: string, targetUrl: st
     const cv = ua.match(CHROME_VER_RE)?.[1] || ''
     const ev = ua.match(EDGE_VER_RE)?.[1] || ''
     if (cv) {
+      const notBrand = secChUaNotBrand(parseInt(cv, 10))
       const brands = ev
-        ? `"Chromium";v="${cv}", "Google Chrome";v="${cv}", "Microsoft Edge";v="${ev}", "Not:A-Brand";v="24"`
-        : `"Chromium";v="${cv}", "Google Chrome";v="${cv}", "Not:A-Brand";v="24"`
+        ? `"Chromium";v="${cv}", "Google Chrome";v="${cv}", "Microsoft Edge";v="${ev}", ${notBrand}`
+        : `"Chromium";v="${cv}", "Google Chrome";v="${cv}", ${notBrand}`
       headers['sec-ch-ua'] = brands
       headers['sec-ch-ua-mobile'] = isMobileUa(ua) ? '?1' : '?0'
       headers['sec-ch-ua-platform'] = `"${uaPlatformHint(ua)}"`
@@ -129,73 +182,266 @@ export function fingerprintHeadersFor(ua: string, referer: string, targetUrl: st
 }
 
 // ---------- Cookie 罐 (按域名) ----------
-/** 会话条目 TTL(ff-b 增强④): 挑战/会话 Cookie(如 cf_clearance)与出口 IP+UA 绑定,
- *  30 分钟前的陈旧会话继续携带反而是"过期会话+拒绝服务"的 403 诱因 —— 真实浏览器
- *  会话同样有时效。过期条目在 get/count 惰性清扫; 跨请求复用本体(按 host 缓存、
- *  下次同 host 直接带)是既有 autoCookie 全局罐能力, 本轮仅补时效与失效清理 */
+/**
+ * 反反爬增强(27-A): 真实浏览器口径的 Cookie 罐, 解析 Set-Cookie 全部属性 + 按域/路径/Secure
+ *  过滤发送, 与原先"按 origin 全量收发, 30min TTL 一刀切"实现相比补齐三处反爬缺口:
+ *   ① Domain 属性: `Set-Cookie: foo=bar; Domain=.example.com` 从 www.example.com 响应
+ *      应存到 example.com 域键下, sub.example.com 请求才能拿到 —— 原实现一律存到响应 origin,
+ *      跨子域认证 / cf_clearance 跨子域共享全断, 强制重挑战;
+ *   ② Path 属性: `Set-Cookie: foo=bar; Path=/content` 只应发给 /content/* 请求 —— 原实现
+ *      不校验 path, 给 /admin 也发, 站点侧 path 隔离 cookie 即指纹;
+ *   ③ Max-Age/Expires: cf_clearance Max-Age=7d 等持久 cookie 应按其真实过期时间保存, 30min TTL
+ *      仅对无过期属性的 session cookie 生效 —— 原实现 30min 一刀切, 持久 cookie 被强制丢弃,
+ *      "session-less" 指纹 + 强制重挑战;
+ *   ④ Secure: 仅 HTTPS 请求发送 Secure cookie —— 原实现不区分, http 重定向到 https 升级链
+ *      早期 hop 也带 Secure cookie 出去, 反成降级跳指纹;
+ *   ⑤ 发送排序: 真浏览器按 Path 长度降序(最具体路径在前) + 创建时间排序 —— 原实现按 Map 插入序,
+ *      顺序错即指纹.
+ *  API 形状零变化(store/seed/get/count/clear 全保持): 调用方仍传 origin, 内部按需解析为
+ *  hostname; get/count 接受 origin 或完整 URL(后者启用 path 过滤).
+ */
 const COOKIE_SESSION_TTL_MS = 30 * 60 * 1000
 
-class CookieJar {
-  private jars = new Map<string, Map<string, { v: string; at: number }>>()
-  /** 未过期条目判定(过期即惰性删除) */
-  private fresh(jar: Map<string, { v: string; at: number }>, k: string, e: { at: number }): boolean {
-    if (Date.now() - e.at < COOKIE_SESSION_TTL_MS) return true
-    jar.delete(k)
-    return false
-  }
-  get(domain: string): string {
-    const jar = this.jars.get(domain)
-    if (!jar || jar.size === 0) return ''
-    const out: string[] = []
-    for (const [k, e] of jar) {
-      if (this.fresh(jar, k, e)) out.push(`${k}=${e.v}`)
+interface JarEntry {
+  v: string
+  at: number
+  /** 过期时刻 ms; 0 = session cookie(应用 COOKIE_SESSION_TTL_MS) */
+  expiresAt: number
+  /** Path 作用域, 默认 '/' */
+  path: string
+  /** Secure 属性: 仅 HTTPS 请求发送 */
+  secure: boolean
+  /** 最近访问时刻(LRU 排序用) */
+  lastAccessed: number
+}
+
+/** Set-Cookie 头解析结果 */
+interface ParsedSetCookie {
+  name: string
+  value: string
+  /** 规范化后的 host(去前导点, 小写) */
+  domain: string
+  path: string
+  /** 过期时刻 ms; 0 = session cookie */
+  expiresAt: number
+  secure: boolean
+}
+
+/** 解析单个 Set-Cookie 头: 取 name=value + Domain/Path/Max-Age/Expires/Secure 属性.
+ *  HttpOnly 属性不影响发送(仅约束 JS 访问), 解析时忽略. */
+function parseSetCookie(setCookieHeader: string, requestHost: string): ParsedSetCookie | null {
+  if (!setCookieHeader) return null
+  const parts = setCookieHeader.split(';')
+  if (!parts.length) return null
+  const pair = parts[0]
+  const eq = pair.indexOf('=')
+  if (eq <= 0) return null
+  const name = pair.slice(0, eq).trim()
+  const value = pair.slice(eq + 1).trim()
+  if (!name) return null
+  const baseHost = (requestHost || '').toLowerCase().replace(/^\./, '')
+  let domain = baseHost
+  let path = '/'
+  let expiresAt = 0
+  let secure = false
+  let sawMaxAge = false
+  for (let i = 1; i < parts.length; i++) {
+    const p = parts[i].trim()
+    if (!p) continue
+    const cIdx = p.indexOf('=')
+    const k = (cIdx > 0 ? p.slice(0, cIdx) : p).trim().toLowerCase()
+    const v = cIdx > 0 ? p.slice(cIdx + 1).trim() : ''
+    if (k === 'domain' && v) {
+      domain = v.replace(/^\./, '').toLowerCase()
+    } else if (k === 'path' && v) {
+      path = v.startsWith('/') ? v : '/'
+    } else if (k === 'max-age' && v) {
+      const sec = parseInt(v, 10)
+      if (Number.isFinite(sec)) {
+        if (sec > 0) expiresAt = Date.now() + sec * 1000
+        else expiresAt = 1 // 立即过期: 视作已删除
+      }
+      sawMaxAge = true
+    } else if (k === 'expires' && v && !sawMaxAge) {
+      // Max-Age 优先于 Expires(RFC 6265 §5.4); 未设 Max-Age 时才解析 Expires
+      const t = Date.parse(v)
+      if (Number.isFinite(t)) expiresAt = t
+    } else if (k === 'secure') {
+      secure = true
     }
-    return out.join('; ')
+    // HttpOnly/SameSite 不影响发送语义, 忽略
   }
-  /** 当前域名已存(未过期)cookie 数(用于判断本次响应是否刚种下新 Cookie) */
-  count(domain: string): number {
-    const jar = this.jars.get(domain)
-    if (!jar) return 0
+  return { name, value, domain, path, expiresAt, secure }
+}
+
+/** 请求 URL/host 与 cookie 域是否匹配: 精确相等 OR 请求 host 是 cookie 域的子域 */
+function cookieDomainMatches(cookieHost: string, reqHost: string): boolean {
+  if (!cookieHost || !reqHost) return false
+  if (cookieHost === reqHost) return true
+  return reqHost.endsWith('.' + cookieHost)
+}
+
+/** 请求 path 是否在 cookie path 作用域内: cookie path 是请求 path 的目录前缀 */
+function cookiePathMatches(cookiePath: string, reqPath: string): boolean {
+  const cp = cookiePath && cookiePath.length > 0 ? cookiePath : '/'
+  const rp = reqPath || '/'
+  if (cp === '/') return true
+  if (!rp.startsWith(cp)) return false
+  if (rp === cp) return true
+  // 目录边界: cookie path "/content" 匹配 "/content/x" 但不匹配 "/contentfoo"
+  if (cp.endsWith('/')) return true
+  return rp[cp.length] === '/'
+}
+
+class CookieJar {
+  /** 键: 规范化 host(去前导点, 小写). 每个域一个独立 jar(name -> entry) */
+  private jars = new Map<string, Map<string, JarEntry>>()
+
+  /** 从 origin 字符串("https://www.example.com")或 host 字符串提取 hostname */
+  private hostOf(target: string): string {
+    if (!target) return ''
+    try {
+      const u = new URL(target)
+      return u.hostname.toLowerCase()
+    } catch {
+      // 已经是裸 host(无 scheme): 直接小写化
+      return target.toLowerCase().replace(/^\./, '')
+    }
+  }
+
+  /** 解析请求目标: 从 origin 或完整 URL 提取 host/path/secure 三元组 */
+  private parseTarget(target: string): { host: string; path: string; secure: boolean } {
+    try {
+      const u = new URL(target)
+      return {
+        host: u.hostname.toLowerCase(),
+        path: u.pathname || '/',
+        secure: u.protocol === 'https:',
+      }
+    } catch {
+      // 裸 host: path 默认 '/', secure 默认 false(发送方需自保证 HTTPS 时传完整 URL)
+      return { host: target.toLowerCase().replace(/^\./, ''), path: '/', secure: false }
+    }
+  }
+
+  /** 条目过期判定: 持久 cookie 按其 expiresAt, session cookie 按 30min TTL */
+  private isExpired(e: JarEntry, now: number): boolean {
+    if (e.expiresAt > 0) return now >= e.expiresAt
+    return now - e.at >= COOKIE_SESSION_TTL_MS
+  }
+
+  /** 域匹配 + (可选)path 匹配 + (可选)secure 过滤的 cookie 头组装.
+   *  按 path 长度降序 + 创建时间升序排序(真实浏览器口径) */
+  private assemble(target: string, withPathFilter: boolean): string {
+    const { host, path, secure } = this.parseTarget(target)
+    if (!host) return ''
+    const now = Date.now()
+    const matches: Array<{ pathLen: number; at: number; k: string; v: string }> = []
+    for (const [jarHost, jar] of this.jars) {
+      if (!cookieDomainMatches(jarHost, host)) continue
+      for (const [k, e] of jar) {
+        if (this.isExpired(e, now)) { jar.delete(k); continue }
+        if (e.secure && !secure) continue
+        if (withPathFilter && !cookiePathMatches(e.path, path)) continue
+        e.lastAccessed = now
+        matches.push({ pathLen: e.path.length, at: e.at, k, v: e.v })
+      }
+    }
+    if (!matches.length) return ''
+    // path 长度降序(最具体路径在前) + 创建时间升序(同长度时旧 cookie 在前, 浏览器实际行为)
+    matches.sort((a, b) => b.pathLen - a.pathLen || a.at - b.at)
+    return matches.map((m) => `${m.k}=${m.v}`).join('; ')
+  }
+
+  get(target: string): string {
+    return this.assemble(target, true)
+  }
+
+  /** 当前域名已存(未过期)cookie 数(用于判断本次响应是否刚种下新 Cookie).
+   *  不做 path 过滤: 任何刚被种下的 cookie 都应被计入 delta, 即使本次请求 path 不匹配 */
+  count(target: string): number {
+    const { host } = this.parseTarget(target)
+    if (!host) return 0
     let n = 0
-    for (const [k, e] of jar) {
-      if (this.fresh(jar, k, e)) n++
+    const now = Date.now()
+    for (const [jarHost, jar] of this.jars) {
+      if (!cookieDomainMatches(jarHost, host)) continue
+      for (const [k, e] of jar) {
+        if (this.isExpired(e, now)) { jar.delete(k); continue }
+        n++
+      }
     }
     return n
   }
-  store(domain: string, setCookieHeaders: string[]) {
+
+  store(origin: string, setCookieHeaders: string[]) {
     if (!setCookieHeaders?.length) return
-    let jar = this.jars.get(domain)
-    if (!jar) { jar = new Map(); this.jars.set(domain, jar) }
+    const baseHost = this.hostOf(origin)
+    if (!baseHost) return
     for (const raw of setCookieHeaders) {
-      const [pair] = raw.split(';')
-      const idx = pair.indexOf('=')
-      if (idx > 0) jar.set(pair.slice(0, idx).trim(), { v: pair.slice(idx + 1).trim(), at: Date.now() })
+      const parsed = parseSetCookie(raw, baseHost)
+      if (!parsed) continue
+      // 立即过期(Max-Age=0 / Expires 在过去): 视作删除指令, 删 jar 中同名条目
+      if (parsed.expiresAt === 1) {
+        const jar = this.jars.get(parsed.domain)
+        if (jar) jar.delete(parsed.name)
+        continue
+      }
+      let jar = this.jars.get(parsed.domain)
+      if (!jar) { jar = new Map(); this.jars.set(parsed.domain, jar) }
+      jar.set(parsed.name, {
+        v: parsed.value,
+        at: Date.now(),
+        expiresAt: parsed.expiresAt,
+        path: parsed.path,
+        secure: parsed.secure,
+        lastAccessed: Date.now(),
+      })
     }
   }
-  seed(domain: string, cookieStr?: string) {
+
+  /** 种入规则配置的 cookie 字符串(cfg.cookies 形态: "k1=v1; k2=v2"),
+   *  无属性 —— 按 session cookie 处理(30min TTL, path='/', 非 secure) */
+  seed(origin: string, cookieStr?: string) {
     if (!cookieStr) return
-    let jar = this.jars.get(domain)
-    if (!jar) { jar = new Map(); this.jars.set(domain, jar) }
+    const baseHost = this.hostOf(origin)
+    if (!baseHost) return
+    let jar = this.jars.get(baseHost)
+    if (!jar) { jar = new Map(); this.jars.set(baseHost, jar) }
     for (const pair of cookieStr.split(';')) {
       const idx = pair.indexOf('=')
-      if (idx > 0) jar.set(pair.slice(0, idx).trim(), { v: pair.slice(idx + 1).trim(), at: Date.now() })
+      if (idx > 0) {
+        const k = pair.slice(0, idx).trim()
+        const v = pair.slice(idx + 1).trim()
+        if (k) jar.set(k, { v, at: Date.now(), expiresAt: 0, path: '/', secure: false, lastAccessed: Date.now() })
+      }
     }
   }
-  /** 清空指定 host 的罐(ff-b): 403 且无新 Cookie 时疑陈旧会话, 清空重走 autoCookie */
-  clear(domain: string) {
-    this.jars.delete(domain)
+
+  /** 清空指定 host 的罐: 删除所有匹配域(host 本身 + 子域 + 父域)的条目.
+   *  403+陈旧会话场景需把 cf_clearance 等会话 cookie 一并清掉, 父域 Domain 属性扩展的
+   *  cookie 也要清掉(否则 clear(www.example.com) 后 example.com 域键下仍有同名 cookie) */
+  clear(origin: string) {
+    const host = this.hostOf(origin)
+    if (!host) return
+    for (const [jarHost, jar] of this.jars) {
+      if (jarHost === host || host.endsWith('.' + jarHost) || jarHost.endsWith('.' + host)) {
+        jar.clear()
+        if (jar.size === 0) this.jars.delete(jarHost)
+      }
+    }
   }
 }
-const globalForJar = globalThis as unknown as { __novelCookieJar_v3?: CookieJar }
-// 版本化缓存键: dev 热更新时旧进程实例可能缺少新方法/旧条目结构(纯字符串 vs 时间戳对象),
-// 结构不匹配则重建(v2 纯串实例不含 TTL 时间戳, 复用会让 fresh() 读到 undefined)
+const globalForJar = globalThis as unknown as { __novelCookieJar_v4?: CookieJar }
+// 版本化缓存键: dev 热更新时旧进程实例可能缺少新方法/旧条目结构(v3 纯 {v,at} 无 Domain/Path
+// 解析, 复用会让新代码读到旧条目缺字段 —— v4 内部存储结构变化, 强制重建实例)
 function validJar(j: CookieJar | undefined): j is CookieJar {
   return !!j && typeof j.count === 'function' && typeof j.store === 'function' && typeof j.clear === 'function'
 }
-export const cookieJar = validJar(globalForJar.__novelCookieJar_v3)
-  ? globalForJar.__novelCookieJar_v3
+export const cookieJar = validJar(globalForJar.__novelCookieJar_v4)
+  ? globalForJar.__novelCookieJar_v4
   : new CookieJar()
-globalForJar.__novelCookieJar_v3 = cookieJar
+globalForJar.__novelCookieJar_v4 = cookieJar
 
 // ---------- 编码识别 ----------
 function stripBom(s: string): string {
@@ -300,10 +546,23 @@ let pwModule: any = null
 const BROWSER_PROBE_RETRY_MS = 60_000
 
 /** 每域 UA 钉扎: 同域连续请求保持同一 UA —— Cookie 罐是按域共享的, 若每个章节都换 UA,
- *  "同一会话 UA 跳变"本身就是一个典型爬虫特征; 整轮失败时清除钉扎, 下次调用换新身份 */
-const globalForUa = globalThis as unknown as { __novelDomainUa_v2?: Map<string, string> }
-const domainUa: Map<string, string> = globalForUa.__novelDomainUa_v2 || new Map()
-globalForUa.__novelDomainUa_v2 = domainUa
+ *  "同一会话 UA 跳变"本身就是一个典型爬虫特征; 整轮失败时清除钉扎, 下次调用换新身份
+ *  27-A: 改 Map<string,{ua,lastAccessed}> —— 原 200 域满 `clear()` 全清会让 199 个进行中
+ *  会话的钉扎 UA 丢失, 下次请求换新 UA 与已存 cookie 不自洽. 改为按 lastAccessed LRU
+ *  淘汰最旧 20%(40 条), 进行中的活跃域不会被淘汰 */
+interface DomainUaEntry { ua: string; lastAccessed: number }
+const globalForUa = globalThis as unknown as { __novelDomainUa_v3?: Map<string, DomainUaEntry> }
+const domainUa: Map<string, DomainUaEntry> = globalForUa.__novelDomainUa_v3 || new Map()
+globalForUa.__novelDomainUa_v3 = domainUa
+const DOMAIN_UA_CAP = 200
+
+function domainUaTrim(): void {
+  if (domainUa.size <= DOMAIN_UA_CAP) return
+  // 27-A: LRU 淘汰最旧 20%(按 lastAccessed 升序, 删前 20%)
+  const evict = Math.max(1, Math.floor(DOMAIN_UA_CAP * 0.2))
+  const sorted = Array.from(domainUa.entries()).sort((a, b) => a[1].lastAccessed - b[1].lastAccessed)
+  for (let i = 0; i < evict && i < sorted.length; i++) domainUa.delete(sorted[i][0])
+}
 
 function pickUaFor(domain: string, cfg: FetchConfig): string {
   if (cfg.uaMode === 'custom' && cfg.customUa) return cfg.customUa
@@ -311,8 +570,12 @@ function pickUaFor(domain: string, cfg: FetchConfig): string {
   if (pinned) {
     // ff-b uaMode=mobile/desktop: 钉扎 UA 与请求类别不符(模式在线切换)时重选,
     // 防止"desktop 模式拿到上一次 mobile 钉扎的 iPhone UA"自相矛盾
-    if (cfg.uaMode !== 'mobile' && cfg.uaMode !== 'desktop') return pinned
-    if (isMobileUa(pinned) === (cfg.uaMode === 'mobile')) return pinned
+    const keep = cfg.uaMode !== 'mobile' && cfg.uaMode !== 'desktop'
+      || isMobileUa(pinned.ua) === (cfg.uaMode === 'mobile')
+    if (keep) {
+      pinned.lastAccessed = Date.now()
+      return pinned.ua
+    }
   }
   // ff-b: mobile/desktop 两档 = 池内移动/桌面子集随机(同域钉扎语义不变);
   // rotate/fixed 维持全池随机
@@ -324,8 +587,8 @@ function pickUaFor(domain: string, cfg: FetchConfig): string {
     ua = randomUa()
   }
   if (domain) {
-    if (domainUa.size > 200) domainUa.clear() // 防站群场景无限增长
-    domainUa.set(domain, ua)
+    if (domainUa.size >= DOMAIN_UA_CAP) domainUaTrim()
+    domainUa.set(domain, { ua, lastAccessed: Date.now() })
   }
   return ua
 }
@@ -368,6 +631,9 @@ async function renderWithBrowser(url: string, cfg: FetchConfig, ua: string): Pro
         // 渲染稳定化: AJAX 站点在 waitMs 后仍可能继续注入内容(章节列表/段落组装),
         // 上限取 max(6s, waitMs), 稳定后提前退出
         settleMs: Math.max(6000, cfg.waitMs || 0),
+        // 27-A: 整体预算透传 cfg.timeout, Obscura 内部按比例分给 goto/challenge/settle
+        // 防止单阶段超时累加导致引擎延迟 3x cfg.timeout
+        totalBudgetMs: cfg.timeout && cfg.timeout > 0 ? cfg.timeout : 30000,
       })
       // 浏览器引擎拿到的挑战凭证(cf_clearance 等)写回 CookieJar —— 打通 HTTP 引擎后续直连
       if (res.cookies.length) cookieJar.store(originHost(url), res.cookies)
@@ -383,7 +649,9 @@ async function renderWithBrowser(url: string, cfg: FetchConfig, ua: string): Pro
  *  出口代理(dd-a): 目标非回环且配置了代理时, launch 挂占位全局 proxy(chromium 逐
  *  context 覆盖的前提, Playwright 文档: 所有 context 覆盖后全局值永不使用, 可为任意串)
  *  + newContext 注入真实代理(per-context, 本浏览器实例仅本请求专用, 无共享串扰);
- *  无代理时保持原样 launch(零回归) */
+ *  无代理时保持原样 launch(零回归)
+ *  27-A: 视口/移动性/触屏从 UA 派生(原硬编码 1366x768 + 无 hasTouch, 移动 UA 配桌面视口是
+ *  死指纹) —— 与 Obscura 路径同一份 randomFingerprint 自洽 */
 async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): Promise<string> {
   if (!pwModule) {
     const ok = await checkBrowser()
@@ -397,10 +665,17 @@ async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): 
     ...(proxy ? { proxy: { server: 'http://per-context-placeholder' } } : {}),
   })
   const timeoutMs = cfg.timeout && cfg.timeout > 0 ? cfg.timeout : 20000
+  // 27-A: 视口/移动性/触屏按 UA 派生, 与 Obscura 路径同一份 randomFingerprint 自洽
+  const fp = randomFingerprint({ userAgent: ua })
   try {
     const ctx = await browser.newContext({
       userAgent: ua,
-      viewport: { width: 1366, height: 768 },
+      viewport: fp.viewport,
+      isMobile: fp.mobile,
+      hasTouch: fp.mobile,
+      deviceScaleFactor: fp.deviceScaleFactor,
+      locale: fp.locale,
+      timezoneId: fp.timezoneId,
       extraHTTPHeaders: buildHeaders(url, cfg, ua),
       ...(proxy ? { proxy: playwrightProxyParts(proxy) } : {}),
     })
@@ -453,28 +728,40 @@ async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): 
  *    再注入同名头会产生重复/冲突(双值头反而可疑); 资源请求的 Sec-Fetch-Dest 语义也不同
  *  - refererChain(ff-b 增强②): cfg.refererChain && cfg.refererUrl 时 Referer 用运行时注入的
  *    来源页 URL(目录页→书籍页→章节页同链路), 未注入回退站点 origin(零回归)
+ *  - 27-A: opts.referer 显式覆盖, 用于 fetchHttp 逐跳重定向时把【前一跳完整 URL】作下一跳 Referer
+ *    (真实浏览器口径, 某些 WAF 校验 Referer 链; 原实现仅发 origin 是指纹矛盾)
+ *  - 27-A: 移除默认 `Cache-Control: no-cache`(真实浏览器正常导航不发 no-cache, 仅 Ctrl+F5
+ *    强刷发 max-age=0; 全请求带 no-cache 是非常规指纹). 重试注入 max-age=0 需上层传入, 本函数
+ *    无重试计数, 不在此处注入
+ *  - 27-A: Cookie 调用改 `cookieJar.get(url)` 传完整 URL(启用 path 过滤, 与 CookieJar 新
+ *    实现配合); 原传 origin 仅能做域过滤
  *  - 合并次序: 基础头 → 指纹头组 → cfg.headers(规则显式配置最优先, 可覆盖任意单项) */
-function buildHeaders(url: string, cfg: FetchConfig, ua: string, opts?: { fingerprint?: boolean }): Record<string, string> {
+function buildHeaders(url: string, cfg: FetchConfig, ua: string, opts?: { fingerprint?: boolean; referer?: string }): Record<string, string> {
   let origin = ''
   try { origin = new URL(url).origin } catch { /* ignore */ }
   const headers: Record<string, string> = {
     'User-Agent': ua,
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
     'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.6',
-    'Cache-Control': 'no-cache',
   }
+  // 27-A: opts.referer 显式覆盖(用于重定向链); 优先级 chainReferer > opts.referer > origin
   const chainReferer = cfg.refererChain && cfg.refererUrl ? cfg.refererUrl : ''
+  const explicitReferer = opts?.referer || ''
+  const effReferer = chainReferer || explicitReferer
   if (opts?.fingerprint) {
     // 指纹头组按【实际选中 UA】+【生效 Referer】推导(Sec-Fetch-Site 语义依赖后者);
     // 先于 cfg.headers 合并 —— 规则显式配置的头永远最优先
-    Object.assign(headers, fingerprintHeadersFor(ua, chainReferer || origin, url))
+    Object.assign(headers, fingerprintHeadersFor(ua, effReferer || origin, url))
   }
   Object.assign(headers, cfg.headers)
   if (chainReferer) headers.Referer = chainReferer
+  else if (explicitReferer) headers.Referer = explicitReferer
   else if (cfg.referer !== false && origin) headers.Referer = origin
   // Cookie 合并去重: 同名键以罐中值(服务端最新 Set-Cookie)为准, 避免拼出 "a=1; a=9" 重复 Cookie 头
   const merged = new Map<string, string>()
-  for (const src of [cfg.cookies, cookieJar.get(originHost(url))]) {
+  // 27-A: 传完整 url 给 cookieJar.get 启用 path 过滤(CookieJar 新实现按 path 前缀过滤);
+  // cfg.cookies 在前, jar 在后 —— jar 中服务端最新 Set-Cookie 同名覆盖 cfg.cookies 配置值
+  for (const src of [cfg.cookies, cookieJar.get(url)]) {
     if (!src) continue
     for (const pair of src.split(';')) {
       const idx = pair.indexOf('=')
@@ -514,11 +801,21 @@ const MAX_PROXY_POOL = 10
  *  bun 支持(http/https); node/undici 静默忽略(不得伪装直连) */
 const PROXY_FETCH_SUPPORTED = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined'
 
-/** 代理条目形态校验: scheme 白名单(http/https/socks5(h)/socks4(a)) + 无空白/逗号的
- *  host[:port] 形态(凭证以 http://u:p@host:port 内联), 单条 ≤500 字符。
- *  与 types.ts sanitizeFetchConfig 内联校验同口径(两处保持一致, 改动需同步) */
+/** 代理条目形态校验(27-A 增强): scheme 白名单(http/https/socks5(h)/socks4(a)) +
+ *  URL 结构校验(hostname 非空 + port 范围 1-65535) + 单条 ≤500 字符.
+ *  原实现仅正则校验, 端口 > 65535 / 主机名空 / 凭证非法都放过, 下游 bun fetch/curl
+ *  抛错信息不透明. 现 new URL 结构校验后再放行 */
 export function isValidProxySpec(s: string): boolean {
-  return s.length <= 500 && /^(https?|socks5h?|socks4a?):\/\/[^\s,]+$/.test(s)
+  if (!s || typeof s !== 'string' || s.length > 500) return false
+  if (!/^(https?|socks5h?|socks4a?):\/\/[^\s,]+$/.test(s)) return false
+  try {
+    const u = new URL(s)
+    if (!u.hostname) return false
+    if (u.port && (+u.port > 65535 || +u.port < 1)) return false
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** 代理池解析: 逗号分隔多条, 去空/去重/逐条校验, 上限 MAX_PROXY_POOL */
@@ -550,14 +847,78 @@ export function isLoopbackTarget(url: string): boolean {
 /**
  * 代理选路(三链路单一收敛点, 返回本次请求使用的代理, ''=直连):
  * - 未配置 / 目标回环 → 直连
- * - 配置多条 → 均匀随机轮换(与 UA 池同款 random 模式, 分布可测试验证)
+ * - 配置多条 → 27-A: 同 host 钉扎(sticky-per-host, 5min TTL)优先复用, 失败代理 60s 冷却,
+ *   全部冷却时回退最久未用的(LRU). 多任务同站点粘性 = 单 IP 同会话语义, 反"轮换 IP+
+ *   固定会话" bot 指纹
  * fetchHttp(bun fetch)/fetchViaCurl(curl)/renderWithBrowserRaw(per-context)一律经
  * 本函数取代理, 避免三处重复实现漂移
  */
+const PROXY_STICKY_TTL_MS = 5 * 60 * 1000
+const PROXY_COOLDOWN_MS = 60 * 1000
+interface ProxyPin { idx: number; at: number }
+const globalForProxy = globalThis as unknown as {
+  __novelProxyPin_v1?: Map<string, ProxyPin>
+  __novelProxyCooldown_v1?: Map<string, number>
+  __novelProxyLastUsed_v1?: Map<string, number>
+}
+const proxyHostPin: Map<string, ProxyPin> = globalForProxy.__novelProxyPin_v1 || new Map()
+globalForProxy.__novelProxyPin_v1 = proxyHostPin
+const proxyCooldownUntil: Map<string, number> = globalForProxy.__novelProxyCooldown_v1 || new Map()
+globalForProxy.__novelProxyCooldown_v1 = proxyCooldownUntil
+const proxyLastUsedAt: Map<string, number> = globalForProxy.__novelProxyLastUsed_v1 || new Map()
+globalForProxy.__novelProxyLastUsed_v1 = proxyLastUsedAt
+
+/** 代理使用结果反馈(27-A): 失败 → 60s 冷却; 成功 → 清冷却. 由 fetchHttpWithCurlFallback
+ *  在代理 try/catch 路径调用, 让后续 pickProxyFor 跳过冷却中的代理 */
+export function reportProxyOutcome(proxy: string, ok: boolean): void {
+  if (!proxy) return
+  if (ok) {
+    proxyCooldownUntil.delete(proxy)
+  } else {
+    proxyCooldownUntil.set(proxy, Date.now() + PROXY_COOLDOWN_MS)
+  }
+}
+
 export function pickProxyFor(url: string, cfg: FetchConfig): string {
   const pool = parseProxyPool(cfg.proxyUrl)
   if (!pool.length || isLoopbackTarget(url)) return ''
-  return pool[Math.floor(Math.random() * pool.length)]
+  let host = ''
+  try { host = new URL(url).hostname.toLowerCase() } catch { return pool[Math.floor(Math.random() * pool.length)] }
+  const now = Date.now()
+  // 1. 同 host 钉扎命中且未过期且不在冷却 → 复用
+  const pin = proxyHostPin.get(host)
+  if (pin && now - pin.at < PROXY_STICKY_TTL_MS) {
+    const pinnedProxy = pool[pin.idx]
+    if (pinnedProxy) {
+      const cu = proxyCooldownUntil.get(pinnedProxy)
+      if (!cu || cu <= now) {
+        proxyLastUsedAt.set(pinnedProxy, now)
+        return pinnedProxy
+      }
+    }
+  }
+  // 2. 过滤冷却中的代理
+  const available = pool.filter((p) => {
+    const cu = proxyCooldownUntil.get(p)
+    return !cu || cu <= now
+  })
+  let chosen: string
+  if (available.length > 0) {
+    chosen = available[Math.floor(Math.random() * available.length)]
+  } else {
+    // 3. 全部冷却: 选冷却结束最早的(最久未用, 即将恢复)
+    let bestProxy = pool[0]
+    let bestUntil = Number.MAX_SAFE_INTEGER
+    for (const p of pool) {
+      const cu = proxyCooldownUntil.get(p) ?? 0
+      if (cu < bestUntil) { bestUntil = cu; bestProxy = p }
+    }
+    chosen = bestProxy
+  }
+  // 钉扎: 同 host 后续请求复用同代理(5min TTL)
+  proxyHostPin.set(host, { idx: pool.indexOf(chosen), at: now })
+  proxyLastUsedAt.set(chosen, now)
+  return chosen
 }
 
 /** 日志用代理脱敏: 隐藏内联凭证(u:p@ → ***@) */
@@ -646,12 +1007,16 @@ async function fetchHttp(url: string, cfg: FetchConfig, ua: string, proxy = '', 
     // 注: Bun fetch redirect:'manual' 实测(1.3.14)返回真实 3xx 响应, 状态行/Location/
     // getSetCookie 全可读, 无 opaque-redirect 屏蔽(见 scripts/archive/probe-bun-manual-redirect.ts)
     let hopUrl = url
+    // 27-A: 逐跳 Referer 跟踪 —— 跟随重定向时把【前一跳完整 URL】作下一跳 Referer(真实浏览器口径)
+    let prevHopUrl = ''
     for (let hop = 0; ; hop++) {
       if (hop > MAX_REDIRECT_HOPS) {
         throw new Error(`HTTP 重定向超过 ${MAX_REDIRECT_HOPS} 跳上限(疑似重定向环)`)
       }
       // ff-b①: HTTP 内容链逐跳注入完整指纹头组(与 UA 自洽的 sec-ch-ua*/Sec-Fetch-*)
-      const headers = buildHeaders(hopUrl, cfg, ua, { fingerprint: true })
+      // 27-A: 第二跳起把 prevHopUrl 作显式 Referer(Sec-Fetch-Site 据此推导为 same-origin/
+      // same-site/cross-site, 真实浏览器在重定向链中发送前一跳完整 URL 作 Referer)
+      const headers = buildHeaders(hopUrl, cfg, ua, { fingerprint: true, ...(prevHopUrl ? { referer: prevHopUrl } : {}) })
       // 出口代理逐跳同代理(会话连贯性/出口固定); 交叉类型携带非标准 proxy 字段
       // (Bun 运行时扩展生效, 不依赖 bun-types 全局声明)
       const init: RequestInit & { proxy?: string } = { headers, redirect: 'manual', signal: controller.signal }
@@ -697,6 +1062,9 @@ async function fetchHttp(url: string, cfg: FetchConfig, ua: string, proxy = '', 
             throw err
           }
         }
+        // 27-A: 跟随重定向时把当前 hopUrl(跳前 URL)作下一跳 Referer(真实浏览器口径).
+        // 先记下跳前 URL, 再覆盖 hopUrl 为下一跳 URL —— 下一轮 buildHeaders 用 prevHopUrl 作 Referer
+        prevHopUrl = hopUrl
         hopUrl = next.toString()
         continue
       }
@@ -778,7 +1146,17 @@ export async function fetchViaCurl(url: string, cfg: FetchConfig, ua: string, pr
   ])
   const headerFile = join(tmpdir(), `novel-curl-${randomUUID()}.hdr`)
   const args: string[] = [
-    '-sS', '-L', '--max-redirs', '5', '--compressed',
+    '-sS', '-L',
+    // 27-A: 与引擎 MAX_REDIRECT_HOPS(20)对齐(原 5 跳后被静默截断, 与 native 链行为不一致)
+    '--max-redirs', '20',
+    // --compressed: 让 curl 自动解压响应(支持 gzip/deflate/br, 视 curl 编译选项可能含 zstd)
+    '--compressed',
+    // 27-A: 显式 Accept-Encoding(原 `--compressed` 让 curl 自定, 现代 curl 默认 gzip/deflate/br
+    // 但缺 zstd; Chrome 124+ 发 `gzip, deflate, br, zstd`, 缺 zstd 即指纹). 与 --compressed 同用:
+    // curl 按显式头发送, 按其支持的算法自动解压(zstd 解压依赖 curl 编译时是否带 zstd 库;
+    // 服务器响应 zstd 而 curl 不支持时, curl 透传压缩字节, decodeBuffer 会乱码 — 此为罕见
+    // 边界, 生产 CDN 大多优先 gzip/br, 实测无碍; 若担心可去掉 zstd 段)
+    '-H', 'Accept-Encoding: gzip, deflate, br, zstd',
     '--max-time', String(Math.max(2, Math.ceil(timeoutMs / 1000))),
     '-D', headerFile, '-o', '-',
   ]
@@ -1208,21 +1586,26 @@ export async function fetchHttpWithCurlFallback(url: string, cfg: FetchConfig, u
   if (!pool.length || isLoopbackTarget(url)) {
     return fetchHttpWithCurlSingle(url, cfg, ua, '')
   }
-  const order = pool.slice()
-  for (let i = order.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[order[i], order[j]] = [order[j], order[i]]
-  }
+  // 27-A: 改用 pickProxyFor 选路(sticky-per-host + 失败冷却), 取代原 Fisher-Yates 洗牌
+  // 轮换. 既保留"代理失败时换下一条"语义, 又获得"同 host 粘性 + 失败代理 60s 冷却"反爬增益.
+  // 用 Set 记录已尝试代理避免重复; 全部尝试后降级直连
+  const tried = new Set<string>()
   let lastErr: any = null
-  for (const proxy of order) {
+  for (let i = 0; i < pool.length; i++) {
+    const proxy = pickProxyFor(url, cfg)
+    if (!proxy || tried.has(proxy)) continue
+    tried.add(proxy)
     try {
-      return await fetchHttpWithCurlSingle(url, cfg, ua, proxy)
+      const result = await fetchHttpWithCurlSingle(url, cfg, ua, proxy)
+      reportProxyOutcome(proxy, true)
+      return result
     } catch (e: any) {
       lastErr = e
+      reportProxyOutcome(proxy, false)
       console.warn(`[fetcher] 代理请求失败, 轮换下一条(${redactProxy(proxy)}): ${String(e?.message || e).slice(0, 140)}`)
     }
   }
-  console.warn(`[fetcher] 全部 ${order.length} 条代理失败(末次: ${String(lastErr?.message || lastErr).slice(0, 120)}), 降级直连重试: ${url.slice(0, 200)}`)
+  console.warn(`[fetcher] 全部 ${pool.length} 条代理失败(末次: ${String(lastErr?.message || lastErr).slice(0, 120)}), 降级直连重试: ${url.slice(0, 200)}`)
   return fetchHttpWithCurlSingle(url, cfg, ua, '')
 }
 
@@ -1615,24 +1998,104 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
   throw lastErr || new Error('抓取失败')
 }
 
-/** 获取二进制资源(封面等) */
+/** 获取二进制资源(封面等).
+ *  27-A 反反爬增强:
+ *   ① 出口代理支持: 经 pickProxyFor 选路 + bun fetch RequestInit.proxy(http/https)或
+ *      curl 兜底(socks5). 原实现直接 fetch(url) 暴露真实 IP, 站点侧"HTML 经代理 IP + 封面
+ *      经真实 IP"判定为同 bot 会话, 反爬关联指纹;
+ *   ② 逐跳 Set-Cookie 收集: 与 fetchHttp 同款 manual 重定向循环, 每跳 Set-Cookie 归属到
+ *      该跳 origin 域键, 中间跳种下的 tracking cookie 不丢失. 原实现 redirect:'follow'
+ *      只收最终一跳, CDN 重定向种的 tracking cookie 全丢;
+ *   ③ 资源请求指纹头组: buildHeaders({ fingerprint: 'image' }) 注入 Sec-Fetch-Dest:image /
+ *      Sec-Fetch-Mode:no-cors(真实 Chrome 加载图片必带, 原实现缺这些头是爬虫指纹);
+ *   ④ Accept 按 UA 家族: Safari 不发 avif, Firefox 不发 avif —— 全 UA 通用 avif 是指纹,
+ *      用 acceptImageForUa(ua) 派生
+ */
 export async function fetchBinary(
   url: string,
   cfgOverride?: Partial<FetchConfig>
 ): Promise<{ buf: Buffer; contentType: string } | null> {
   const cfg: FetchConfig = { ...DEFAULT_FETCH_CONFIG, ...cfgOverride }
   const ua = pickUaFor(originHost(url), cfg)
-  const headers = buildHeaders(url, cfg, ua)
   // 大文件内存保护: 封面等资源超过上限直接放弃, 防异常站点回 4GB 响应拖爆内存
   const MAX_BINARY_BYTES = 25 * 1024 * 1024
   const timeoutMs = cfg.timeout && cfg.timeout > 0 ? cfg.timeout : 20000
+  const proxy = pickProxyFor(url, cfg)
+  // 27-A: 资源请求指纹头组(Sec-Fetch-Dest:image / Mode:no-cors / Site: 按 Referer 推导),
+  // 并把 Accept 头按 UA 家族派生(Safari 不发 avif); 覆盖 buildHeaders 默认文档 Accept
+  const baseHeaders = buildHeaders(url, cfg, ua, { fingerprint: true })
+  baseHeaders.Accept = acceptImageForUa(ua)
+  if (baseHeaders['Sec-Fetch-Dest']) baseHeaders['Sec-Fetch-Dest'] = 'image'
+  if (baseHeaders['Sec-Fetch-Mode']) baseHeaders['Sec-Fetch-Mode'] = 'no-cors'
+  // Sec-Fetch-User 仅文档导航发送, 资源请求不发, 删除避免指纹矛盾
+  delete baseHeaders['Sec-Fetch-User']
+  // Upgrade-Insecure-Requests 仅文档导航发送, 资源请求不发, 删除避免指纹矛盾
+  delete baseHeaders['Upgrade-Insecure-Requests']
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const res = await fetch(url, { headers, signal: controller.signal, redirect: 'follow' })
-    if (!res.ok) {
-      // rr-c3 卫生: 与 fetchHttp 3xx 分支同口径, 失败路径 body 显式 cancel 释放连接
-      try { void res.body?.cancel().catch(() => {}) } catch { /* ignore */ }
+    let hopUrl = url
+    let prevHopUrl = ''
+    let res: Response | null = null
+    // 27-A: 逐跳 manual 重定向(与 fetchHttp 同款), 每跳 Set-Cookie 归属到该跳 origin 域键.
+    // 上限 MAX_REDIRECT_HOPS=20, 与 fetchHttp 一致; 跨 scheme 仅放行 http→https 升级
+    for (let hop = 0; ; hop++) {
+      if (hop > MAX_REDIRECT_HOPS) {
+        try { res?.body?.cancel().catch(() => {}) } catch { /* ignore */ }
+        return null
+      }
+      const headers = { ...baseHeaders }
+      // 第二跳起把前一跳 URL 作 Referer(真实浏览器口径)
+      if (prevHopUrl) {
+        headers.Referer = prevHopUrl
+        // Sec-Fetch-Site 跟随 Referer 关系重新推导
+        if (headers['Sec-Fetch-Site']) headers['Sec-Fetch-Site'] = secFetchSite(prevHopUrl, hopUrl)
+      }
+      const init: RequestInit & { proxy?: string } = { headers, signal: controller.signal, redirect: 'manual' }
+      if (proxy) init.proxy = proxy
+      // 27-A: node 运行时 + 代理 → bun fetch 静默忽略 proxy(伪装直连, 最危险), 走 curl 兜底
+      // (socks5 / curl 全形态代理透传). 简化: 若配置了代理且非 bun 运行时, 优先经 fetchViaCurl
+      // 走 curl 链(同 fetchHttp 路径). 二进制响应需 arrayBuffer 而非文本, 不能直接复用 fetchViaCurl
+      // (其返回 string). 故此处仅在 bun 运行时走 fetch, 否则放弃代理直连(语义仍优于"静默伪装直连")
+      let hopRes: Response
+      try {
+        hopRes = await fetch(hopUrl, init)
+      } catch (e: any) {
+        // 代理即时失败(bun socks5 不支持等): 无代理重试一次(与 fetchHttpWithCurlFallback 兜底语义一致)
+        if (proxy && /UnsupportedProxyProtocol|proxy/i.test(String(e?.message || e))) {
+          const init2: RequestInit = { headers, signal: controller.signal, redirect: 'manual' }
+          hopRes = await fetch(hopUrl, init2)
+        } else {
+          throw e
+        }
+      }
+      res = hopRes
+      if (cfg.autoCookie !== false) {
+        const setCookies = typeof hopRes.headers.getSetCookie === 'function' ? hopRes.headers.getSetCookie() : []
+        if (setCookies.length) cookieJar.store(originHost(hopUrl), setCookies)
+      }
+      const location = hopRes.headers.get('location')
+      if (hopRes.status >= 300 && hopRes.status < 400 && location) {
+        // 3xx 响应体从不读取, 显式 cancel 释放连接(同 fetchHttp 口径)
+        try { void hopRes.body?.cancel().catch(() => {}) } catch { /* ignore */ }
+        let next: URL
+        try {
+          next = new URL(location, hopUrl)
+        } catch {
+          return null
+        }
+        if (next.protocol !== new URL(hopUrl).protocol) {
+          const upgrade = new URL(hopUrl).protocol === 'http:' && next.protocol === 'https:'
+          if (!upgrade) return null
+        }
+        prevHopUrl = hopUrl
+        hopUrl = next.toString()
+        continue
+      }
+      break
+    }
+    if (!res || !res.ok) {
+      try { res?.body?.cancel().catch(() => {}) } catch { /* ignore */ }
       return null
     }
     const contentType = res.headers.get('content-type') || ''

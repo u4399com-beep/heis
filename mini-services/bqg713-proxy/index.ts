@@ -63,6 +63,23 @@ function json(data: unknown, status = 200): Response {
   })
 }
 
+// ---------- per-process 并发闸(27-B#10: 防 /rewrite 洪泛, 纯计算也限量以守内存/CPU) ----------
+const MAX_CONCURRENT = 8
+let inflight = 0
+const waiters: Array<() => void> = []
+async function withLimit<T>(fn: () => Promise<T>): Promise<T> {
+  while (inflight >= MAX_CONCURRENT) {
+    await new Promise<void>((r) => waiters.push(r))
+  }
+  inflight++
+  try {
+    return await fn()
+  } finally {
+    inflight--
+    if (waiters.length > 0) waiters.shift()!()
+  }
+}
+
 /** 从目标 URL 解析 id/chapterid(必须为正整数), 返回 null 表示不可用 */
 function parseTarget(raw: string): { target: URL; id: number; chapterid: number } | null {
   let target: URL
@@ -79,7 +96,7 @@ function parseTarget(raw: string): { target: URL; id: number; chapterid: number 
   return { target, id, chapterid }
 }
 
-Bun.serve({
+const server = Bun.serve({
   port: PORT,
   hostname: '127.0.0.1',
   idleTimeout: 30,
@@ -97,34 +114,47 @@ Bun.serve({
     }
 
     if (u.pathname === '/rewrite' || u.pathname === '/token') {
-      const raw = u.searchParams.get('url')
-      if (!raw) return json({ ok: false, error: 'missing ?url=<urlencoded 目标URL>' }, 400)
-      const parsed = parseTarget(raw)
-      if (!parsed) {
-        // 引擎侧语义: 预取失败 → 静默降级直连, 故非章节形态 URL(如 list/book 段)回 404 即可
-        return json({ ok: false, error: '目标 URL 缺少可用的 id/chapterid 查询参数(需正整数)', target: raw }, 404)
-      }
-      const { target, id, chapterid } = parsed
-      const token = enaesToken(id, chapterid)
-      // 站点真实请求形态: 仅 token 一个查询参数(base64 经 encodeURIComponent)
-      const finalUrl = `${target.origin}${target.pathname}?token=${encodeURIComponent(token)}`
-      console.log(`[bqg713-proxy] rewrite id=${id} chapterid=${chapterid} token=${token.slice(0, 12)}...`)
-      if (u.pathname === '/token') {
-        return new Response(token, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } })
-      }
-      return json({
-        ok: true,
-        id,
-        chapterid,
-        plaintext: JSON.stringify({ id, chapterid }),
-        token,
-        url: finalUrl,
-        target: raw,
+      // 27-B#10: /health 不限量, /rewrite||/token 走 withLimit 防 AES 洪泛(8 并发足够)
+      return withLimit(async () => {
+        const raw = u.searchParams.get('url')
+        if (!raw) return json({ ok: false, error: 'missing ?url=<urlencoded 目标URL>' }, 400)
+        const parsed = parseTarget(raw)
+        if (!parsed) {
+          // 引擎侧语义: 预取失败 → 静默降级直连, 故非章节形态 URL(如 list/book 段)回 404 即可
+          return json({ ok: false, error: '目标 URL 缺少可用的 id/chapterid 查询参数(需正整数)', target: raw }, 404)
+        }
+        const { target, id, chapterid } = parsed
+        const token = enaesToken(id, chapterid)
+        // 站点真实请求形态: 仅 token 一个查询参数(base64 经 encodeURIComponent)
+        const finalUrl = `${target.origin}${target.pathname}?token=${encodeURIComponent(token)}`
+        console.log(`[bqg713-proxy] rewrite id=${id} chapterid=${chapterid} token=${token.slice(0, 12)}...`)
+        if (u.pathname === '/token') {
+          return new Response(token, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+        }
+        return json({
+          ok: true,
+          id,
+          chapterid,
+          plaintext: JSON.stringify({ id, chapterid }),
+          token,
+          url: finalUrl,
+          target: raw,
+        })
       })
     }
 
     return json({ ok: false, error: 'not found', endpoints: ['/health', '/rewrite?url=', '/token?url='] }, 404)
   },
+})
+
+// 27-B#1: 优雅停机 — Docker SIGTERM 时 stop(true) 拒新连接 + drain 在途 + 5s 硬退兜底
+process.on('SIGTERM', () => {
+  server.stop(true)
+  setTimeout(() => process.exit(0), 5000)
+})
+process.on('SIGINT', () => {
+  server.stop(true)
+  setTimeout(() => process.exit(0), 5000)
 })
 
 console.log(`[bqg713-proxy] listening on http://127.0.0.1:${PORT} (GET /health | /rewrite?url= | /token?url=)`)

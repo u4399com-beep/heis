@@ -28,7 +28,19 @@
 const PORT = Number(process.env.PORT || 3014)
 const UPSTREAM = 'https://www.deqixs.cc'
 const UPSTREAM_TIMEOUT_MS = 15000
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+// 27-B#6: UA 池轮换 — 原单条 Chrome 131 全请求共用 = 单一指纹, 站点侧 UA 维度聚类即识别。
+// 池源与 src/lib/crawl/fetcher.ts UA_POOL 同源(近 3 个 Chrome 主版本 + Firefox + Safari)
+const UA_POOL = [
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+]
+function randomUa(): string { return UA_POOL[Math.floor(Math.random() * UA_POOL.length)] }
 /** 自检/可达性探针用固定章节(书126第一章, 11KB 正文) */
 const PROBE_AID = '126'
 const PROBE_CID = '81417'
@@ -133,7 +145,8 @@ async function getRes(url: string, headers: Record<string, string>): Promise<{ o
 /** 章节页头组: UA+Referer+XRW 三件套(ajax2 网页端校验的最低要求, rr-a 实测) */
 function chapterHeaders(chapterUrl: string): Record<string, string> {
   return {
-    'User-Agent': UA,
+    // 27-B#6: per-request UA 轮换(原 UA 钉单条 Chrome 131)
+    'User-Agent': randomUa(),
     Referer: chapterUrl,
     'X-Requested-With': 'XMLHttpRequest',
     Accept: '*/*',
@@ -152,14 +165,31 @@ async function fetchContent(chapterUrl: string): Promise<ContentResult> {
 
   // ① 三参数签发: chapter.js.php(referrer 参数值=章节URL, 与后续 Referer 头严格一致)
   const jsUrl = `${UPSTREAM}/scripts/chapter.js.php?aid=${aid}&cid=${cid}&referrer=${encodeURIComponent(chapterUrl)}`
+  // 27-B#9: 记录 t0, ajax2 调用前检查两调用间隔, >5s 重取 js1 取新 timestamp
+  const t0 = Date.now()
   const js1 = await getRes(jsUrl, headers)
   if (!js1.ok) return { ok: false, error: `chapter.js.php 上游失败(${js1.status}${js1.error ? ' ' + js1.error : ''})`, aid, cid }
-  const jsText = new TextDecoder('utf-8', { fatal: false }).decode(js1.buf)
-  const token = jsText.match(/chapterToken\s*=\s*'([^']+)'/)?.[1] ?? ''
-  const timestamp = jsText.match(/timestamp\s*=\s*(\d+)/)?.[1] ?? ''
-  const nonce = jsText.match(/nonce\s*=\s*'([^']+)'/)?.[1] ?? ''
+  let jsText = new TextDecoder('utf-8', { fatal: false }).decode(js1.buf)
+  let token = jsText.match(/chapterToken\s*=\s*'([^']+)'/)?.[1] ?? ''
+  let timestamp = jsText.match(/timestamp\s*=\s*(\d+)/)?.[1] ?? ''
+  let nonce = jsText.match(/nonce\s*=\s*'([^']+)'/)?.[1] ?? ''
   if (!token || !timestamp || !nonce) {
     return { ok: false, error: `三参数提取失败(token=${token ? 'OK' : '空'}/ts=${timestamp ? 'OK' : '空'}/nonce=${nonce ? 'OK' : '空'}), 响应头120B: ${jsText.slice(0, 120)}`, aid, cid }
+  }
+
+  // 27-B#9: js.php→ajax2 时效校验 — 若事件循环繁忙(GC / 其他重请求积压)致两调用间隔 >5s,
+  // 重取 js1 取新 timestamp(上游 ajax2 校验 timestamp 时效, 旧 timestamp → 403 "请求已过期")
+  if (Date.now() - t0 > 5000) {
+    const js1b = await getRes(jsUrl, headers)
+    if (js1b.ok) {
+      const jsTextB = new TextDecoder('utf-8', { fatal: false }).decode(js1b.buf)
+      const tokenB = jsTextB.match(/chapterToken\s*=\s*'([^']+)'/)?.[1] ?? ''
+      const tsB = jsTextB.match(/timestamp\s*=\s*(\d+)/)?.[1] ?? ''
+      const nonceB = jsTextB.match(/nonce\s*=\s*'([^']+)'/)?.[1] ?? ''
+      if (tokenB && tsB && nonceB) {
+        token = tokenB; timestamp = tsB; nonce = nonceB
+      }
+    }
   }
 
   // ② 正文: ajax2.php(GBK JSON), Referer 必须与①的 referrer 值一致(token 绑定校验)
@@ -187,6 +217,23 @@ function json(data: unknown, status = 200): Response {
   })
 }
 
+// ---------- per-process 并发闸(27-B#10: 防 /content 洪泛 → 限 8 并发, 超限排队, 守内存) ----------
+const MAX_CONCURRENT = 8
+let inflight = 0
+const waiters: Array<() => void> = []
+async function withLimit<T>(fn: () => Promise<T>): Promise<T> {
+  while (inflight >= MAX_CONCURRENT) {
+    await new Promise<void>((r) => waiters.push(r))
+  }
+  inflight++
+  try {
+    return await fn()
+  } finally {
+    inflight--
+    if (waiters.length > 0) waiters.shift()!()
+  }
+}
+
 let upstreamReachable = false
 let upstreamStatus: number | null = null
 let lastProbe = 0
@@ -203,7 +250,8 @@ async function handle(req: Request): Promise<Response> {
       healthProbe = (async () => {
         // 可达性探针: chapter.js.php 仅 159B, 不打 ajax2(避免自检流量惊动上游)
         const r = await getRes(`${UPSTREAM}/scripts/chapter.js.php?aid=${PROBE_AID}&cid=${PROBE_CID}`, {
-          'User-Agent': UA,
+          // 27-B#6: 探针也用随机 UA(与正文请求同源轮换, 避免探针单指纹暴露代理存活节律)
+          'User-Agent': randomUa(),
           Referer: `${UPSTREAM}/books/${PROBE_AID}/${PROBE_CID}.html`,
         })
         const body = r.ok ? new TextDecoder('utf-8', { fatal: false }).decode(r.buf) : ''
@@ -219,20 +267,34 @@ async function handle(req: Request): Promise<Response> {
   }
 
   if (p === '/content') {
-    const target = u.searchParams.get('u') || ''
-    if (!target) return json({ ok: false, error: '缺 u 参数(章节URL)' }, 400)
-    try {
-      const r = await fetchContent(target)
-      if (!r.ok) return json(r, 502)
-      return json({ ok: true, aid: r.aid, cid: r.cid, len: r.content.length, content: r.content })
-    } catch (e) {
-      return json({ ok: false, error: `代理内部错误: ${String(e).slice(0, 160)}` }, 500)
-    }
+    // 27-B#10: /content 走 withLimit 防 /content 洪泛 → N×upstream 并发打上游 → 全任务 429 级联失败
+    return withLimit(async () => {
+      const target = u.searchParams.get('u') || ''
+      if (!target) return json({ ok: false, error: '缺 u 参数(章节URL)' }, 400)
+      try {
+        const r = await fetchContent(target)
+        if (!r.ok) return json(r, 502)
+        return json({ ok: true, aid: r.aid, cid: r.cid, len: r.content.length, content: r.content })
+      } catch (e) {
+        return json({ ok: false, error: `代理内部错误: ${String(e).slice(0, 160)}` }, 500)
+      }
+    })
   }
 
   return json({ ok: false, error: `未知路径 ${p}(可用: /health /content?u=)` }, 404)
 }
 
 // ss-d 实证: Bun.serve 缺省 idleTimeout(~10s) 会杀在途无出字请求 — 本链路两步各 15s 超时, 需放宽
-Bun.serve({ port: PORT, hostname: '127.0.0.1', idleTimeout: 120, fetch: (req) => handle(req) })
+const server = Bun.serve({ port: PORT, hostname: '127.0.0.1', idleTimeout: 120, fetch: (req) => handle(req) })
+
+// 27-B#1: 优雅停机 — Docker SIGTERM 时 stop(true) 拒新连接 + drain 在途 + 5s 硬退兜底
+process.on('SIGTERM', () => {
+  server.stop(true)
+  setTimeout(() => process.exit(0), 5000)
+})
+process.on('SIGINT', () => {
+  server.stop(true)
+  setTimeout(() => process.exit(0), 5000)
+})
+
 console.log(`[deqixs-proxy] listening on http://127.0.0.1:${PORT} (upstream: ${UPSTREAM})`)

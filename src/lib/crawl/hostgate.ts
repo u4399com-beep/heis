@@ -99,12 +99,41 @@ interface HostState {
 }
 
 // ---------- globalThis 单例(防 dev 热重载多实例各记一套账) ----------
-const globalForGate = globalThis as unknown as { __novelHostGate_v1?: Map<string, HostState> }
+const globalForGate = globalThis as unknown as {
+  __novelHostGate_v1?: Map<string, HostState>
+  __novelHostGateCleanup_v1?: NodeJS.Timeout | null
+}
 
 function gates(): Map<string, HostState> {
   if (!globalForGate.__novelHostGate_v1) globalForGate.__novelHostGate_v1 = new Map()
+  // 27-A: LRU 淘汰定时器 — 每访问一个 host 创建一个条目, 原实现永不淘汰, 长跑站点群
+  // (数万 host)内存持续增长. 每 5min 跑一次清扫: inFlight=0 && waiters 空 && lastAdmitAt
+  // 距今 > 1h 的条目删除(定时器 + clear 是空闲 host 的状态回收, 不影响活跃 host).
+  // 单例定时器挂 globalThis 防 dev 热重载多实例各启一个 timer; unref 不阻进程退出
+  if (!globalForGate.__novelHostGateCleanup_v1) {
+    const timer = setInterval(() => {
+      const map = globalForGate.__novelHostGate_v1
+      if (!map || map.size === 0) return
+      const now = Date.now()
+      for (const [host, st] of map) {
+        if (st.inFlight === 0 && st.waiters.length === 0 && st.lastAdmitAt > 0 && now - st.lastAdmitAt > HOST_GATE_LRU_TTL_MS) {
+          // 清挂起唤醒定时器(若有)再删, 防 timer 触发后操作已删除的条目
+          if (st.gapTimer) { clearTimeout(st.gapTimer); st.gapTimer = null }
+          if (st.penaltyTimer) { clearTimeout(st.penaltyTimer); st.penaltyTimer = null }
+          map.delete(host)
+        }
+      }
+    }, HOST_GATE_LRU_INTERVAL_MS)
+    try { (timer as unknown as { unref?: () => void }).unref?.() } catch { /* 某些运行时只读 */ }
+    globalForGate.__novelHostGateCleanup_v1 = timer as NodeJS.Timeout
+  }
   return globalForGate.__novelHostGate_v1
 }
+
+/** LRU 淘汰: 空闲 host(inFlight=0 && waiters=0)距上次准入 > 1h 视为可淘汰 */
+const HOST_GATE_LRU_TTL_MS = 60 * 60 * 1000
+/** LRU 清扫周期: 5min */
+const HOST_GATE_LRU_INTERVAL_MS = 5 * 60 * 1000
 
 function clampLimit(v: unknown): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : HOST_GATE_DEFAULT_LIMIT

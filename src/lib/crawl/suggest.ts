@@ -72,8 +72,17 @@ export interface SuggestResult {
   ok: boolean
 }
 
-/** 聚合多引擎下拉词 */
-export async function fetchSuggestKeywords(keyword: string, perEngineLimit = 12): Promise<SuggestResult[]> {
+/** 聚合多引擎下拉词
+ *  P1 反反爬(26-C #9): 新增可选 proxyUrl 参数 —— 5 个搜索引擎(百度/必应/搜狗/360/DDG)
+ *  下拉词经 fetchBinary 直连, 原实现透出真实 IP, 百本书任务 = 500 搜索引擎请求从单
+ *  IP 易被搜索引擎限速封禁。runner 侧把规则 fetchConfig.proxyUrl 透传到此, fetchBinary
+ *  走代理 IP 出口(与采集主链路同款 pickProxyFor 代理池); 不传时维持原直连形态, 零回归。
+ */
+export async function fetchSuggestKeywords(
+  keyword: string,
+  perEngineLimit = 12,
+  proxyUrl?: string
+): Promise<SuggestResult[]> {
   const results: SuggestResult[] = await Promise.all(
     ENGINES.map(async (eng) => {
       try {
@@ -83,6 +92,9 @@ export async function fetchSuggestKeywords(keyword: string, perEngineLimit = 12)
           retries: 0,
           referer: false,
           uaMode: 'rotate',
+          // P1(26-C #9): 透传 proxyUrl, 让 fetchBinary 走代理出口 IP, 不暴露真实 IP 给
+          // 5 个搜索引擎; undefined 时 fetcher 走默认直连(零回归)
+          ...(proxyUrl ? { proxyUrl } : {}),
         })
         if (!res) return { engine: eng.name, words: [], ok: false }
         const body = res.buf.toString('utf-8')

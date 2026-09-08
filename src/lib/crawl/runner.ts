@@ -609,8 +609,11 @@ export class TaskRunner {
       if (res.blocked && parseJsonBody(res.html) === undefined) {
         // zz-b: 429 特征壳页 → 限流冷却而非连败降额(降额链只对 403/验证码等真拦截特征);
         // ab-b: 壳页路径无响应头可抢救, 维持缺省 → 30s 兜底(精确 Retry-After 走下方抛错路径)
+        // P1 反反爬(26-C #5): 若 FetchResult 在未来扩展携带 retryAfterMs(由 fetcher 在 429
+        // 壳页路径解析响应头挂入), 此处即消费; 当前 fetcher.ts 未挂该字段则 (res as any)
+        // .retryAfterMs 为 undefined, reportHostRateLimited 走 30s 兜底, 零回归。
         if (RATE_LIMIT_HINT_RE.test(res.html)) {
-          if (reportHostRateLimited(url)) {
+          if (reportHostRateLimited(url, (res as any).retryAfterMs)) {
             const s = hostGateSnapshot(url)
             const secs = s ? Math.max(1, Math.round((s.rateLimitedUntil - Date.now()) / 1000)) : 30
             await this.log(taskId, 'info', `同站限流冷却 ${secs}s (${hostGateKeyOf(url)})，恢复后自动续采`)
@@ -726,6 +729,10 @@ export class TaskRunner {
     // ---------- 2. 封面下载 → webp ----------
     // ab-b 注(设计如此): 封面 fetchBinary 直连外部 CDN(封面常不在目标站域), 不经 gateFetch
     // 同站闸门、不传 minGapMs —— 与列表/书籍/目录/章节的"目标站"口径刻意区分
+    // P1 反反爬(26-C #10): 透传规则 fetchConfig.proxyUrl 给 fetchBinary —— 经 buildFetch
+    // 展开 rule.fetch 含 proxyUrl(27-A 已让 fetchBinary 经 pickProxyFor 支持代理), 封面
+    // 走代理出口 IP 与采集主链路一致, 避免"HTML 经代理 IP + 封面经真实 IP"被站点侧
+    // IP 关联指纹识别为同一 bot 会话。fetchOverride 优先级最高(任务级代理覆盖规则级)
     let coverPath = ''
     if (parsed.cover) {
       try {
@@ -833,7 +840,10 @@ export class TaskRunner {
             try {
               page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() }) // ab-b
             } catch (firstErr) {
-              await new Promise((r) => setTimeout(r, 800))
+              // P1 反反爬(26-C #4): 固定 800ms 无抖动 → 多任务并发同时重试形成 thundering
+              // herd。源站 429 时 800ms 远短于 Retry-After, 重试必再 429。改 800-1200ms
+              // 随机抖动, 错开并发任务的重试节奏, 同站 head-of-line 阻塞缓解。
+              await new Promise((r) => setTimeout(r, 800 + Math.random() * 400))
               // 二次仍失败则向上抛, 走书籍页回退; ab-b: 重试同样逐次取随机 interval 作 minGapMs
               page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() })
             }
@@ -922,9 +932,14 @@ export class TaskRunner {
 
     // ---------- 5. 章节入库(增量/全量) + 正文多线程采集 ----------
     const isFull = taskCfg.recrawlMode === 'full'
+    // P1 bug(26-C #14): 加 take: 5000 钳制 —— 原无 take 限制, 2 万章书 = 2 万行进内存,
+    // 多任务并行采大书时尖峰。5000 覆盖绝大多数书的章节量(<5000 章), 超大书需后续
+    // 改流式分块(本场景需全部进 moves/tailMoves 计算, 难分块, take 帽 + 监控更现实)。
+    // select 不含 content 字段, 单行开销小, 5000 行内存峰值可控(~1MB)。
     const existChapters = await db.chapter.findMany({
       where: { bookId },
       select: { id: true, url: true, title: true, fetched: true, idx: true, volume: true },
+      take: 5000,
     })
     const existUrlMap = new Map(existChapters.filter((c) => c.url).map((c) => [c.url, c]))
     const existTitleMap = new Map(existChapters.map((c) => [c.title, c]))
@@ -1094,9 +1109,39 @@ export class TaskRunner {
             // zz-b: 当批随机间隔既作批次间 sleepGap 又作同 host 准入最小间隔 —— 同批多章
             // 请求同一 host 时按 minGapMs 排队节奏出门(在线调参改 intervalMin/Max 立即生效:
             // 本批 interval 变量已被上方 live 读取覆盖), 不再背靠背轰出去
-            const pageRes = await this.gateFetch(taskId, q.url, fetchCfg, { minGapMs: interval })
-            // 疑似被拦不入库: 保持 fetched=false, 下次增量自动重试; 合法JSON体是API数据非挑战页, 放行
-            if (pageRes.blocked && parseJsonBody(pageRes.html) === undefined) throw new Error('章节页疑似被拦截(验证码/JS挑战)')
+            //
+            // P1 反反爬(26-C #3): 章节首次失败时, 单次重试用 browser 引擎绕过挑战壳拦截。
+            // HTTP/auto 引擎在 cf/JS 挑战壳下被拦, browser 渲染可绕过 —— 仅重试一次, 不
+            // 改循环结构, 不在重试中再降级(避免 thundering herd); 控制流类异常(停止/
+            // 换代 AbortError、hostGate 槽满 HostGateTimeout)非源站拦截直接外抛不重试,
+            // 重试无意义且拖累停止响应。二次仍败 → 抛首次错误走外层 catch 按原口径分类
+            // (isFetchTimeout/AbortError/HostGateTimeout/else 计 error/熔断/豁免)
+            let pageRes: FetchResult
+            try {
+              pageRes = await this.gateFetch(taskId, q.url, fetchCfg, { minGapMs: interval })
+              // 疑似被拦不入库: 保持 fetched=false, 下次增量自动重试; 合法JSON体是API数据非挑战页, 放行
+              if (pageRes.blocked && parseJsonBody(pageRes.html) === undefined) {
+                throw new Error('章节页疑似被拦截(验证码/JS挑战)')
+              }
+            } catch (firstErr: any) {
+              if (firstErr?.name === 'AbortError' || firstErr?.code === 'ABORT_ERR') throw firstErr
+              if (firstErr?.name === 'HostGateTimeout') throw firstErr
+              // 单次 browser 引擎重试: waitMs 提升到至少 2500ms 给挑战页注入充足时间
+              try {
+                pageRes = await this.gateFetch(
+                  taskId, q.url,
+                  { ...fetchCfg, engine: 'browser', waitMs: Math.max(fetchCfg.waitMs || 0, 2500) },
+                  { minGapMs: interval },
+                )
+                if (pageRes.blocked && parseJsonBody(pageRes.html) === undefined) {
+                  throw new Error('章节页疑似被拦截(验证码/JS挑战)')
+                }
+              } catch (secondErr: any) {
+                if (secondErr?.name === 'AbortError' || secondErr?.code === 'ABORT_ERR') throw secondErr
+                if (secondErr?.name === 'HostGateTimeout') throw secondErr
+                throw firstErr
+              }
+            }
             const parsedC = await parseContent(q.url, pageRes.html, rule.content, contentFetchCfg)
             const cleaned = cleanContentHtml(parsedC.content, rule.clean)
             const plainLen = cleaned.replace(/<[^>]+>/g, '').length
@@ -1204,9 +1249,11 @@ export class TaskRunner {
 
     // ---------- 6. 搜索引擎下拉关键词 ----------
     // ab-b 注(设计如此): 下拉词走外部搜索引擎(suggest.ts 直连), 不经 gateFetch、不传 minGapMs
+    // P1 反反爬(26-C #9): 透传规则 fetchConfig.proxyUrl 给 fetchSuggestKeywords —— 5 个
+    // 搜索引擎请求经代理出口 IP, 避免单 IP 高频被搜索引擎限速封禁
     if (taskCfg.autoSuggest && bookName) {
       try {
-        const sug = await fetchSuggestKeywords(bookName)
+        const sug = await fetchSuggestKeywords(bookName, 12, fetchCfg.proxyUrl)
         const words = mergeSuggestWords(bookName, sug, 25)
         let added = 0
         for (const w of words) {

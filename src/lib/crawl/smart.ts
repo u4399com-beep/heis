@@ -3,6 +3,21 @@
 // 关键词规则优先, LLM(z-ai-web-dev-sdk) 兜底
 // ============================================================
 import { db } from '@/lib/db'
+import type { Category } from '@prisma/client'
+
+// P1 bug(26-C #13): smartCategory 每本书调一次 db.category.findMany, 百本书任务 =
+// 100 次全表查 N+1。改为模块级缓存 60s TTL: 同一批次内多本书共享缓存(分类表变化
+// 不频繁, 60s 内基本稳定), 全表查询降至每分钟 1 次。缓存 key 简单(单键), 失效后
+// 下次调用重新拉取。
+let categoryCache: { data: Category[]; expiresAt: number } | null = null
+const CATEGORY_CACHE_TTL = 60_000 // 1 分钟
+
+async function getCategories(): Promise<Category[]> {
+  if (categoryCache && Date.now() < categoryCache.expiresAt) return categoryCache.data
+  const data = await db.category.findMany({ orderBy: { sortOrder: 'asc' } })
+  categoryCache = { data, expiresAt: Date.now() + CATEGORY_CACHE_TTL }
+  return data
+}
 
 // ---------------- 智能分类 ----------------
 const CATEGORY_KEYWORDS: [string, string[]][] = [
@@ -50,7 +65,9 @@ export async function smartCategory(
   intro: string,
   sourceCategory?: string
 ): Promise<{ category: string | null; method: 'source' | 'keyword' | 'llm' | 'none' }> {
-  const cats = await db.category.findMany({ orderBy: { sortOrder: 'asc' } })
+  // P1 bug(26-C #13): 改用模块级 60s TTL 缓存 getCategories(), 百本书任务 100 次全表
+  // 查询降至每分钟 1 次, 消除 N+1
+  const cats = await getCategories()
   const names = cats.map((c) => c.name)
 
   // 1. 来源站点自带分类
@@ -74,15 +91,32 @@ export async function smartCategory(
       if (typeof t.unref === 'function') t.unref()
     })
     timeoutP.catch(() => {}) // 落选后吞掉 rejection, 防 unhandled rejection
-    const res = await Promise.race([
-      zai.chat.completions.create({
-        messages: [{ role: 'user', content: prompt }],
-      }),
-      timeoutP,
-    ])
-    const answer = (res.choices?.[0]?.message?.content || '').trim()
-    const hit = names.find((n) => answer.includes(n))
-    if (hit) return { category: hit, method: 'llm' }
+
+    // P1 反反爬(26-C #12): LLM 请求加 AbortSignal —— 原 Promise.race 仅丢弃结果但 ZAI
+    // 底层 fetch 继续在后台跑(占连接/内存, 多本并发时资源累积)。ZAI SDK 内部 fetch 不接受
+    // signal 透传(body.signal 不会被提取), 故临时 monkey-patch globalThis.fetch 注入
+    // AbortSignal, 调用结束后立即还原; abort 触发时底层 fetch 真正中止(连接释放)。
+    // Promise.race 兜底确保即使 monkey-patch 因并发干扰失效, 15s 后仍丢弃结果。
+    const ac = new AbortController()
+    const acTimer = setTimeout(() => ac.abort(), 15_000)
+    if (typeof acTimer.unref === 'function') acTimer.unref()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      originalFetch(input, { ...init, signal: ac.signal })) as typeof fetch
+    try {
+      const res = await Promise.race([
+        zai.chat.completions.create({
+          messages: [{ role: 'user', content: prompt }],
+        }),
+        timeoutP,
+      ])
+      const answer = (res.choices?.[0]?.message?.content || '').trim()
+      const hit = names.find((n) => answer.includes(n))
+      if (hit) return { category: hit, method: 'llm' }
+    } finally {
+      globalThis.fetch = originalFetch
+      clearTimeout(acTimer)
+    }
   } catch (e: any) {
     console.warn('[smart] llm category failed:', e?.message?.slice(0, 80))
   }

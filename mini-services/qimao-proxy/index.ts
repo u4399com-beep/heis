@@ -35,8 +35,39 @@ const SIGN_KEY = 'd3dGiJc651gSQ8w1'
 const AES_KEY = Buffer.from('242ccb8230d709e1', 'utf8') // 16 字节 ASCII = AES-128
 const API_BC = 'https://api-bc.wtzw.com'
 const API_KS = 'https://api-ks.wtzw.com'
-const IMEI_IP = '2937357107' // 书源内置固定设备参数
-const UPSTREAM_UA = 'okhttp/3.12.0'
+// 27-B#5: IMEI 池化 — 原固定 IMEI_IP='2937357107' 全请求共用 = 单一设备指纹, 日发千次 = 明显 bot
+// 池源: 100 个 10 位 IMEI(以书源内置 IMEI 为基, +0..+99 顺序生成, 均为 10 位数字)
+const IMEI_POOL = Array.from({ length: 100 }, (_, i) => String(2937357107n + BigInt(i)).padStart(10, '0'))
+/** per-book sticky IMEI(同书同 IMEI 模拟单用户读一本书, 异书异 IMEI); 无 bookId 时随机 */
+function imeiForBook(bookId: string | null): string {
+  if (!bookId) return IMEI_POOL[Math.floor(Math.random() * IMEI_POOL.length)]
+  let h = 0
+  for (const c of bookId) h = (h * 31 + c.charCodeAt(0)) >>> 0
+  return IMEI_POOL[h % IMEI_POOL.length]
+}
+// 27-B#6: okhttp UA 池轮换 — 原固定 okhttp/3.12.0 全请求共用 = 陈旧单一客户端指纹
+// 七猫 API 是 Android app, UA 必须保持 okhttp 形态(浏览器 UA 与 app-version=80400 等头组矛盾 = 指纹异常)
+const UPSTREAM_UA_POOL = [
+  'okhttp/3.12.0',
+  'okhttp/3.12.1',
+  'okhttp/3.12.6',
+  'okhttp/3.12.10',
+  'okhttp/3.13.0',
+  'okhttp/3.13.1',
+  'okhttp/4.9.3',
+  'okhttp/4.10.0',
+  'okhttp/4.11.0',
+  'okhttp/4.12.0',
+]
+function randomOkhttpUa(): string { return UPSTREAM_UA_POOL[Math.floor(Math.random() * UPSTREAM_UA_POOL.length)] }
+/** 27-B#8: Retry-After 解析 — 整数秒或 HTTP 日期, 上限 30s; 无/非法 → -1(用指数退避) */
+function parseRetryAfterMs(ra: string | null): number {
+  if (!ra) return -1
+  if (/^\d+$/.test(ra.trim())) return Math.min(parseInt(ra.trim(), 10) * 1000, 30_000)
+  const ts = Date.parse(ra)
+  if (!Number.isNaN(ts)) return Math.min(Math.max(ts - Date.now(), 0), 30_000)
+  return -1
+}
 const UPSTREAM_TIMEOUT_MS = 15000
 
 // ---------- 双签名(书源 searchUrl/ruleBookInfo.tocUrl 原文语义) ----------
@@ -85,16 +116,21 @@ console.log(`[qimao-proxy] self-test(AES-128-CBC 回环): ${selfTestOk ? 'PASS' 
 
 // ---------- 上游请求 ----------
 // ss-d2④: 5xx/429 属瞬态同样退避重试一次(4xx 验签/参数类为确定性失败, 不重试)
+// 27-B#8: Retry-After 优先(秒/HTTP 日期, 上限 30s), 无该头指数退避 2s/4s/8s, 共 4 次尝试(1+3 重试)
 async function upstreamJSON(url: string, headers: Record<string, string>): Promise<{ ok: boolean; status: number; json?: any; error?: string }> {
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= 4; attempt++) {
     try {
       const res = await fetch(url, {
-        headers: { ...headers, 'user-agent': UPSTREAM_UA },
+        // 27-B#6: per-request okhttp UA 轮换(原固定 okhttp/3.12.0 全请求共用)
+        headers: { ...headers, 'user-agent': randomOkhttpUa() },
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       })
-      if ((res.status >= 500 || res.status === 429) && attempt === 1) {
+      if ((res.status >= 500 || res.status === 429) && attempt < 4) {
         await res.body?.cancel().catch(() => {}) // 重试前泄掉未消费响应体(连接归还, rr-c3 卫生同款)
-        await new Promise((r) => setTimeout(r, 600))
+        // 27-B#8: Retry-After 优先(秒/HTTP 日期, 上限 30s); 无该头指数退避 2s/4s/8s
+        const raMs = parseRetryAfterMs(res.headers.get('retry-after'))
+        const backoffMs = raMs >= 0 ? raMs : 2000 * 2 ** (attempt - 1)
+        await new Promise((r) => setTimeout(r, backoffMs))
         continue
       }
       const text = await res.text()
@@ -103,11 +139,29 @@ async function upstreamJSON(url: string, headers: Record<string, string>): Promi
       if (!res.ok) return { ok: false, status: res.status, json, error: `上游 ${res.status}: ${JSON.stringify(json?.errors || json?.Status || '').slice(0, 120)}` }
       return { ok: true, status: res.status, json }
     } catch (e) {
-      if (attempt === 2) return { ok: false, status: -1, error: `上游网络错误: ${String(e).slice(0, 120)}` }
-      await new Promise((r) => setTimeout(r, 600)) // 瞬态韧性: 退避后重试一次
+      if (attempt === 4) return { ok: false, status: -1, error: `上游网络错误: ${String(e).slice(0, 120)}` }
+      // 27-B#8: 网络错误也指数退避(无 Retry-After 头可读)
+      await new Promise((r) => setTimeout(r, 2000 * 2 ** (attempt - 1)))
     }
   }
   return { ok: false, status: -1, error: 'unreachable' }
+}
+
+// ---------- per-process 并发闸(27-B#10: 限 8 并发, 防 N×upstream → 上游 429 级联失败) ----------
+const MAX_CONCURRENT = 8
+let inflight = 0
+const waiters: Array<() => void> = []
+async function withLimit<T>(fn: () => Promise<T>): Promise<T> {
+  while (inflight >= MAX_CONCURRENT) {
+    await new Promise<void>((r) => waiters.push(r))
+  }
+  inflight++
+  try {
+    return await fn()
+  } finally {
+    inflight--
+    if (waiters.length > 0) waiters.shift()!()
+  }
 }
 
 function json(data: unknown, status = 200): Response {
@@ -160,7 +214,7 @@ async function handle(req: Request): Promise<Response> {
     const now = Date.now()
     if (now - apiLastCheck > 60_000 && !healthProbe) {
       healthProbe = (async () => {
-        const sp = { gender: '3', imei_ip: IMEI_IP, page: 1, wd: '七猫' }
+        const sp = { gender: '3', imei_ip: imeiForBook('七猫'), page: 1, wd: '七猫' }
         const r = await upstreamJSON(`${API_BC}/search/v1/words?${qs({ ...sp, sign: signParams(sp) })}`, signHeaders(HEADERS_SEARCH))
         apiReachable = r.ok && !!r.json?.data?.books
         apiLastCheck = Date.now()
@@ -173,13 +227,19 @@ async function handle(req: Request): Promise<Response> {
     return json({ ok: true, service: 'qimao-proxy', port: PORT, selfTestOk, apiReachable, upstream: seen.get('api') ?? null, ts: Date.now() })
   }
 
+  // 27-B#10: 上游调用路由走 withLimit 限 8 并发, 防 N×upstream → 上游 429 级联失败
+  return withLimit(() => handleApi(u))
+}
+
+async function handleApi(u: URL): Promise<Response> {
+  const p = u.pathname
   try {
     // ── 搜索 ──
     if (p === '/search') {
       const wd = (u.searchParams.get('wd') || '').slice(0, 60)
       const page = Math.max(1, Math.min(100, Number(u.searchParams.get('page') || 1) || 1))
       if (!wd) return json({ ok: false, error: '缺 wd 参数' }, 400)
-      const sp = { gender: '3', imei_ip: IMEI_IP, page, wd }
+      const sp = { gender: '3', imei_ip: imeiForBook(u.searchParams.get('bookId') || wd), page, wd }
       const r = await upstreamJSON(`${API_BC}/search/v1/words?${qs({ ...sp, sign: signParams(sp) })}`, signHeaders(HEADERS_SEARCH))
       if (!r.ok) return json({ ok: false, error: r.error }, 502)
       const books = normBooks(r.json?.data?.books)
@@ -188,12 +248,15 @@ async function handle(req: Request): Promise<Response> {
 
     // ── 排行榜(发现页; 上游 page 参数被忽略, 单页 50 本) ──
     if (p === '/rank') {
+      const rank_type = (u.searchParams.get('rank_type') || 'hot_list').slice(0, 40)
+      const tab_type = Number(u.searchParams.get('tab_type') || 1) || 1
       const rp = {
-        rank_type: (u.searchParams.get('rank_type') || 'hot_list').slice(0, 40),
+        rank_type,
         category_id: 0,
-        tab_type: Number(u.searchParams.get('tab_type') || 1) || 1,
+        tab_type,
         category_type: 0,
-        imei_ip: IMEI_IP,
+        // 27-B#5: 排行榜无 bookId, 用 rank_type:tab_type 作 per-list sticky key
+        imei_ip: imeiForBook(u.searchParams.get('bookId') || `${rank_type}:${tab_type}`),
         book_privacy: 1,
         read_preference: 0,
       }
@@ -207,7 +270,7 @@ async function handle(req: Request): Promise<Response> {
     if (p === '/detail') {
       const bid = u.searchParams.get('bid') || ''
       if (!/^\d+$/.test(bid)) return json({ ok: false, error: 'bid 必须为数字' }, 400)
-      const dp = { id: bid, imei_ip: IMEI_IP, teeny_mode: 0 }
+      const dp = { id: bid, imei_ip: imeiForBook(u.searchParams.get('bookId') || bid), teeny_mode: 0 }
       const r = await upstreamJSON(`${API_BC}/api/v4/book/detail?${qs({ ...dp, sign: signParams(dp) })}`, signHeaders(HEADERS_UNK))
       if (!r.ok) return json({ ok: false, error: r.error }, 502)
       const b = r.json?.data?.book
@@ -270,5 +333,16 @@ async function handle(req: Request): Promise<Response> {
 }
 
 // ss-d 实证: Bun.serve 缺省 idleTimeout(~10s) 会杀在途无出字请求 — /health 探针与上游超时 15s×2, 需放宽
-Bun.serve({ port: PORT, hostname: '127.0.0.1', idleTimeout: 120, fetch: (req) => handle(req) })
+const server = Bun.serve({ port: PORT, hostname: '127.0.0.1', idleTimeout: 120, fetch: (req) => handle(req) })
+
+// 27-B#1: 优雅停机 — Docker SIGTERM 时 stop(true) 拒新连接 + drain 在途 + 5s 硬退兜底
+process.on('SIGTERM', () => {
+  server.stop(true)
+  setTimeout(() => process.exit(0), 5000)
+})
+process.on('SIGINT', () => {
+  server.stop(true)
+  setTimeout(() => process.exit(0), 5000)
+})
+
 console.log(`[qimao-proxy] listening on http://127.0.0.1:${PORT} (upstream: ${API_BC} / ${API_KS})`)

@@ -44,6 +44,10 @@ export interface ObscuraFetchOptions {
   clickSelector?: string
   /** goto 时携带的 Referer */
   referer?: string
+  /** 27-A: 整体渲染预算 ms, 各阶段(goto/challenge-wait/settle)按比例分配上限. 默认 30s
+   *  (取 opts.timeout 或 30000); 0 = 不限制(原行为). 原实现 goto 20s + 挑战 40s + settle 6s
+   *  ≈ 67s 远超上层 cfg.timeout(20s), 引擎延迟可达 3x */
+  totalBudgetMs?: number
 }
 
 /** Obscura 抓取结果 */
@@ -109,13 +113,17 @@ export function isMobileUaLocal(ua: string): boolean {
 
 /** 随机生成一份浏览器指纹(桌面/移动池 + 小幅抖动)
  *  hh-d2: 传入 UA 覆盖时移动性按 UA 派生(原先纯随机 22% —— Android UA 可能拿到桌面视口/
- *  无触屏 context, sec-ch-ua-mobile ?1 配 maxTouchPoints=0 自相矛盾, 探针实证暴露) */
+ *  无触屏 context, sec-ch-ua-mobile ?1 配 maxTouchPoints=0 自相矛盾, 探针实证暴露)
+ *  27-A: 桌面去 jitter(从池直选整数分辨率) —— `jitter(1920,8)` → 1927×1085 等非标分辨率是
+ *  creepjs 类检测点(真桌面报整数 1920x1080); 移动保留 jitter(移动浏览器 chrome 高度随
+ *  系统状态栏/键盘高度变化, 浮动视口高度真实) */
 export function randomFingerprint(overrides?: { userAgent?: string }): ObscuraFingerprint {
   const mobile = overrides?.userAgent ? isMobileUaLocal(overrides.userAgent) : Math.random() < 0.22
   if (mobile) {
     const [w, h] = pick(MOBILE_SIZES)
     return {
-      viewport: { width: w, height: h },
+      // 移动: 宽度固定池值, 高度小幅 jitter(模拟系统状态栏/导航栏/键盘伸缩导致的视口高度变化)
+      viewport: { width: w, height: jitter(h, 8) },
       userAgent: overrides?.userAgent || pick(MOBILE_UAS),
       locale: 'zh-CN',
       timezoneId: 'Asia/Shanghai',
@@ -127,7 +135,8 @@ export function randomFingerprint(overrides?: { userAgent?: string }): ObscuraFi
   }
   const [w, h] = pick(DESKTOP_SIZES)
   return {
-    viewport: { width: jitter(w, 8), height: jitter(h, 8) },
+    // 桌面: 池内整数分辨率直选(无 jitter), 与真桌面报整数口径一致
+    viewport: { width: w, height: h },
     userAgent: overrides?.userAgent || pick(DESKTOP_UAS),
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
@@ -645,15 +654,22 @@ interface PoolSlot {
   cdp?: CDPSession | null
 }
 
-/** chromium 启动参数: 防检测 + 容器环境兼容 */
+/** chromium 启动参数: 防检测 + 容器环境兼容.
+ *  27-A: 补齐常见隐身开关 —— `--disable-extensions` 防 DevTools Protocol 探测扩展环境,
+ *  `--disable-component-extensions-with-background-pages` 防扩展背景页探测, `--password-store=basic`
+ *  防 GNOME Keyring/KWallet 探测(无凭据存储后端指纹), `--disable-features=AutomationControlled`
+ *  与 `--disable-blink-features=AutomationControlled` 双保险(后者 JS 面主导, 前者更广) */
 const LAUNCH_ARGS = [
   '--no-sandbox',
   '--disable-dev-shm-usage',
   '--no-first-run',
   '--no-default-browser-check',
   '--disable-blink-features=AutomationControlled',
-  '--disable-features=IsolateOrigins,site-per-process',
+  '--disable-features=IsolateOrigins,site-per-process,AutomationControlled',
   '--disable-infobars',
+  '--disable-extensions',
+  '--disable-component-extensions-with-background-pages',
+  '--password-store=basic',
   '--window-size=1366,900',
   '--lang=zh-CN',
 ]
@@ -716,7 +732,9 @@ export async function applyUaCdpOverride(page: Page, ua: string): Promise<CDPSes
       params,
     )
     return cdp
-  } catch {
+  } catch (e: any) {
+    // 27-A: 失败时 warn 记录便于诊断(原静默吞会让 sec-ch-ua 网络层头未应用的脱节难定位)
+    console.warn('[obscura] CDP UA override failed:', String(e?.message || e).slice(0, 160))
     return null
   }
 }
@@ -861,6 +879,10 @@ export async function clickSelectorAnywhere(page: Page, selector: string, perFra
   return false
 }
 
+/** 等待槽位的上限 60s(27-A): 原实现无超时, 所有槽位 busy 且 fn 挂起时等待者无限挂 → 任务级 hang.
+ *  60s 足以覆盖正常浏览器交互 + 挑战等待, 超时抛错让上层降级裸 Playwright 或失败交回 runner */
+const OBSCURA_WAIT_TIMEOUT_MS = 60_000
+
 export async function withObscuraPage<T>(
   url: string,
   fn: (page: Page, ctx: BrowserContext) => Promise<T>,
@@ -874,8 +896,17 @@ export async function withObscuraPage<T>(
     for (;;) {
       // 修复: 优先复用同域空闲槽位 —— 原先 find(!busy) 拿到哪个算哪个, 两个空闲槽
       // 分属不同域时跨域请求会撞掉另一个域的 context(cookie/指纹被无谓销毁重建)
-      const free = S.slots.find((s) => !s.busy && s.domain === domain && !s.page.isClosed())
-        ?? S.slots.find((s) => !s.busy)
+      // 27-A: 同域无空闲时不再立即取任意空闲槽(跨域重建), 而是先看是否有同域 busy 槽
+      // —— 有则等待该槽释放(同域 context 保留 cookie/指纹, 优先复用); 仅当所有槽均不同域
+      // 且有空闲时才跨域接管(原行为, 真无同域槽才走)
+      const sameDomainFree = S.slots.find((s) => !s.busy && s.domain === domain && !s.page.isClosed())
+      const sameDomainBusy = S.slots.find((s) => s.busy && s.domain === domain)
+      const anyFree = S.slots.find((s) => !s.busy)
+      // 选路: sameDomainFree > (有 sameDomainBusy 时 null=等待) > anyFree > 等待/创建
+      let free: PoolSlot | undefined
+      if (sameDomainFree) free = sameDomainFree
+      else if (sameDomainBusy) free = undefined // 等: 同域 busy 槽稍后释放, 优先复用同域 context
+      else free = anyFree // 无同域槽但有空闲(全不同域场景) → 跨域接管
       if (free) {
         free.busy = true // 先占位再异步重建, 防止并发抢占同一空槽
         if (free.domain !== domain || free.page.isClosed()) {
@@ -902,7 +933,15 @@ export async function withObscuraPage<T>(
         }
         break
       }
-      await new Promise<void>((resolve) => S.waiters.push(resolve))
+      // 27-A: 等待槽位加 60s 超时, 防所有槽位 busy + fn 挂起导致等待者永久挂 → 任务级 hang.
+      // 超时 reject 抛错, 上层渲染流程降级裸 Playwright 或失败交回 runner
+      await Promise.race([
+        new Promise<void>((resolve) => S.waiters.push(resolve)),
+        new Promise<never>((_, reject) => setTimeout(
+          () => reject(new Error(`obscura slot wait timeout ${Math.round(OBSCURA_WAIT_TIMEOUT_MS / 1000)}s: ${domain}`)),
+          OBSCURA_WAIT_TIMEOUT_MS,
+        )),
+      ])
     }
     resetIdleTimer()
     return await fn(slot.page, slot.ctx)
@@ -943,16 +982,39 @@ export async function checkObscuraAvailable(): Promise<boolean> {
  * 2. 命中挑战特征 → 每 1s 轮询 content+url, 最多 challengeWaitMs(默认 40s), 通过即止
  * 3. waitSelector(容忍超时)/waitMs 支持
  * 4. 全量回传 context.cookies() 为 Set-Cookie 风格字符串数组
+ * 27-A: totalBudgetMs 整体预算控制 —— 各阶段(goto/challenge-wait/settle)按比例分配上限,
+ *  原实现 goto 20s + 挑战 40s + settle 6s ≈ 67s 远超上层 cfg.timeout(20s), 引擎延迟可达 3x
  */
 export async function renderStealth(url: string, opts: ObscuraFetchOptions = {}): Promise<ObscuraFetchResult> {
-  const timeout = opts.timeout ?? 20000
-  // Turnstile 管理型挑战(无交互自动验证)常需 10~25s, 慢尾可达 35s+, 默认 40s 上限
-  const challengeWaitMs = opts.challengeWaitMs ?? 40000
+  // 27-A: 整体预算 = opts.totalBudgetMs ?? opts.timeout ?? 30000; 0 = 不限制
+  const totalBudgetMs = opts.totalBudgetMs != null
+    ? opts.totalBudgetMs
+    : (opts.timeout && opts.timeout > 0 ? opts.timeout : 30000)
+  const budgeted = totalBudgetMs > 0
+  const deadline = budgeted ? Date.now() + totalBudgetMs : Number.MAX_SAFE_INTEGER
+  // 各阶段上限: goto = min(20s, budget*0.5); challenge-wait = min(15s, budget*0.4);
+  // settle = min(5s, budget*0.1). 与调用方显式传入值取较小(不超出预算)
+  const gotoTimeout = budgeted
+    ? Math.min(opts.timeout ?? 20000, Math.min(20000, Math.floor(totalBudgetMs * 0.5)))
+    : (opts.timeout ?? 20000)
+  // Turnstile 管理型挑战(无交互自动验证)常需 10~25s, 慢尾可达 35s+, 原默认 40s 上限
+  const challengeWaitMs = budgeted
+    ? Math.min(opts.challengeWaitMs ?? 40000, Math.min(15000, Math.floor(totalBudgetMs * 0.4)))
+    : (opts.challengeWaitMs ?? 40000)
+  const settleMs = budgeted
+    ? Math.min(opts.settleMs ?? 6000, Math.min(5000, Math.floor(totalBudgetMs * 0.1)))
+    : (opts.settleMs ?? 6000)
   return withObscuraPage(url, async (page, ctx) => {
+    // 27-A: 预算耗尽提前抛错(原实现无整体超时, 各阶段独立超时导致总时长可达预算的 3x)
+    const checkBudget = (phase: string): void => {
+      if (budgeted && Date.now() >= deadline) {
+        throw new Error(`Obscura ${phase} 预算耗尽(totalBudgetMs=${totalBudgetMs}ms): ${(() => { try { return new URL(url).hostname } catch { return url } })()}`)
+      }
+    }
     try {
       await page.goto(url, {
         waitUntil: 'domcontentloaded',
-        timeout,
+        timeout: gotoTimeout,
         ...(opts.referer ? { referer: opts.referer } : {}),
       })
     } catch (e: any) {
@@ -962,12 +1024,15 @@ export async function renderStealth(url: string, opts: ObscuraFetchOptions = {})
       const msg = String(e?.message || e)
       if (!/timeout|timed?\s?out/i.test(msg) || page.url() === 'about:blank') throw e
     }
+    checkBudget('goto')
     let html = await page.content()
     let challengeWaited = false
 
     // —— 挑战等待循环: CF 等盾会自动验证并刷新页面 ——
-    const start = Date.now()
-    while (looksLikeChallenge(html) && Date.now() - start < challengeWaitMs) {
+    // 27-A: 挑战等待实际剩余预算 = min(challengeWaitMs, deadline - now)
+    const challengeStart = Date.now()
+    const challengeDeadline = budgeted ? Math.min(challengeStart + challengeWaitMs, deadline) : challengeStart + challengeWaitMs
+    while (looksLikeChallenge(html) && Date.now() < challengeDeadline) {
       challengeWaited = true
       await page.waitForTimeout(1000)
       try {
@@ -989,8 +1054,11 @@ export async function renderStealth(url: string, opts: ObscuraFetchOptions = {})
     // (否则清洗/解析流程会把"请稍候…"拦截页存进数据库);
     // 提前到 waitSelector/settle 采样之前: 失败时不再白等最多 ~14s 才报错
     if (looksLikeChallenge(html)) {
-      throw new Error(`Obscura 挑战等待超时(${Math.round(challengeWaitMs / 1000)}s)仍未通过: ${(() => { try { return new URL(url).hostname } catch { return url } })()}`)
+      // 27-A: 区分"挑战等待超时"与"整体预算耗尽"便于上层诊断
+      const reason = budgeted && Date.now() >= deadline ? `整体预算耗尽(${Math.round(totalBudgetMs / 1000)}s)` : `挑战等待超时(${Math.round(challengeWaitMs / 1000)}s)`
+      throw new Error(`Obscura ${reason}仍未通过: ${(() => { try { return new URL(url).hostname } catch { return url } })()}`)
     }
+    checkBudget('challenge-wait')
 
     if (opts.waitSelector) {
       await page.waitForSelector(opts.waitSelector, { timeout: opts.waitMs || 8000 }).catch(() => { /* 容忍超时 */ })
@@ -1008,14 +1076,17 @@ export async function renderStealth(url: string, opts: ObscuraFetchOptions = {})
 
     // —— 渲染稳定化采样: AJAX 页面在 waitMs 后仍可能持续注入内容(章节列表延迟加载、
     // 段落客户端组装等), 每 700ms 采样 HTML 尺寸, 连续 2 次增长 <0.5% 视为稳定;
-    // 最多再等 settleMs(默认 6000), 稳定后提前退出避免无谓延迟
-    const settleMs = opts.settleMs ?? 6000
+    // 最多再等 settleMs(预算内 min(5s, budget*0.1)), 稳定后提前退出避免无谓延迟
+    // 27-A: settle 上限由顶部预算计算决定(原 opts.settleMs ?? 6000 已被预算钳制)
     if (settleMs > 0) {
+      checkBudget('settle')
       const settleStart = Date.now()
+      // 实际剩余预算 = min(settleMs, deadline - now)
+      const settleDeadline = budgeted ? Math.min(settleStart + settleMs, deadline) : settleStart + settleMs
       let lastLen = html.length
       try { lastLen = (await page.content()).length } catch { /* 导航中: 用上一轮长度 */ }
       let stable = 0
-      while (Date.now() - settleStart < settleMs && stable < 2) {
+      while (Date.now() < settleDeadline && stable < 2) {
         await page.waitForTimeout(700)
         let len = lastLen
         try { len = (await page.content()).length } catch { break /* 页面导航中 */ }
@@ -1024,6 +1095,7 @@ export async function renderStealth(url: string, opts: ObscuraFetchOptions = {})
         lastLen = len
       }
     }
+    checkBudget('settle')
 
     let finalHtml = html
     // 点击"展开"按钮可能实为链接触发整页导航: content() 在导航提交期间会抛

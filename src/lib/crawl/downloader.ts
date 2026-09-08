@@ -120,9 +120,15 @@ export async function generateBookTxt(
   defaultSiteName: string,
   defaultSiteUrl: string
 ): Promise<{ rel: string; size: number; chapters: number }> {
+  // P0 OOM(26-C #2): 原 include: { chapters: { orderBy: { idx: 'asc' } } }} 一次性把
+  // 全部章节含 content 字段(DB 模式正文 HTML, 万章书 avg 5KB/章 = 50MB 单本峰值)拉进内
+  // 存, 几本并发下载即 OOM。改为: ① 仅取 book 本身(无 chapters 关联) ② 下方游标分页
+  // take:100 流式处理, 每批进内存即写盘即释放, 全书内存峰值 ≈ 100 章 × 5KB ≈ 500KB。
+  // 与原循环语义等价: 按 idx 升序遍历全部章节, 卷头判重/广告插入/混淆一致; 仅持有
+  // 形态从"全量 array"改为"批次 array", 输出字节由 openDownloadTxtWriter 流式落盘
+  // 逐段 append, 与改前 parts.join(chapterGap) 逐字节一致(verify-gg-a-txt-stream 同款保证)
   const book = await db.book.findUniqueOrThrow({
     where: { id: bookId },
-    include: { chapters: { orderBy: { idx: 'asc' } } },
   })
   const opts: DownloadOptions = { ...DEFAULT_DOWNLOAD_OPTIONS, ...optionsOverride }
 
@@ -163,7 +169,14 @@ export async function generateBookTxt(
   // fs.open('w') 两路句柄写同一文件互相截断/交错 → 成品损坏且两个任务均报 done。补进程内
   // 随机段消解毫秒碰撞(与封面命名 book_${Date.now()}_${random} 同款做法); 单发常规路径
   // 文件名仅多一段随机后缀, 读回走 job.filePath 不受影响
-  const writer = await openDownloadTxtWriter(`${book.name}_${Date.now()}_${Math.floor(Math.random() * 100000)}`)
+  //
+  // P0(26-C #1 + #2): storage.openDownloadTxtWriter/saveDownloadTxt/saveCoverWebp 现加
+  // isSafeId 守门(仅 [a-zA-Z0-9_-]{1,60}), book.name 可含中文/空格/标点会被拒。这里把
+  // book.name 先剥成 ASCII slug(空则回退 book.id 即 cuid, 总能过 isSafeId), 拼上 Date.now()
+  // 与随机段后长度 ≤ 30+1+13+1+5=50 < 60, 用户侧文件名仍含可读 ASCII 部分(中文书名无 ASCII
+  // 字符时退化为 cuid_时间戳_随机, 仍唯一可识别, 与原"用户友好"语义在中文场景本就退化对齐)。
+  const asciiSlug = (book.name || '').replace(/[^\w-]/g, '').slice(0, 30) || book.id
+  const writer = await openDownloadTxtWriter(`${asciiSlug}_${Date.now()}_${Math.floor(Math.random() * 100000)}`)
   // emit ≡ parts.push: 首段直接写, 后续段先写分隔符再写段(≡ parts.join(gap) 的增量形态)
   const gap = opts.chapterGap || '\n\n'
   let first = true
@@ -171,6 +184,10 @@ export async function generateBookTxt(
     if (first) { first = false; await writer.write(part) }
     else { await writer.write(gap + part) }
   }
+
+  // P0 OOM(26-C #2): totalChapters 在 try 块外声明以便 catch 后 return 仍能引用;
+  // 游标 cursor 同理可在 try 内声明(catch 不引用, abort 不需要 cursor)
+  let totalChapters = 0
 
   try {
     await emit(header)
@@ -183,31 +200,46 @@ export async function generateBookTxt(
     // 后续同卷章每次都重发『══════ 卷名 ══════』, 万章书可产生几十个重复卷头。
     // lastEmittedVolume 语义: 空卷名不重置基准; 真正换卷(v2)/卷回归(v1)仍正确插头。
     let lastEmittedVolume = ''
-    for (const ch of book.chapters) {
-      count++
-      let text = await chapterPlainText(ch as any)
-      if (!text) continue
+    // P0 OOM(26-C #2): 游标分页流式遍历章节, 每批 100 章进内存即处理即释放
+    let cursor: string | undefined
+    while (true) {
+      const batch = await db.chapter.findMany({
+        where: { bookId },
+        orderBy: { idx: 'asc' },
+        take: 100,
+        ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+        select: { id: true, idx: true, title: true, content: true, volume: true, filePath: true, storage: true, url: true },
+      })
+      if (batch.length === 0) break
+      cursor = batch[batch.length - 1].id
+      totalChapters += batch.length
+      for (const ch of batch) {
+        count++
+        let text = await chapterPlainText(ch as any)
+        if (!text) continue
 
-      // 分卷结构: 卷变化处插入卷标题行(volume 为空不插, 仅对有正文的章节生效防孤儿卷头;
-      // 空卷名不重置判重基准 —— 详见上方 qq-e 修复注释)
-      const vol = (ch as { volume?: string }).volume || ''
-      if (vol && vol !== lastEmittedVolume) {
-        await emit(`══════ ${vol} ══════`)
-        lastEmittedVolume = vol
-      }
+        // 分卷结构: 卷变化处插入卷标题行(volume 为空不插, 仅对有正文的章节生效防孤儿卷头;
+        // 空卷名不重置判重基准 —— 详见上方 qq-e 修复注释)
+        const vol = (ch as { volume?: string }).volume || ''
+        if (vol && vol !== lastEmittedVolume) {
+          await emit(`══════ ${vol} ══════`)
+          lastEmittedVolume = vol
+        }
 
-      if (opts.obfuscate) {
-        text = obfuscateText(text, opts.obfuscateMode || 'zero-width', opts.obfuscateDensity ?? 0.05)
-      }
+        if (opts.obfuscate) {
+          text = obfuscateText(text, opts.obfuscateMode || 'zero-width', opts.obfuscateDensity ?? 0.05)
+        }
 
-      await emit(`\n${ch.title}\n\n${text}`)
+        await emit(`\n${ch.title}\n\n${text}`)
 
-      if (opts.siteInfo && count % 5 === 0) {
-        await emit(`\n—— 本章节由 ${siteTag} 整理 ——`)
+        if (opts.siteInfo && count % 5 === 0) {
+          await emit(`\n—— 本章节由 ${siteTag} 整理 ——`)
+        }
+        if (opts.insertAds && ads.length > 0 && count % adEvery === 0) {
+          await emit(`\n\n【${ads[Math.floor(Math.random() * ads.length)]}】`)
+        }
       }
-      if (opts.insertAds && ads.length > 0 && count % adEvery === 0) {
-        await emit(`\n\n【${ads[Math.floor(Math.random() * ads.length)]}】`)
-      }
+      if (batch.length < 100) break
     }
 
     await emit(footer)
@@ -217,5 +249,5 @@ export async function generateBookTxt(
   }
 
   const { rel, size } = await writer.finish()
-  return { rel, size, chapters: book.chapters.length }
+  return { rel, size, chapters: totalChapters }
 }
