@@ -58,6 +58,9 @@ console.log(`[bqg713-proxy] self-test(id=2530,chapterid=1): ${selfTestOk ? 'PASS
 // 40-C#3: 自检失败必须退出 —— 密钥派生被站点更换时, 若带病运行, /rewrite 会签发 403-bound
 // 旧密钥 token, 上游全部失败但服务存活, 致采集引擎误判为"目标站点不可达"而非"代理密钥失效",
 // 故障定位难度激增; 自检失败立即 exit(1) 让容器编排(如 Docker restart_policy)感知并触发重启/告警
+// an 轮注: 进程退出后 Docker 会自动重启容器; 若 self-test 持续失败会形成重启循环.
+// 生产环境建议: 配置 Docker restart policy + 告警, 或改用 process.exit(0) + 日志标记
+// 让容器保持运行但 proxy 不接受请求(避免重启循环烧 CPU).
 if (!selfTestOk) {
   console.error('[bqg713-proxy] self-test FAILED — 密钥派生结果与真网验证向量不符, exiting')
   process.exit(1)

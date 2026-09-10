@@ -687,16 +687,21 @@ const CANVAS_NOISE_SCRIPT = `
  *  启用(可能影响某些依赖精确音频数据的站点, 默认 aggressive 不启用) */
 const AUDIO_NOISE_SCRIPT = `
 (function() {
-  const origGetChannelData = AudioBuffer.prototype.getChannelData
-  AudioBuffer.prototype.getChannelData = function(...args) {
-    const data = origGetChannelData.apply(this, args)
-    if (data.length > 0 && data.length < 100000) {
-      for (let i = 0; i < Math.min(data.length, 100); i++) {
-        data[i] += (Math.random() - 0.5) * 1e-7
-      }
+  try {
+    const origGetChannelData = AudioBuffer.prototype.getChannelData
+    if (!origGetChannelData) return
+    AudioBuffer.prototype.getChannelData = function(...args) {
+      const data = origGetChannelData.apply(this, args)
+      try {
+        if (data && data.length > 0 && data.length < 100000) {
+          for (let i = 0; i < Math.min(data.length, 100); i++) {
+            data[i] += (Math.random() - 0.5) * 1e-7
+          }
+        }
+      } catch(e) {}
+      return data
     }
-    return data
-  }
+  } catch(e) {}
 })()
 `
 

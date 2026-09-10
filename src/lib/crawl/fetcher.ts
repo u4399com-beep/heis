@@ -9,6 +9,7 @@ import iconv from 'iconv-lite'
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { type FetchConfig, DEFAULT_FETCH_CONFIG, isValidMirrorHost } from './types'
+import { applyProxyToConfig } from '@/lib/proxy-config'
 import { obscuraFetch, checkObscuraAvailable, clickSelectorAnywhere, buildIdentityInitScript, applyUaCdpOverride, randomFingerprint } from './obscura'
 
 // ---------- UA 池 ----------
@@ -269,6 +270,10 @@ const PUBLIC_SUFFIXES_1PART = new Set([
   'com', 'net', 'org', 'edu', 'gov', 'mil', 'int', 'io', 'ai', 'app', 'dev',
   'info', 'biz', 'co', 'me', 'us', 'uk', 'cn', 'jp', 'kr', 'de', 'fr', 'ru',
   'br', 'in', 'au', 'ca', 'tw', 'hk', 'sg',
+  // an 轮补: 廉价/滥用 TLD (常用于跨域 cookie 注入)
+  'xyz', 'top', 'click', 'work', 'site', 'online', 'shop', 'club', 'store',
+  'tech', 'space', 'website', 'page', 'live', 'stream', 'media', 'news',
+  'blog', 'art', 'zone', 'world', 'fun', 'host', 'pro', 'link', 'click',
 ])
 
 /** 判断 domain 是否本身即公共后缀(顶级 TLD 或 ccTLD 二段, 如 "com" / "co.uk").
@@ -1962,7 +1967,9 @@ export interface FetchResult {
  * 配置后按镜像组失败驱动切换(dd-b, 语义见镜像段注释)
  */
 export async function fetchPage(url: string, cfgOverride?: Partial<FetchConfig>): Promise<FetchResult> {
-  const cfg: FetchConfig = { ...DEFAULT_FETCH_CONFIG, ...cfgOverride }
+  // an 轮: 接线 proxy-config — FOREIGN_PROXY_URL/PROXY_URL 环境变量自动注入
+  // (仅当 cfgOverride 无 proxyUrl 时填充, 尊重规则自身的代理配置优先级)
+  const cfg: FetchConfig = { ...DEFAULT_FETCH_CONFIG, ...applyProxyToConfig(cfgOverride ?? {}) as Partial<FetchConfig> }
   const group = mirrorGroupFor(url, cfg)
   if (group.length <= 1) return fetchPageOnce(url, cfg)
   let lastErr: unknown = null
