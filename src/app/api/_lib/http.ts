@@ -1,6 +1,6 @@
 // ============================================================
 // API 层内部通用加固工具 (仅供本目录 route.ts 使用, 不会成为路由)
-// 职责: 统一异常兜底 / 参数钳制 / LIKE 通配符过滤 / 路径穿越防护
+// 职责: 统一异常兜底 / 参数钳制 / LIKE 通配符过滤 / 路径穿越防护 / CUID 校验
 // ============================================================
 import { fail } from '@/lib/api'
 import path from 'path'
@@ -61,6 +61,22 @@ export function httpUrl(v: unknown, maxLen = 2000): string | null {
   } catch {
     return null
   }
+}
+
+/**
+ * CUID 格式校验正则(与 public/book + public/chapter + og + _lib/batch 等同口径).
+ * Prisma `cuid()` (cuid2) 默认 24 字符, 可配置更长; 20~40 区间覆盖默认与未来扩展.
+ * 45-B #4/#15: 14 个 admin [id] 路由直接以原始路径参数进 Prisma `findUnique({where:{id}})`,
+ * 任意字符串(如 100KB 巨串)每次请求都打 DB → 无认证场景下的探测/DoS 面. 共用此正则
+ * 统一收口(原 sites/[id]/health 与 sites/[id]/export 用 {20,30} 上限偏低, Prisma 升级到
+ * 30+ 字符的 cuid2 会被误拒).
+ */
+export const CUID_RE = /^[a-z0-9]{20,40}$/i
+
+/** CUID 校验助手: 类型谓词, 配合 `if (!validateCuid(id)) return fail('invalid id', 400)`.
+ *  45-B #4: 14 个 admin [id] 路由早期短路 cuid 格式校验, 防任意字符串进 Prisma where. */
+export function validateCuid(id: string | undefined | null): id is string {
+  return typeof id === 'string' && CUID_RE.test(id)
 }
 
 /** 是否纯对象(非数组/非null) */

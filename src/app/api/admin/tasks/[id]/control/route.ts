@@ -2,7 +2,7 @@
 import { readBody, ok, fail } from '@/lib/api'
 import { TaskRunner } from '@/lib/crawl/runner'
 import { db } from '@/lib/db'
-import { withGuard, str } from '../../../../_lib/http'
+import { withGuard, str, validateCuid } from '../../../../_lib/http'
 
 const ACTIONS = ['start', 'pause', 'stop'] as const
 type ControlAction = (typeof ACTIONS)[number]
@@ -10,6 +10,7 @@ type ControlAction = (typeof ACTIONS)[number]
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的任务 ID', 400)
     const body = await readBody(req)
     const action = String(body?.action || '')
     if (!(ACTIONS as readonly string[]).includes(action)) return fail('无效操作')

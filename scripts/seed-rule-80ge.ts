@@ -6,6 +6,10 @@
  *   - wap 章节页章内分页: 第1页→_2→_3(末页), 末页导航变"下一章"且无"下一页"锚
  *     → content 翻页不配 nextLink, parseContent 兜底 a:contains("下一页") 不含"下一章" 自然收敛(cc-b shudugu 同款)
  *   - 单一桌面 UA 全站通用(实测 wap 章节页用桌面 UA 200 且 #nr1 完整)
+ *
+ *  注: 姊妹站 qiushu.info 对本沙箱出口 IP 段 TCP 拉黑(IP 级封锁), 若未来 80ge.info
+ *      或 wap.80ge.info 也对部分 IP 段有地理限制/封禁, 建议配置 FOREIGN_PROXY_URL
+ *      环境变量(国外代理 URL, 逗号分隔)使用国外代理探查采集, 见 src/lib/proxy-config.ts
  */
 const API = "http://localhost:3000/api/admin";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";

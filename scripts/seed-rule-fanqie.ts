@@ -27,6 +27,10 @@
 //     注: 主控任务书曾写 content tab=3, 与 legado 原文(TAB()=URL编码的"小说")不一致,
 //     按 legado 原文实现; API 恢复后如 404 可一键改 const 模板为 tab=3 再验
 // itemId 为长数字, legado 亦 JSON.parse 直用(源可用) → 视为字符串安全范围, mock 按字符串
+//
+// 注: 此聚合 API(fq.taijiwang.top)从沙箱出口全路径 502(nginx Bad Gateway), 与站点地域
+//     调度/上游网关有关; 若 502 持续或对部分 IP 段有地理限制, 建议配置 FOREIGN_PROXY_URL
+//     环境变量(国外代理 URL, 逗号分隔)使用国外代理探查, 见 src/lib/proxy-config.ts。
 // ============================================================
 export {}
 export const RULE_NAME = '番茄小说聚合API (fq.taijiwang.top)'

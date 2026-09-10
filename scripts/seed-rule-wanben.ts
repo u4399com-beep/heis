@@ -21,6 +21,10 @@
 //  - 四段选择器为 Legado 书源反译(书源作者在可访问环境实测过), 结构可信但未在本系统
 //    真网四段过线验证(list≥10/toc≥50/content≥2000 均未跑) — 诚实留档不硬凑
 //
+// 注: 此站点 GoEdge WAF 对沙箱出口 IP 段做边缘级拒绝(403/307→CAPTCHA), 与 UA/指纹无关,
+//     换出口 IP 即可解封。建议配置 FOREIGN_PROXY_URL 环境变量(国外代理 URL, 逗号分隔)使用
+//     国外代理探查采集, 见 src/lib/proxy-config.ts。设代理后可 WANBEN_PROBE=1 重跑四段复验。
+//
 // 反译要点(★=引擎语义差异需注意):
 //  - list: ruleExplore bookList "class.data-table@tag.tbody@tag.tr || class.rank-item"
 //    (书库表格/排行榜卡片两种布局) → CSS 并集单一容器 .data-table tr, .rank-item;

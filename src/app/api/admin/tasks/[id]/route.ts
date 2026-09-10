@@ -2,12 +2,13 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { TaskRunner } from '@/lib/crawl/runner'
-import { withGuard, str } from '../../../_lib/http'
+import { withGuard, str, validateCuid } from '../../../_lib/http'
 import { normalizeTaskData, validateTaskPair } from '../_shared'
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的任务 ID', 400)
     const task = await db.task.findUnique({ where: { id }, include: { rule: true } })
     if (!task) return fail('任务不存在', 404)
     return ok({ ...task, live: TaskRunner.instance.isRunning(id) })
@@ -18,6 +19,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的任务 ID', 400)
     const body = await readBody(req)
     const exist = await db.task.findUnique({ where: { id } })
     if (!exist) return fail('任务不存在', 404)
@@ -78,6 +80,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的任务 ID', 400)
     const exist = await db.task.findUnique({ where: { id } })
     if (!exist) return fail('任务不存在', 404)
     // 运行中先发停止信号, 再删记录

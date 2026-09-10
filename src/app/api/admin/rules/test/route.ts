@@ -9,6 +9,7 @@
 //   cleanedText/cleanedHtml 按码点截断 1500(emoji 代理对不斩半)
 import { ok, fail, readBody } from '@/lib/api'
 import { withGuard, httpUrl, clampInt, isPlainObject } from '../../../_lib/http'
+import { isPrivateHost } from '@/lib/net'
 import {
   sanitizeFetchConfig,
   sanitizePageRule,
@@ -29,6 +30,7 @@ import {
   absolutize,
 } from '@/lib/crawl/parser'
 import { cleanContentHtml } from '@/lib/crawl/cleaner'
+import { applyProxyToConfig } from '@/lib/proxy-config'
 import * as cheerio from 'cheerio'
 
 const TEST_GUARD_MS = 90_000
@@ -115,6 +117,16 @@ async function runTest(req: Request): Promise<Response> {
   if (!rawUrl) return fail('缺少测试 URL')
   const normalized = httpUrl(section === 'list' ? expandListPlaceholders(rawUrl) : rawUrl)
   if (!normalized) return fail('URL 非法(仅支持 http/https)')
+  // P1 (45-B #2): SSRF 防护 —— httpUrl 仅校验协议, 不挡 127.x/192.168.x/10.x/169.254.169.254
+  // 等内网/云元数据地址. 本路由未鉴权(无 middleware.ts), 任意访问者可借测试面板探内网.
+  // 复用 src/lib/net.ts 的 isPrivateHost(与 fetch-relay / health 同口径).
+  try {
+    if (isPrivateHost(new URL(normalized).hostname)) {
+      return fail('不允许访问内网/回环/云元数据地址', 400)
+    }
+  } catch {
+    return fail('URL 解析失败', 400)
+  }
 
   const rule: PageRule | undefined = sanitizePageRule(body?.rule)
   if (!rule) return fail('规则配置非法')
@@ -124,7 +136,11 @@ async function runTest(req: Request): Promise<Response> {
   if (body?.engine === 'http' || body?.engine === 'browser' || body?.engine === 'auto') {
     fetchInput.engine = body.engine
   }
-  const fetchCfg = sanitizeFetchConfig(fetchInput)
+  // 42-B 国外代理接线: cfg 未显式 proxyUrl 时填入 FOREIGN_PROXY_URL/PROXY_URL —— 测试面板
+  // 与实采 runner 语义一致(沙箱出口 IP 对部分目标站存在地理限制/TCP 拉黑, 探查规则时
+  // 配置国外代理可绕过); applyProxyToConfig 实现为 {...cfg, proxyUrl}, 此处 as 重申完整类型
+  // (proxy-config.ts 返回类型仅标 {proxyUrl?:string} 是窄注解, 运行时返回值仍保留全部字段)
+  const fetchCfg = applyProxyToConfig(sanitizeFetchConfig(fetchInput)) as Partial<FetchConfig>
 
   const cleanCfg: CleanConfig | undefined = sanitizeCleanConfig(body?.clean)
   const limit = clampInt(body?.limit, 20, 1, 200)

@@ -2,11 +2,12 @@
 import { readBody, ok, fail } from '@/lib/api'
 import { db } from '@/lib/db'
 import { fetchSuggestKeywords, mergeSuggestWords } from '@/lib/crawl/suggest'
-import { withGuard, str, clampInt } from '../../../../_lib/http'
+import { withGuard, str, clampInt, validateCuid } from '../../../../_lib/http'
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的书籍 ID', 400)
     const book = await db.book.findUnique({ where: { id }, select: { id: true } })
     if (!book) return fail('书籍不存在', 404)
     const tags = await db.bookTag.findMany({ where: { bookId: id }, orderBy: { hits: 'desc' } })
@@ -18,6 +19,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的书籍 ID', 400)
     const body = await readBody(req)
     const book = await db.book.findUnique({ where: { id } })
     if (!book) return fail('书籍不存在', 404)
@@ -75,6 +77,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的书籍 ID', 400)
     const url = new URL(req.url)
     const tag = str(url.searchParams.get('tag'), 100).trim()
     if (!tag) return fail('缺少tag参数')

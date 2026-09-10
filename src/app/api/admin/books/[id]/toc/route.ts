@@ -1,11 +1,12 @@
 // 书籍目录(管理端)
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
-import { withGuard, clampInt } from '../../../../_lib/http'
+import { withGuard, clampInt, validateCuid } from '../../../../_lib/http'
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的书籍 ID', 400)
     const url = new URL(req.url)
     // 分页边界: page≥1 / size 1~200, 防 skip/take 负数导致 Prisma 500
     const page = clampInt(url.searchParams.get('page'), 1, 1, 1_000_000)

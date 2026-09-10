@@ -14,7 +14,8 @@ export const dynamic = 'force-dynamic'
 
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, httpUrl } from '../../../../_lib/http'
+import { withGuard, httpUrl, validateCuid } from '../../../../_lib/http'
+import { isPrivateHost } from '@/lib/net'
 import { parseRuleConfig } from '@/lib/crawl/types'
 import { calibrateRule, type CalibrationResult, type CalibrationTrace, type CalibrateProfile } from '@/lib/crawl/calibrate'
 
@@ -53,6 +54,15 @@ function parseOpts(body: Record<string, unknown> | null): { profile: CalibratePr
   const rawSiteBase = typeof body?.siteBase === 'string' ? body.siteBase : ''
   const siteBase = rawSiteBase ? httpUrl(rawSiteBase, 500) : DEFAULT_SITE_BASE
   if (!siteBase) return { error: 'siteBase 必须是合法的 http(s) 地址' }
+  // P1 (45-B #3): SSRF 防护 —— 校准引擎会抓 ${siteBase}/list/1 等地址, siteBase 仅校验协议
+  // 不挡 169.254.169.254/192.168.x 等; 默认值是回环(模拟源站)合法, 显式传入内网地址则拒.
+  try {
+    if (rawSiteBase && isPrivateHost(new URL(siteBase).hostname)) {
+      return { error: 'siteBase 不允许指向内网/回环/云元数据地址' }
+    }
+  } catch {
+    return { error: 'siteBase 解析失败' }
+  }
   // zz-a2: 校准前重置模拟源站(默认开)——仅回环地址安全门内执行, 真实站点永不发送
   // (清空上一轮残余的 429 计数/临时封禁, 保证每轮校准可重复); resetMock=false 可关
   const isLoopback = /^(http:\/\/|https:\/\/)(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?\//.test(siteBase + '/')
@@ -88,6 +98,7 @@ async function runCalibration(jobId: string, ruleConfigRaw: string, opts: { prof
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const rule = await db.rule.findUnique({ where: { id } })
     if (!rule) return fail('规则不存在', 404)
     const body = await readBody(req).catch(() => ({}))
@@ -116,6 +127,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const job = jobMap().get(id)
     if (!job) {
       // 无活动 job: 附带最近一次持久化结果(若有), 便于前端回显
@@ -145,6 +157,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const job = jobMap().get(id)
     if (job?.status === 'running') job.abortFlag.value = true
     return ok()

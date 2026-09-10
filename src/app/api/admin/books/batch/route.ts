@@ -159,8 +159,11 @@ export async function POST(req: Request) {
           bookIds.push(id)
         }
         if (bookIds.length === 0) {
+          // 45-B #5: noop:true 显式标记"本次无任何转换被发起" —— UI 据此区分
+          // "全部已在转换中(请稍候)"与"已开始转换(后台跑起, 会有进度)"; 原 202 仅 message
+          // 字段在前端 r.affected === undefined 分支会被误显为"繁转简完成: 更新 0 本书籍 / 0 个章节".
           return NextResponse.json(
-            { ok: true, data: { message: '所选书籍正在转换中, 请稍候', count: 0 } },
+            { ok: true, data: { message: '所选书籍正在转换中, 请稍候', count: 0, noop: true } },
             { status: 202 }
           )
         }

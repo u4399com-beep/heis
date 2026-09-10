@@ -1,11 +1,12 @@
 // 任务日志(增量轮询)
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
-import { withGuard, str } from '../../../../_lib/http'
+import { withGuard, str, validateCuid } from '../../../../_lib/http'
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的任务 ID', 400)
     const url = new URL(req.url)
     const after = str(url.searchParams.get('after'), 64).trim()
 

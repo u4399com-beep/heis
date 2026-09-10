@@ -3,11 +3,12 @@ import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
 import { promises as fs } from 'fs'
 import { DOWNLOADS_DIR, DATA_ROOT } from '@/lib/crawl/storage'
-import { withGuard, safeJoin } from '../../../_lib/http'
+import { withGuard, safeJoin, validateCuid } from '../../../_lib/http'
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的下载任务 ID', 400)
     const job = await db.downloadJob.findUnique({ where: { id }, include: { book: { select: { name: true } } } })
     if (!job) return fail('任务不存在', 404)
     return ok(job)
@@ -17,6 +18,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的下载任务 ID', 400)
     const job = await db.downloadJob.findUnique({ where: { id } })
     if (!job) return fail('任务不存在', 404)
     // filePath 为相对 data/ 的路径, 删除前必须做目录边界校验(防路径穿越)

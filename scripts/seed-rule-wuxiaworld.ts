@@ -8,6 +8,10 @@
 //  - 正文页 /novel/{slug}/{chapter}: div.chapter-viewport 内 <p data-uid> 段落(嵌套 span/em)
 //  - VIP(premium advance) 锁定章节无 viewport 容器 → 提取空按失败标记, 不污染数据(付费内容本就不采)
 //  - CF 探测脚本(challenge-platform/jsd)存在但静态请求放行, 引擎 JSD 豁免逻辑覆盖
+//
+// 注: 此为英文英译网文站, 主站 Cloudflare 保护对部分国家/地区 IP 段有地理限制或挑战。
+//     若沙箱出口 IP 被边缘拒绝(CF challenge 不放行), 建议配置 FOREIGN_PROXY_URL 环境变量
+//     (国外代理 URL, 逗号分隔)使用国外代理探查采集, 见 src/lib/proxy-config.ts。
 const BASE = 'http://localhost:3000'
 
 interface RuleSeed {

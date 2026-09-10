@@ -1,11 +1,12 @@
 // 分类更新/删除
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str, clampInt } from '../../../_lib/http'
+import { withGuard, str, clampInt, validateCuid } from '../../../_lib/http'
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的分类 ID', 400)
     const body = await readBody(req)
     const exist = await db.category.findUnique({ where: { id } })
     if (!exist) return fail('分类不存在', 404)
@@ -33,6 +34,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的分类 ID', 400)
     const exist = await db.category.findUnique({ where: { id } })
     if (!exist) return fail('分类不存在', 404)
     const count = await db.book.count({ where: { categoryId: id } })

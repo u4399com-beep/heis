@@ -73,10 +73,14 @@ export default function PublicSite({
   const subscribeAccent = useCallback((onChange: () => void) => {
     if (typeof window === 'undefined') return () => {}
     // 同 storage 跨页签同步 + 自身修改触发(ThemeAccentPicker 写同键)
-    window.addEventListener('storage', (e) => {
+    // 43: 必须保留 handle 引用并在 cleanup 中 removeEventListener —— 原 cleanup 返回空
+    // 箭头函数无法 remove, dev StrictMode 双挂载/热更新场景下监听器累积泄漏(每次订阅
+    // 新增一个永不释放的 listener), 长跑页面 storage 事件回调栈无界增长
+    const handleStorage = (e: StorageEvent) => {
       if (e.key === ACCENT_STORAGE_KEY) onChange()
-    })
-    return () => {}
+    }
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
   }, [])
   const getAccentSnapshot = useCallback((): string | null => {
     if (typeof window === 'undefined') return null

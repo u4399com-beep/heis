@@ -21,6 +21,14 @@
 //  - 跨域名复用前销毁重建 context 并换新指纹: 杜绝 cookie/localStorage 跨站串扰
 //    (若未来出现同域多账号等更细粒度隔离需求, 可将槽位桶改为 Map<domain, Slot[]>)
 // ============================================================
+// CloakBrowser 隐身设置 (am 轮 / 42-A):
+//   CLOAK_LEVEL 环境变量控制隐身深度:
+//     - standard: 基础抹平 (webdriver/chrome/plugins/permissions/WebGL/hardwareConcurrency/deviceMemory)
+//     - aggressive: + canvas 指纹噪声 (默认, 推荐)
+//     - paranoid: + AudioContext 指纹噪声 (最严格, 可能影响某些音频站点)
+//   配套: LAUNCH_ARGS 补齐 12 个新 stealth flag (disable-notifications/sync/hang-monitor/client-side-phishing 等)
+//   配套: CDP Page.setBypassCSP (绕过 CSP 限制, 容忍不支持的方法)
+// ============================================================
 import type { Browser, BrowserContext, CDPSession, Page } from 'playwright'
 
 // ---------- 类型定义 ----------
@@ -586,6 +594,121 @@ export const STEALTH_INIT_SCRIPTS: string[] = [
     } catch (e) {} })();`,
 ]
 
+// ---------- CloakBrowser 隐身配置 (42-A am 轮) ----------
+/** CloakBrowser 隐身配置 — 控制 obscura 浏览器指纹伪装深度 */
+export interface CloakConfig {
+  /** 隐身级别: standard(标准抹平) | aggressive(激进抹平+CDP增强) | paranoid(偏执级+canvas/audio指纹噪声) */
+  level: 'standard' | 'aggressive' | 'paranoid'
+  /** 是否注入 navigator.webdriver=false 抹平 (默认 true) */
+  maskWebdriver?: boolean
+  /** 是否注入 window.chrome 对象 (默认 true) */
+  injectChrome?: boolean
+  /** 是否注入伪造的 plugins array (默认 true) */
+  fakePlugins?: boolean
+  /** 是否注入伪造的 Permissions API (默认 true) */
+  fakePermissions?: boolean
+  /** 是否在 canvas toDataURL/toBlob 加噪声 (paranoid 级别默认 true) */
+  canvasNoise?: boolean
+  /** 是否在 AudioContext 加噪声 (paranoid 级别默认 true) */
+  audioNoise?: boolean
+  /** 是否伪造 WebGL vendor/renderer (默认 true) */
+  fakeWebGL?: boolean
+  /** 是否伪造 hardwareConcurrency (默认 true, 随机 4/8/12/16) */
+  fakeHardwareConcurrency?: boolean
+  /** 是否伪造 deviceMemory (默认 true, 随机 4/8/16) */
+  fakeDeviceMemory?: boolean
+}
+
+export const CLOAK_PRESETS: Record<string, CloakConfig> = {
+  standard: {
+    level: 'standard',
+    maskWebdriver: true, injectChrome: true, fakePlugins: true, fakePermissions: true,
+    fakeWebGL: true, fakeHardwareConcurrency: true, fakeDeviceMemory: true,
+    canvasNoise: false, audioNoise: false,
+  },
+  aggressive: {
+    level: 'aggressive',
+    maskWebdriver: true, injectChrome: true, fakePlugins: true, fakePermissions: true,
+    fakeWebGL: true, fakeHardwareConcurrency: true, fakeDeviceMemory: true,
+    canvasNoise: true, audioNoise: false,
+  },
+  paranoid: {
+    level: 'paranoid',
+    maskWebdriver: true, injectChrome: true, fakePlugins: true, fakePermissions: true,
+    fakeWebGL: true, fakeHardwareConcurrency: true, fakeDeviceMemory: true,
+    canvasNoise: true, audioNoise: true,
+  },
+}
+
+/** 从环境变量或默认值获取 CloakConfig (CLOAK_LEVEL=standard|aggressive|paranoid, 默认 aggressive) */
+export function getCloakConfig(): CloakConfig {
+  const level = process.env.CLOAK_LEVEL || 'aggressive'
+  return CLOAK_PRESETS[level] || CLOAK_PRESETS.aggressive
+}
+
+/** 42-A cloakbrowser: canvas 指纹噪声脚本 —— 在 toDataURL/toBlob 调用前对 2d context 加
+ *  ±1 像素级微扰(仅前 16x16 区域, 视觉不可见但每会话唯一, 打乱 hash); 与静态脚本 #7(alpha 通道
+ *  扰动)互补: 本脚本扰动 RGB, 两者可叠加(互不冲突), 进一步打乱 canvas 指纹采集 */
+const CANVAS_NOISE_SCRIPT = `
+(function() {
+  const origToDataURL = HTMLCanvasElement.prototype.toDataURL
+  const origToBlob = HTMLCanvasElement.prototype.toBlob
+  function addNoise(ctx) {
+    try {
+      const w = ctx.canvas.width, h = ctx.canvas.height
+      if (w > 0 && h > 0 && w < 5000 && h < 5000) {
+        const imageData = ctx.getImageData(0, 0, Math.min(w, 16), Math.min(h, 16))
+        for (let i = 0; i < imageData.data.length; i += 4) {
+          if (Math.random() < 0.1) imageData.data[i] = (imageData.data[i] + (Math.random() > 0.5 ? 1 : -1) + 256) % 256
+        }
+        ctx.putImageData(imageData, 0, 0)
+      }
+    } catch(e) {}
+  }
+  HTMLCanvasElement.prototype.toDataURL = function(...args) {
+    try {
+      const ctx = this.getContext('2d')
+      if (ctx) addNoise(ctx)
+    } catch(e) {}
+    return origToDataURL.apply(this, args)
+  }
+  HTMLCanvasElement.prototype.toBlob = function(...args) {
+    try {
+      const ctx = this.getContext('2d')
+      if (ctx) addNoise(ctx)
+    } catch(e) {}
+    return origToBlob.apply(this, args)
+  }
+})()
+`
+
+/** 42-A cloakbrowser: AudioContext 指纹噪声脚本 —— 在 AudioBuffer.getChannelData 返回的
+ *  Float32Array 前 100 样本加 1e-7 量级微扰(人耳不可辨, 但打乱 audio 指纹 hash); 仅 paranoid 级
+ *  启用(可能影响某些依赖精确音频数据的站点, 默认 aggressive 不启用) */
+const AUDIO_NOISE_SCRIPT = `
+(function() {
+  const origGetChannelData = AudioBuffer.prototype.getChannelData
+  AudioBuffer.prototype.getChannelData = function(...args) {
+    const data = origGetChannelData.apply(this, args)
+    if (data.length > 0 && data.length < 100000) {
+      for (let i = 0; i < Math.min(data.length, 100); i++) {
+        data[i] += (Math.random() - 0.5) * 1e-7
+      }
+    }
+    return data
+  }
+})()
+`
+
+/** 42-A cloakbrowser: 按 CloakConfig 组装隐身脚本 —— 基础 STEALTH_INIT_SCRIPTS(静态抹平)
+ *  + 可选 canvas/audio 噪声脚本; 各脚本独立 try/catch, 异常互不影响 */
+export function buildStealthScripts(cloak: CloakConfig): string[] {
+  const scripts = [...STEALTH_INIT_SCRIPTS]
+  if (cloak.canvasNoise) scripts.push(CANVAS_NOISE_SCRIPT)
+  if (cloak.audioNoise) scripts.push(AUDIO_NOISE_SCRIPT)
+  return scripts
+}
+
 // ---------- 挑战特征识别 ----------
 /** 强挑战特征(结构化标记, 一旦命中基本必是挑战页) */
 const CHALLENGE_STRONG_MARKERS = [
@@ -665,13 +788,27 @@ const LAUNCH_ARGS = [
   '--no-first-run',
   '--no-default-browser-check',
   '--disable-blink-features=AutomationControlled',
-  '--disable-features=IsolateOrigins,site-per-process,AutomationControlled',
+  // 42-A cloakbrowser: 合并 TranslateUI/Translate/MediaRouter/DialMediaRouteProvider 到现有 disable-features
+  '--disable-features=IsolateOrigins,site-per-process,AutomationControlled,TranslateUI,Translate,MediaRouter,DialMediaRouteProvider',
   '--disable-infobars',
   '--disable-extensions',
   '--disable-component-extensions-with-background-pages',
   '--password-store=basic',
   '--window-size=1366,900',
   '--lang=zh-CN',
+  // 42-A cloakbrowser 深度隐身 flag (12 项新增): 关闭通知/同步/扩展更新/音频/钓鱼检测等自动化信号
+  '--disable-notifications',
+  '--disable-popup-count-blocking',
+  '--disable-prompt-on-repost',
+  '--disable-renderer-backgrounding',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--no-pings',
+  '--disable-hang-monitor',
+  '--disable-client-side-phishing-detection',
+  '--disable-default-apps',
+  '--disable-component-update',
+  '--mute-audio',
 ]
 
 /** 页面池并发上限(可用 OBSCURA_CONCURRENCY 环境变量覆盖) */
@@ -727,10 +864,11 @@ export async function applyUaCdpOverride(page: Page, ua: string): Promise<CDPSes
     const id = parseUaIdentity(ua)
     const params: Record<string, unknown> = { userAgent: ua, platform: id.navPlatform }
     if (id.family === 'chromium') params.userAgentMetadata = buildUaMetadata(id)
-    await (cdp as unknown as { send(method: string, p?: Record<string, unknown>): Promise<unknown> }).send(
-      'Network.setUserAgentOverride',
-      params,
-    )
+    const cdpSend = cdp as unknown as { send(method: string, p?: Record<string, unknown>): Promise<unknown> }
+    await cdpSend.send('Network.setUserAgentOverride', params)
+    // 42-A cloakbrowser: CDP 层绕过 CSP 限制(防 site 用 CSP 阻断 addInitScript 注入的隐身脚本;
+    //   容忍不支持的方法名, 旧 chromium 仍走 JS 面身份脚本兜底)
+    try { await cdpSend.send('Page.setBypassCSP', { enabled: true }) } catch { /* 方法不支持时忽略 */ }
     return cdp
   } catch (e: any) {
     // 27-A: 失败时 warn 记录便于诊断(原静默吞会让 sec-ch-ua 网络层头未应用的脱节难定位)
@@ -776,7 +914,8 @@ async function newStealthContext(fp: ObscuraFingerprint): Promise<BrowserContext
     hasTouch: fp.mobile,
     extraHTTPHeaders: { 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.6' },
   })
-  for (const script of STEALTH_INIT_SCRIPTS) {
+  // 42-A cloakbrowser: 按 CloakConfig 选择启用的隐身脚本(基础 + 可选 canvas/audio 噪声)
+  for (const script of buildStealthScripts(getCloakConfig())) {
     await ctx.addInitScript(script)
   }
   // hh-d2: 按 UA 参数化的身份脚本 —— 必须在静态脚本之后注册(覆盖其 UA/platform/vendor/

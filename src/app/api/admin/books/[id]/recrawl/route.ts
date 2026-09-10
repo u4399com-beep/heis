@@ -2,11 +2,12 @@
 import { readBody, ok, fail } from '@/lib/api'
 import { db } from '@/lib/db'
 import { TaskRunner } from '@/lib/crawl/runner'
-import { withGuard } from '../../../../_lib/http'
+import { withGuard, validateCuid } from '../../../../_lib/http'
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的书籍 ID', 400)
     const body = await readBody(req)
     const book = await db.book.findUnique({ where: { id } })
     if (!book) return fail('书籍不存在', 404)

@@ -2,12 +2,14 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { readChapterTxt, DATA_ROOT, NOVELS_DIR } from '@/lib/crawl/storage'
+import { cleanContentHtml } from '@/lib/crawl/cleaner'
 import { promises as fs } from 'fs'
-import { withGuard, str, safeJoin } from '../../../_lib/http'
+import { withGuard, str, safeJoin, validateCuid } from '../../../_lib/http'
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的章节 ID', 400)
     const ch = await db.chapter.findUnique({ where: { id } })
     if (!ch) return fail('章节不存在', 404)
     let content = ch.content || ''
@@ -23,6 +25,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的章节 ID', 400)
     const body = await readBody(req)
     const exist = await db.chapter.findUnique({ where: { id } })
     if (!exist) return fail('章节不存在', 404)
@@ -43,7 +46,13 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       if (body.content.length > CHAPTER_CONTENT_MAX) {
         return fail(`正文超过长度上限(${CHAPTER_CONTENT_MAX} 字符)`, 400)
       }
-      const content: string = body.content
+      // P0 (45-B #1): 后台 PUT 接收的 raw HTML 直接入库会被前台 read-layouts 的
+      // contentToHtml 渲染(contentToHtml 检测到 <p>/<div>/<br> 即跳过 escape 直接 innerHTML),
+      // 形成存储型 XSS(任意管理员/采集任务编辑器都能投毒, 普通读者打开即触发).
+      // 通过 cleanContentHtml 强制走与采集链路同款的白名单过滤+属性消毒: 默认白名单
+      // (p/br/b/strong/em/i/u/h1-6)外的标签剥壳, 白名单内标签除 a[href=http(s)] 外
+      // 属性全剥, script/style/iframe/ins 等危险标签硬移除 —— 与采集入库口径对齐.
+      const content: string = cleanContentHtml(body.content, { plainText: false })
       newContent = content
       data.content = content
       data.wordCount = content.replace(/<[^>]+>/g, '').length
@@ -87,6 +96,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的章节 ID', 400)
     const exist = await db.chapter.findUnique({ where: { id } })
     if (!exist) return fail('章节不存在', 404)
     // txt 存储时清理孤儿文件(尽力而为)
