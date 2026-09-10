@@ -234,7 +234,9 @@ export class TaskRunner {
 
   /** 恢复启动时标记: 之前running的任务标记为paused
    *  修复: 原实现被 stats 接口懒触发, 会把【本进程内刚合法启动】的任务也误判为重启孤儿强制暂停;
-   *  现在每进程生命周期只执行一次, 且只回收 updatedAt 早于单例创建时刻的孤儿任务 */
+   *  现在每进程生命周期只执行一次, 且只回收 updatedAt 早于单例创建时刻的孤儿任务
+   *  37-A: db.task.findMany 加 take: 100 上限(运行态/autoRefresh 终态任务实际量级远小于此,
+   *  但防异常状态(无数 running 任务堆积/管理面板误操作批量改状态)导致单次加载行过多拖慢启动 */
   async recoverOnBoot() {
     try {
       const g = globalForRunner as unknown as { __novelRecoveredAt?: number }
@@ -242,6 +244,7 @@ export class TaskRunner {
       g.__novelRecoveredAt = Date.now()
       const stale = await db.task.findMany({
         where: { status: 'running', updatedAt: { lt: new Date(this.createdAt - 10_000) } },
+        take: 100,
       })
       for (const t of stale) {
         await db.task.update({ where: { id: t.id }, data: { status: 'paused' } })
@@ -252,6 +255,7 @@ export class TaskRunner {
       const autoTasks = await db.task.findMany({
         where: { autoRefresh: true, status: { in: ['done', 'error', 'stopped'] } },
         select: { id: true, name: true, refreshIntervalMin: true, fetchConfig: true },
+        take: 200,
       })
       for (const t of autoTasks) {
         this.scheduleAutoRefresh(t.id, t.refreshIntervalMin, '', t.fetchConfig)
@@ -823,8 +827,11 @@ export class TaskRunner {
     const tocFetchCfg: Partial<FetchConfig> = { ...fetchCfg, pageFetch: pageFetchGated }
     const contentFetchCfg: Partial<FetchConfig> = { ...fetchCfg, pageFetch: pageFetchGated }
 
-    /** 解析目录页HTML: tocLink规则 → 书籍页本身 → 目录链接自动嗅探兜底 */
-    const extractToc = async (html: string, baseUrl: string): Promise<{ items: TocItem[]; pages: number }> => {
+    /** 解析目录页HTML: tocLink规则 → 书籍页本身 → 目录链接自动嗅探兜底
+     *  37-A: 返回结构增 tocUrl —— 章节请求的 Referer 应是【目录页 URL】(真实浏览器从
+     *  目录页点击章节链接, Referer=目录页), 不是书籍页 URL; tocLink 规则下目录页 URL !=
+     *  bookUrl 时尤其明显(refererChain=true 时章节 Referer 修前固定 bookUrl 是指纹矛盾) */
+    const extractToc = async (html: string, baseUrl: string): Promise<{ items: TocItem[]; pages: number; tocUrl: string }> => {
       // 1) 规则显式配置了 tocLink: 从书籍页提取目录页地址
       if (rule.toc.tocLink?.expression) {
         try {
@@ -849,7 +856,7 @@ export class TaskRunner {
             }
             await this.log(taskId, 'info', `目录页(tocLink): ${abs} (${page.html.length}字节)`)
             const r1 = await parseToc(abs, page.html, rule.toc, tocFetchCfg)
-            if (r1.items.length) return r1
+            if (r1.items.length) return { items: r1.items, pages: r1.pages, tocUrl: abs }
           }
         } catch (e: any) {
           await this.log(taskId, 'warn', `tocLink 解析失败: ${e?.message?.slice(0, 80)}`)
@@ -859,7 +866,7 @@ export class TaskRunner {
       const r2 = await parseToc(baseUrl, html, rule.toc, tocFetchCfg, async (page, found) => {
         if (page % 5 === 0) await this.log(taskId, 'info', `目录解析中… 第${page}页 已发现${found}章`)
       })
-      if (r2.items.length) return r2
+      if (r2.items.length) return { items: r2.items, pages: r2.pages, tocUrl: baseUrl }
       // 3) 兜底: 自动嗅探"目录"链接
       try {
         const ch = await import('cheerio')
@@ -876,12 +883,13 @@ export class TaskRunner {
         if (abs && /^https?:\/\//.test(abs) && abs !== baseUrl) {
           const page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() }) // ab-b
           await this.log(taskId, 'info', `目录链接自动嗅探: ${abs}`)
-          return await parseToc(abs, page.html, rule.toc, tocFetchCfg)
+          const r3 = await parseToc(abs, page.html, rule.toc, tocFetchCfg)
+          return { items: r3.items, pages: r3.pages, tocUrl: abs }
         }
       } catch (e: any) {
         await this.log(taskId, 'warn', `目录嗅探失败: ${e?.message?.slice(0, 80)}`)
       }
-      return r2
+      return { items: r2.items, pages: r2.pages, tocUrl: baseUrl }
     }
 
     const tocRes = await extractToc(bookRes.html, bookUrl)
@@ -905,6 +913,8 @@ export class TaskRunner {
         const bToc = await extractToc(bPage.html, bookUrl)
         if (bToc.items.length > httpTocCount) {
           tocItems = reorderToc(bToc.items)
+          // 37-A: 浏览器重取采纳后同步更新 tocUrl(章节 Referer 跟随采纳的目录页 URL)
+          tocRes.tocUrl = bToc.tocUrl
           await this.log(taskId, 'success', `浏览器渲染目录解析完成: ${tocItems.length} 章(此前仅${httpTocCount}章)`)
         }
       } catch (e: any) {
@@ -914,6 +924,16 @@ export class TaskRunner {
     // 检查点: 浏览器重取同为长操作(渲染+稳定采样可达 40s+), 采纳结果/入库前再查一次
     await waitIfPaused()
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
+
+    // 37-A: Referer 链修正(refererChain=true 时章节请求的 Referer 应是【目录页 URL】, 不是书籍页):
+    // 真实浏览器从目录页点击章节链接, Referer=目录页 URL; 修前固定 bookUrl 是指纹矛盾(tocLink
+    // 规则下 tocUrl != bookUrl 时尤其明显)。tocUrl=bookUrl 时(书籍页即目录页)零变化。
+    // 仅在 fetchCfg.refererChain 启用且 tocUrl 与 bookUrl 不同时更新; fetchCfg 在上方为
+    // { ...fetchCfgBase, refererUrl: bookUrl }(新对象), 直接 mutate 字段不影响 fetchCfgBase。
+    // 此更新发生在所有 TOC 抓取之后(包括浏览器重取), 仅影响章节抓取与章节翻页的 Referer
+    if (fetchCfgBase.refererChain && tocRes.tocUrl && tocRes.tocUrl !== bookUrl) {
+      fetchCfg.refererUrl = tocRes.tocUrl
+    }
 
     if (tocItems.length === 0) {
       await this.log(taskId, 'error', `《${bookName}》目录为空, 跳过正文采集`)

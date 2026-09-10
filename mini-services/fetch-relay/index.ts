@@ -23,6 +23,11 @@
 //       默认拒 502, ALLOW_PRIVATE_TARGETS=1 可豁免(引擎回环豁免语义 + verify-gg-d-relay-token 测试用)。
 // ============================================================
 
+// 37-B: SSRF 防护的私网段判定复用 src/lib/net.ts isPrivateHost 单一事实源(与 fetch-relay
+//      旧 isPrivateIp 同口径 + .internal 后缀 + 元数据 IP 169.254.169.254, 旧实现已含),
+//      消除三处漂移副本(fetcher/health/fetch-relay)。bun 运行时直接解析相对路径, 跨项目导入可用。
+import { isPrivateHost } from '../../src/lib/net'
+
 const PORT = 3011
 const HOST = '127.0.0.1'
 const RELAY_MAX_BODY_BYTES = 20 * 1024 * 1024
@@ -112,23 +117,7 @@ function safeHostPath(raw: string): string {
 }
 
 // ---------- SSRF 防护(27-B#2) ----------
-/** 私网段判定 — 127/10/172.16-31/192.168/169.254.169.254/localhost/.local/.internal
- *  纵深防御: 引擎侧 hostGate/isLoopbackTarget 已把关, 但桥被攻陷/误发即可探内网, 加防 */
-function isPrivateIp(h: string): boolean {
-  const lower = h.toLowerCase()
-  if (lower === 'localhost' || lower.endsWith('.localhost')) return true
-  if (lower.endsWith('.local') || lower.endsWith('.internal')) return true
-  if (lower === '169.254.169.254') return true // AWS / GCP / Azure metadata IP
-  if (/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.test(lower)) {
-    const [a, b] = lower.split('.').map(Number)
-    if (a === 10) return true
-    if (a === 127) return true
-    if (a === 169 && b === 254) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-  }
-  return false
-}
+// isPrivateHost 已在文件顶部由 src/lib/net.ts 引入(37-B 单一事实源收口)
 
 // ---------- UA 池(27-B#7) ----------
 // 客户端未发 user-agent 时注入一条随机浏览器 UA(免 bun fetch 默认 `Bun/x.y.z` UA = bot 指纹)
@@ -211,7 +200,7 @@ async function handleFetch(req: Request): Promise<Response> {
   // 27-B#2: SSRF 防护 — 私网段 hostname 默认拒(防引擎被攻陷/误发恶意 URL 探内网)
   try {
     const targetUrl = new URL(url)
-    if (isPrivateIp(targetUrl.hostname) && process.env.ALLOW_PRIVATE_TARGETS !== '1') {
+    if (isPrivateHost(targetUrl.hostname) && process.env.ALLOW_PRIVATE_TARGETS !== '1') {
       console.log(`[fetch-relay] SSRF blocked: ${targetUrl.hostname}`)
       return Response.json({ relayError: `SSRF blocked: ${targetUrl.hostname} 为私网段` }, { status: 502 })
     }

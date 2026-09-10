@@ -935,12 +935,26 @@ export async function withObscuraPage<T>(
       }
       // 27-A: 等待槽位加 60s 超时, 防所有槽位 busy + fn 挂起导致等待者永久挂 → 任务级 hang.
       // 超时 reject 抛错, 上层渲染流程降级裸 Playwright 或失败交回 runner
+      // 37-A: 超时定时器加 unref(不阻进程退出) + 超时分支清出 S.waiters 中的 stale resolve
+      // (修前 resolve 残留在 S.waiters, 后续 wakeNext 取到该 resolve 调用是 no-op, 但每次
+      // wakeNext 多一次 indexOf 扫描; 长跑场景残留多则 wakeNext 误唤醒概率上升)
+      let waiterResolve: ((v: void) => void) | null = null
       await Promise.race([
-        new Promise<void>((resolve) => S.waiters.push(resolve)),
-        new Promise<never>((_, reject) => setTimeout(
-          () => reject(new Error(`obscura slot wait timeout ${Math.round(OBSCURA_WAIT_TIMEOUT_MS / 1000)}s: ${domain}`)),
-          OBSCURA_WAIT_TIMEOUT_MS,
-        )),
+        new Promise<void>((resolve) => { waiterResolve = resolve; S.waiters.push(resolve) }),
+        new Promise<never>((_, reject) => {
+          const t = setTimeout(
+            () => {
+              // 清出 stale resolve 防 wakeNext 误唤醒 + 队列无界增长
+              if (waiterResolve) {
+                const i = S.waiters.indexOf(waiterResolve)
+                if (i >= 0) S.waiters.splice(i, 1)
+              }
+              reject(new Error(`obscura slot wait timeout ${Math.round(OBSCURA_WAIT_TIMEOUT_MS / 1000)}s: ${domain}`))
+            },
+            OBSCURA_WAIT_TIMEOUT_MS,
+          )
+          ;(t as unknown as { unref?: () => void }).unref?.()
+        }),
       ])
     }
     resetIdleTimer()

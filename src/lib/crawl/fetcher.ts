@@ -6,6 +6,8 @@
 // auto 模式: HTTP 被拦截(403/412/429/503/验证码特征/JS挑战)自动升级浏览器渲染
 // ============================================================
 import iconv from 'iconv-lite'
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
+import { join, dirname } from 'node:path'
 import { type FetchConfig, DEFAULT_FETCH_CONFIG, isValidMirrorHost } from './types'
 import { obscuraFetch, checkObscuraAvailable, clickSelectorAnywhere, buildIdentityInitScript, applyUaCdpOverride, randomFingerprint } from './obscura'
 
@@ -143,11 +145,14 @@ function secFetchSite(referer: string, targetUrl: string): string {
 
 /** sec-ch-ua Not 品牌串映射(27-A): 真实 Chrome 不同主版本的 Not 品牌字符串演进, 原固定
  *  `"Not:A-Brand";v="24"` 在 Chrome 124+ 已明显过时(Chrome 124+ 用 `"Not/A)Brand";v="8"`,
- *  Chrome 137+ 用 `"Not)A;Brand";v="24.0.0.0"`). 未知主版本回退到最新(137)档 */
+ *  Chrome 137+ 用 `"Not)A;Brand";v="24.0.0.0"`). 未知主版本回退到最新(137)档
+ *  37-A 修正: GREASE 品牌版本号实际取自 {8, 24, 99} 整数集合(Chrome 源码
+ *  kGreasedVersionCharacters), "24.0.0.0" 不在集合内即指纹矛盾。改回 "24"(Chrome 137
+ *  实测形态), 与真实浏览器口径对齐 */
 const SEC_CH_UA_NOT_BRANDS: Record<number, string> = {
-  137: '"Not)A;Brand";v="24.0.0.0"',
-  136: '"Not)A;Brand";v="24.0.0.0"',
-  135: '"Not)A;Brand";v="24.0.0.0"',
+  137: '"Not)A;Brand";v="24"',
+  136: '"Not)A;Brand";v="24"',
+  135: '"Not)A;Brand";v="24"',
   134: '"Not/A)Brand";v="8"',
   130: '"Not/A)Brand";v="8"',
   124: '"Not/A)Brand";v="8"',
@@ -452,17 +457,140 @@ class CookieJar {
       }
     }
   }
+
+  /** 37-A: 序列化为可 JSON 化结构(用于持久化到 data/cookies.json).
+   *  仅持久化未过期条目; 过期条目惰性清出. 结构版本化便于后续字段演进 */
+  serialize(): { version: 1; jars: Record<string, Record<string, JarEntry>> } {
+    const out: Record<string, Record<string, JarEntry>> = {}
+    const now = Date.now()
+    for (const [host, jar] of this.jars) {
+      const hostOut: Record<string, JarEntry> = {}
+      for (const [name, e] of jar) {
+        // 持久化时跳过已过期条目(惰性清出, 减少磁盘体积 + 重启后无需再清)
+        if (this.isExpired(e, now)) continue
+        hostOut[name] = {
+          v: e.v,
+          at: e.at,
+          expiresAt: e.expiresAt,
+          path: e.path,
+          secure: e.secure,
+          lastAccessed: e.lastAccessed,
+        }
+      }
+      if (Object.keys(hostOut).length) out[host] = hostOut
+    }
+    return { version: 1, jars: out }
+  }
+
+  /** 37-A: 从 serialize() 输出结构恢复 cookie 罐(启动时加载).
+   *  容错: 脏/缺字段/类型错一律跳过该条目, 不抛错; 持久化结构版本不匹配时静默不加载.
+   *  仅在新进程新 CookieJar 实例上调用, 防止覆盖运行时新种下的 cookie */
+  restore(data: unknown): void {
+    if (!data || typeof data !== 'object') return
+    const d = data as { version?: unknown; jars?: unknown }
+    if (d.version !== 1) return
+    const jarsData = d.jars
+    if (!jarsData || typeof jarsData !== 'object') return
+    const now = Date.now()
+    for (const [host, jarRaw] of Object.entries(jarsData as Record<string, unknown>)) {
+      if (!jarRaw || typeof jarRaw !== 'object') continue
+      const hostKey = host.toLowerCase().replace(/^\./, '')
+      if (!hostKey) continue
+      const jarMap = new Map<string, JarEntry>()
+      for (const [name, entryRaw] of Object.entries(jarRaw as Record<string, unknown>)) {
+        if (!entryRaw || typeof entryRaw !== 'object') continue
+        const e = entryRaw as Record<string, unknown>
+        if (typeof e.v !== 'string') continue
+        const at = typeof e.at === 'number' && Number.isFinite(e.at) ? e.at : now
+        const expiresAt = typeof e.expiresAt === 'number' && Number.isFinite(e.expiresAt) ? e.expiresAt : 0
+        // 恢复时跳过已过期条目(磁盘上记录的是当时未过期, 加载时可能已过期)
+        const restored: JarEntry = {
+          v: e.v,
+          at,
+          expiresAt,
+          path: typeof e.path === 'string' && e.path.length > 0 ? e.path : '/',
+          secure: !!e.secure,
+          lastAccessed: typeof e.lastAccessed === 'number' && Number.isFinite(e.lastAccessed) ? e.lastAccessed : now,
+        }
+        if (this.isExpired(restored, now)) continue
+        jarMap.set(name, restored)
+      }
+      if (jarMap.size) this.jars.set(hostKey, jarMap)
+    }
+  }
 }
 const globalForJar = globalThis as unknown as { __novelCookieJar_v4?: CookieJar }
 // 版本化缓存键: dev 热更新时旧进程实例可能缺少新方法/旧条目结构(v3 纯 {v,at} 无 Domain/Path
 // 解析, 复用会让新代码读到旧条目缺字段 —— v4 内部存储结构变化, 强制重建实例)
+// 37-A: validJar 增 serialize/restore 检查 —— 旧 v4 实例(27-A 轮的) 缺这俩方法, 复用会让
+// 周期落盘调用 cookieJar.serialize() 抛 TypeError; 检测到即重建实例(并从磁盘加载)
 function validJar(j: CookieJar | undefined): j is CookieJar {
-  return !!j && typeof j.count === 'function' && typeof j.store === 'function' && typeof j.clear === 'function'
+  return !!j
+    && typeof j.count === 'function'
+    && typeof j.store === 'function'
+    && typeof j.clear === 'function'
+    && typeof (j as CookieJar).serialize === 'function'
+    && typeof (j as CookieJar).restore === 'function'
 }
-export const cookieJar = validJar(globalForJar.__novelCookieJar_v4)
-  ? globalForJar.__novelCookieJar_v4
-  : new CookieJar()
+const __isNewCookieJar = !validJar(globalForJar.__novelCookieJar_v4)
+export const cookieJar = __isNewCookieJar
+  ? new CookieJar()
+  : globalForJar.__novelCookieJar_v4!
 globalForJar.__novelCookieJar_v4 = cookieJar
+
+// ---------- 37-A: Cookie 持久化(反反爬增强) ----------
+// 场景: CookieJar 原内存态, 进程重启即丢 cf_clearance 等挑战凭证, 强制重走 CF 挑战链;
+// 持久化到 data/cookies.json 后, 重启可恢复 cookie 罐, 跨重启维持会话连续性。
+// 设计要点:
+//  - 同步加载(启动时): fs.readFileSync 一次性读盘, 防首请求缺 cookie 触发挑战;
+//  - 仅新 CookieJar 实例(新进程)加载, 复用旧实例(dev 热重载)时不加载避免覆盖运行时新 cookie;
+//  - 周期 5min 落盘(setInterval, unref 不阻进程退出), 跳过空罐避免创建空文件;
+//  - 定时器挂 globalThis 防 dev 热重载多实例各启一个;
+//  - 全程 try/catch: 文件不存在/损坏/无权限/磁盘满等 I/O 失败静默, 不影响采集主链路
+const COOKIE_PERSIST_PATH = (() => {
+  try {
+    return join(process.cwd(), 'data', 'cookies.json')
+  } catch {
+    return 'data/cookies.json'
+  }
+})()
+const COOKIE_PERSIST_INTERVAL_MS = 5 * 60 * 1000
+
+// 同步加载(启动时一次性, 防首请求缺 cookie)
+if (__isNewCookieJar) {
+  try {
+    const raw = readFileSync(COOKIE_PERSIST_PATH, 'utf8')
+    if (raw && raw.length > 0) {
+      cookieJar.restore(JSON.parse(raw))
+    }
+  } catch { /* 文件不存在/损坏/无权限: 静默 */ }
+}
+
+// 周期落盘(单例定时器挂 globalThis, 防 dev 热重载多实例各启)
+const globalForCookiePersist = globalThis as unknown as { __novelCookiePersistTimer_v1?: ReturnType<typeof setInterval> }
+if (!globalForCookiePersist.__novelCookiePersistTimer_v1) {
+  try {
+    const timer = setInterval(() => {
+      try {
+        const data = cookieJar.serialize()
+        // 跳过空罐: 不创建无意义空文件, 也避免首次启动空文件覆盖已有文件
+        if (!data.jars || Object.keys(data.jars).length === 0) return
+        try { mkdirSync(dirname(COOKIE_PERSIST_PATH), { recursive: true }) } catch { /* 已存在 */ }
+        // 原子写: 先写 .tmp 再 rename, 防进程崩溃中途写半截损坏文件
+        const tmpPath = COOKIE_PERSIST_PATH + '.tmp'
+        writeFileSync(tmpPath, JSON.stringify(data))
+        try {
+          renameSync(tmpPath, COOKIE_PERSIST_PATH)
+        } catch {
+          // rename 失败(跨设备/权限): 退回直接写目标(已是合理 fallback, .tmp 残留 GC 由下次覆盖)
+          try { writeFileSync(COOKIE_PERSIST_PATH, JSON.stringify(data)) } catch { /* ignore */ }
+        }
+      } catch { /* 序列化/写盘失败: 静默, 不影响采集 */ }
+    }, COOKIE_PERSIST_INTERVAL_MS)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+    globalForCookiePersist.__novelCookiePersistTimer_v1 = timer
+  } catch { /* setInterval 不可用: 静默 */ }
+}
 
 // ---------- 编码识别 ----------
 function stripBom(s: string): string {
@@ -2058,6 +2186,20 @@ export async function fetchBinary(
     let hopUrl = url
     let prevHopUrl = ''
     let res: Response | null = null
+    // 37-A: node 运行时(undici)静默忽略 RequestInit.proxy, 配置了代理仍走真实 IP →
+    // "HTML 经代理 IP + 封面经真实 IP"被站点侧 IP 关联识别为同 bot 会话(27-A 注释已声明
+    // 但实现漏修)。bun 运行时仅支持 http/https 代理(socks5 抛 UnsupportedProxyProtocol 由
+    // catch 兜底); node 运行时一律不传 proxy 直连(语义仍优于"静默伪装直连"), 一次性 warn
+    let __fbProxyDropWarned = false
+    const effProxy = (() => {
+      if (!proxy) return ''
+      if (PROXY_FETCH_SUPPORTED) return proxy
+      if (!__fbProxyDropWarned) {
+        __fbProxyDropWarned = true
+        console.warn('[fetcher] fetchBinary: node 运行时(undici)静默忽略 RequestInit.proxy, 已降级直连避免暴露真实 IP; 建议 bun 运行时或 curl 链')
+      }
+      return ''
+    })()
     // 27-A: 逐跳 manual 重定向(与 fetchHttp 同款), 每跳 Set-Cookie 归属到该跳 origin 域键.
     // 上限 MAX_REDIRECT_HOPS=20, 与 fetchHttp 一致; 跨 scheme 仅放行 http→https 升级
     for (let hop = 0; ; hop++) {
@@ -2073,17 +2215,13 @@ export async function fetchBinary(
         if (headers['Sec-Fetch-Site']) headers['Sec-Fetch-Site'] = secFetchSite(prevHopUrl, hopUrl)
       }
       const init: RequestInit & { proxy?: string } = { headers, signal: controller.signal, redirect: 'manual' }
-      if (proxy) init.proxy = proxy
-      // 27-A: node 运行时 + 代理 → bun fetch 静默忽略 proxy(伪装直连, 最危险), 走 curl 兜底
-      // (socks5 / curl 全形态代理透传). 简化: 若配置了代理且非 bun 运行时, 优先经 fetchViaCurl
-      // 走 curl 链(同 fetchHttp 路径). 二进制响应需 arrayBuffer 而非文本, 不能直接复用 fetchViaCurl
-      // (其返回 string). 故此处仅在 bun 运行时走 fetch, 否则放弃代理直连(语义仍优于"静默伪装直连")
+      if (effProxy) init.proxy = effProxy
       let hopRes: Response
       try {
         hopRes = await fetch(hopUrl, init)
       } catch (e: any) {
-        // 代理即时失败(bun socks5 不支持等): 无代理重试一次(与 fetchHttpWithCurlFallback 兜底语义一致)
-        if (proxy && /UnsupportedProxyProtocol|proxy/i.test(String(e?.message || e))) {
+        // bun socks5 不支持等代理即时失败: 无代理重试一次(与 fetchHttpWithCurlFallback 兜底语义一致)
+        if (effProxy && /UnsupportedProxyProtocol|proxy/i.test(String(e?.message || e))) {
           const init2: RequestInit = { headers, signal: controller.signal, redirect: 'manual' }
           hopRes = await fetch(hopUrl, init2)
         } else {
