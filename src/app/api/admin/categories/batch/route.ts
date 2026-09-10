@@ -56,7 +56,7 @@ export async function POST(req: Request) {
         return ok({ affected: rows.length, booksDetached, skipped })
       }
 
-      // ---------------- 批量重排: ids 即目标顺序(前端按勾选顺序), 整体预检 + 事务按下标写 sortOrder ----------------
+      // ---------------- 批量重排: ids 即目标顺序(前端按勾选顺序), 整体预检 + 数组事务批量写 sortOrder ----------------
       case 'order': {
         // 修复(y-c): payload.order 不走 parseBatchBody 的 ids 通道(那里有 500 上限),
         // 超大数组会逐条 update 全部塞进单个 $transaction 打成巨型事务
@@ -65,12 +65,13 @@ export async function POST(req: Request) {
         if (rows.length !== ids.length) {
           return fail('部分分类不存在, 已整体取消重排, 请刷新后重试', 404)
         }
+        // 40-B: 用 $transaction([...updates]) 数组形式 — Prisma 优化为单 roundtrip,
+        // 避免顺序 N 次 tx.category.update 在 SQLite 单事务锁全表期间阻塞其它写入
         try {
-          await db.$transaction(async (tx) => {
-            for (let i = 0; i < ids.length; i++) {
-              await tx.category.update({ where: { id: ids[i] }, data: { sortOrder: i } })
-            }
-          })
+          const updates = ids.map((id, i) =>
+            db.category.update({ where: { id }, data: { sortOrder: i } })
+          )
+          await db.$transaction(updates)
         } catch (e: any) {
           if (e?.code === 'P2025') {
             return fail('部分分类已不存在(并发变更), 请刷新后重试', 409)

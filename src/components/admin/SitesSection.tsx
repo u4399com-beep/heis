@@ -5,7 +5,7 @@
 // 批量操作: 卡片多选 + 批量删除(默认站保护)/换主题/设偏移量/加入·移出链轮
 // (共享批量设施 batch.tsx; 链轮动作走 sites/batch wheel)
 // ============================================================
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -101,16 +101,22 @@ export function SitesSection() {
   // ---- 健康检查状态 (Task 23-A 新功能): 单次探活进行中的站点 ID 集合 ----
   const [healthChecking, setHealthChecking] = useState<Set<string>>(new Set())
 
+  // 40-B: aliveRef 守卫 — 卸载中 setState 触发 React warning (load + checkHealth 同步加守)
+  const aliveRef = useRef(true)
+  useEffect(() => () => { aliveRef.current = false }, [])
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const [ss, ts] = await Promise.all([api.get<SiteRow[]>('/api/admin/sites'), api.get<SiteTheme[]>('/api/admin/themes')])
+      if (!aliveRef.current) return
       setSites(Array.isArray(ss) ? ss : [])
       setThemes(Array.isArray(ts) ? ts : [])
     } catch (e) {
+      if (!aliveRef.current) return
       toast.error(e instanceof Error ? e.message : '加载站点失败')
     } finally {
-      setLoading(false)
+      if (aliveRef.current) setLoading(false)
     }
   }, [])
 

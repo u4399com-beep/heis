@@ -5,6 +5,7 @@
 import * as cheerio from 'cheerio'
 import * as OpenCC from 'opencc-js'
 import { type CleanConfig, DEFAULT_CLEAN_CONFIG } from './types'
+import { stripInteractiveContent } from './parser'
 
 // ---------- 繁体→简体转换(OpenCC, 采集源为繁体时自动启用) ----------
 // 设计: 逐段检测"繁体独有字"命中才触发转换 —— 简体源站零误转, 繁体源站任意段落必然
@@ -154,7 +155,11 @@ export function cleanContentHtml(raw: string, cfgOverride?: Partial<CleanConfig>
     // 纯文本模式: 剥全部标签, 保留换行
     // (实体解码走单遍 decodeEntitiesOnce —— 先剥真实标签后解码, 源站 "&lt;b&gt;" 类
     //  编码文本解码后保持字面量, 不会反向变成标签被误剥)
-    let text = html
+    // P0-2(39-A #2): 先剥 script/style/noscript 内容 + HTML 注释 —— 原 `<[^>]+>` 仅剥
+    // 标签不剥内容, `<script>alert('x')</script>` 残留 `alert('x')` 作为正文; 共享 helper
+    // stripInteractiveContent (parser.ts) 已在 parser.applyTransform / downloader.stripHtmlToText
+    // 三处统一应用, 此处保留 plainText 模式特有的 br/p/div → \n 转换在预剥离之后
+    let text = stripInteractiveContent(html)
       .replace(/<\s*br\s*\/?>/gi, '\n')
       .replace(/<\/(p|div|h[1-6]|li)>/gi, '\n')
       .replace(/<[^>]+>/g, '')

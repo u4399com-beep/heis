@@ -138,6 +138,45 @@ async function sleepAbortable(ms: number, shouldAbort?: () => boolean): Promise<
   }
 }
 
+/** P1-6(39-A #6): 从 UA 派生 sec-ch-ua / sec-ch-ua-mobile / sec-ch-ua-platform ——
+ *  原硬编 `"Chromium";v="131"` 不随随机选中的 UA 切换, 探测阶段 UA=Chrome 137 但 sec-ch-ua
+ *  仍报 131, 与生产 fetcher.fingerprintHeadersFor (按 UA 主版本推导 sec-ch-ua) 不一致,
+ *  校准通过的生产抓取指纹突变(校准身份 ≠ 生产身份)。本派生口径对齐 fetcher.ts:
+ *   - Chromium 系才发 sec-ch-ua* 头(Firefox/Safari 不发, 真实浏览器如此, 发送即指纹矛盾)
+ *   - sec-ch-ua Not 品牌串按 Chrome 主版本映射(Chrome 137+ 用 "Not)A;Brand";v="24",
+ *     Chrome 124-136 用 "Not/A)Brand";v="8", 等), 未知主版本回退最新(137)档
+ *   - sec-ch-ua-platform 按 UA 平台段派生(对齐 fetcher.uaPlatformHint) */
+function secChUaHeadersForUa(ua: string): Record<string, string> {
+  const m = ua.match(/Chrome\/(\d+)/)
+  if (!m) return {} // Firefox/Safari: 不发 sec-ch-ua 头(对齐真实浏览器)
+  const major = parseInt(m[1], 10)
+  const NOT_BRANDS: Record<number, string> = {
+    137: '"Not)A;Brand";v="24"',
+    136: '"Not)A;Brand";v="24"',
+    135: '"Not)A;Brand";v="24"',
+    134: '"Not/A)Brand";v="8"',
+    130: '"Not/A)Brand";v="8"',
+    124: '"Not/A)Brand";v="8"',
+    120: '"Not_A Brand";v="8"',
+    119: '"Not?A_Brand";v="24"',
+    118: '"Not?A_Brand";v="24"',
+  }
+  const notBrand = NOT_BRANDS[major] || '"Not)A;Brand";v="24"'
+  const brands = `"Chromium";v="${major}", "Google Chrome";v="${major}", ${notBrand}`
+  let platform = 'Windows'
+  if (/Android/.test(ua)) platform = 'Android'
+  else if (/iPhone|iPad|iOS/.test(ua)) platform = 'iOS'
+  else if (/Mac OS|Macintosh/.test(ua)) platform = 'macOS'
+  else if (/X11|Linux/.test(ua)) platform = 'Linux'
+  else if (/CrOS/.test(ua)) platform = 'Chrome OS'
+  const isMobile = /iPhone|iPad|Android|Mobile Safari|;\s*Mobile\//.test(ua)
+  return {
+    'sec-ch-ua': brands,
+    'sec-ch-ua-mobile': isMobile ? '?1' : '?0',
+    'sec-ch-ua-platform': `"${platform}"`,
+  }
+}
+
 interface ProbeReply {
   /** HTTP 状态码; 0=网络错误/超时 */
   status: number
@@ -157,8 +196,9 @@ async function probeFetch(url: string, timeoutMs: number): Promise<ProbeReply> {
     // 源站可识别"校准探测模式"针对性放行/限流。Sec-Fetch-Site 按 same-origin(同 base 域
     // 直采) 推导; sec-ch-ua 用 stable brand 串(与 Chrome 130+ 主流版本对齐), mobile 头
     // 按 UA 是否含 Mobile 切换。
+    // P1-6(39-A #6): sec-ch-ua* 改为按选中 UA 派生(原硬编 Chrome 131 不随 UA 切换,
+    //   校准通过的生产抓取指纹突变; Firefox/Safari UA 不发 sec-ch-ua 系列头, 真实浏览器如此)
     const ua = UA_POOL[Math.floor(Math.random() * UA_POOL.length)]
-    const isMobile = /Mobile|Android|iPhone/i.test(ua)
     const headers: Record<string, string> = {
       'User-Agent': ua,
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -168,9 +208,7 @@ async function probeFetch(url: string, timeoutMs: number): Promise<ProbeReply> {
       'Sec-Fetch-User': '?1',
       'Sec-Fetch-Dest': 'document',
       'Upgrade-Insecure-Requests': '1',
-      'sec-ch-ua': '"Not/A)Brand";v="8", "Chromium";v="131", "Google Chrome";v="131"',
-      'sec-ch-ua-mobile': isMobile ? '?1' : '?0',
-      'sec-ch-ua-platform': isMobile ? '"Android"' : '"Windows"',
+      ...secChUaHeadersForUa(ua),
     }
     const res = await fetch(url, {
       headers,

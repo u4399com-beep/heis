@@ -77,14 +77,21 @@ export interface SuggestResult {
  *  下拉词经 fetchBinary 直连, 原实现透出真实 IP, 百本书任务 = 500 搜索引擎请求从单
  *  IP 易被搜索引擎限速封禁。runner 侧把规则 fetchConfig.proxyUrl 透传到此, fetchBinary
  *  走代理 IP 出口(与采集主链路同款 pickProxyFor 代理池); 不传时维持原直连形态, 零回归。
- */
+ *  P1-7(39-A #7): 5 引擎并发改为错峰并发 —— 原 Promise.all(ENGINES.map(...)) 同 IP 同时
+ *  打 5 个搜索引擎, 5 个并发请求从同一源 IP 同毫秒发出, 搜索引擎侧易聚类为 bot 限速封禁。
+ *  改为每引擎起始时间错峰 i×200ms, 5 引擎在 0/200/400/600/800ms 分批发出, 仍并发但
+ *  时间分布去自相关(单 IP 短时 5 引擎拉散到 1s 内, 不再是同毫秒突发 5 请求) */
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
 export async function fetchSuggestKeywords(
   keyword: string,
   perEngineLimit = 12,
   proxyUrl?: string
 ): Promise<SuggestResult[]> {
   const results: SuggestResult[] = await Promise.all(
-    ENGINES.map(async (eng) => {
+    ENGINES.map(async (eng, i) => {
+      // P1-7(39-A #7): 错峰起始 —— 5 引擎在 0/200/400/600/800ms 分批发出, 防同毫秒突发
+      if (i > 0) await sleep(i * 200)
       try {
         const res = await fetchBinary(eng.url(keyword), {
           engine: 'http',

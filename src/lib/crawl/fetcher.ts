@@ -253,6 +253,34 @@ interface ParsedSetCookie {
   secure: boolean
 }
 
+// ---------- 公共后缀拒绝表(轻量 PSL 替代, 无 npm 依赖) ----------
+// 反反爬/安全增强(40-C#1): 防跨域 cookie 注入 —— 服务端 evil.com 发
+// `Set-Cookie: foo=bar; Domain=bank.com`, jar 若按字面存到 bank.com 域键下,
+// 后续 bank.com 请求会带上 foo=bar, 形成跨域 cookie 注入。RFC 6265 §5.3
+// step 6 要求 cookie domain 不得为 public suffix; 浏览器对 `Domain=com` 这类
+// 拒绝存储。本表覆盖最常见的公共后缀(完整 PSL 9000+ 项不引入 npm 包,
+// 仅覆盖高频滥用入口), 命中即拒存 —— 主要风险面(顶级 TLD + 双段 ccTLD)闭合。
+const PUBLIC_SUFFIXES_2PART = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'co.jp', 'co.kr', 'com.au', 'com.cn',
+  'com.tw', 'com.hk', 'co.in', 'co.nz', 'co.za', 'com.br', 'com.mx', 'com.sg',
+  'com.my', 'com.ph', 'com.vn', 'com.ar',
+])
+const PUBLIC_SUFFIXES_1PART = new Set([
+  'com', 'net', 'org', 'edu', 'gov', 'mil', 'int', 'io', 'ai', 'app', 'dev',
+  'info', 'biz', 'co', 'me', 'us', 'uk', 'cn', 'jp', 'kr', 'de', 'fr', 'ru',
+  'br', 'in', 'au', 'ca', 'tw', 'hk', 'sg',
+])
+
+/** 判断 domain 是否本身即公共后缀(顶级 TLD 或 ccTLD 二段, 如 "com" / "co.uk").
+ *  命中即拒存 cookie / 拒作 cookie 域匹配键, 防 `Domain=com` 这类公共后缀作 cookie 域 */
+function isPublicSuffix(domain: string): boolean {
+  const d = (domain || '').toLowerCase().replace(/^\./, '')
+  if (!d) return false
+  if (PUBLIC_SUFFIXES_1PART.has(d)) return true
+  if (PUBLIC_SUFFIXES_2PART.has(d)) return true
+  return false
+}
+
 /** 解析单个 Set-Cookie 头: 取 name=value + Domain/Path/Max-Age/Expires/Secure 属性.
  *  HttpOnly 属性不影响发送(仅约束 JS 访问), 解析时忽略. */
 function parseSetCookie(setCookieHeader: string, requestHost: string): ParsedSetCookie | null {
@@ -297,12 +325,18 @@ function parseSetCookie(setCookieHeader: string, requestHost: string): ParsedSet
     }
     // HttpOnly/SameSite 不影响发送语义, 忽略
   }
+  // 40-C#1: 公共后缀拒存 —— `Domain=com` / `Domain=co.uk` 这类公共后缀作 cookie 域
+  // 是跨域 cookie 注入主入口(RFC 6265 §5.3 step 6 同口径), 命中即拒存, 不入 jar
+  if (isPublicSuffix(domain)) return null
   return { name, value, domain, path, expiresAt, secure }
 }
 
 /** 请求 URL/host 与 cookie 域是否匹配: 精确相等 OR 请求 host 是 cookie 域的子域 */
 function cookieDomainMatches(cookieHost: string, reqHost: string): boolean {
   if (!cookieHost || !reqHost) return false
+  // 40-C#1: cookie 域本身为公共后缀(如 "com")不参与匹配 —— 防 `Domain=com` 这类
+  // cookie 域被当成"所有 .com 站"的通配键, 致任何 .com 请求都带它
+  if (isPublicSuffix(cookieHost)) return false
   if (cookieHost === reqHost) return true
   return reqHost.endsWith('.' + cookieHost)
 }

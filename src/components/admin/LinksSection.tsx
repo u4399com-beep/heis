@@ -5,7 +5,7 @@
 // ⚠️ 本组件为客户端组件, 禁止 import '@/lib/links'(含 Prisma 会打进
 //    客户端包) — 模式/数量等常量在此本地定义, 语义与后端保持一致。
 // ============================================================
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -144,6 +144,10 @@ export function LinksSection() {
   const [form, setForm] = useState<LinkForm>(emptyForm)
   const [saving, setSaving] = useState(false)
 
+  // 40-B: aliveRef 守卫 — 卸载中 setState 触发 React warning
+  const aliveRef = useRef(true)
+  useEffect(() => () => { aliveRef.current = false }, [])
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
@@ -151,15 +155,17 @@ export function LinksSection() {
         api.get<LinkRow[]>('/api/admin/links'),
         api.get<Record<string, unknown>>('/api/admin/settings'),
       ])
+      if (!aliveRef.current) return
       setLinks(Array.isArray(rows) ? rows : [])
       // settings.linkwheel 可能为字符串(JSON)或对象
       const raw = settings?.linkwheel
       const parsed = typeof raw === 'string' ? safeJsonParse<unknown>(raw, null) : raw
       setCfg(sanitizeWheelCfgLocal(parsed))
     } catch (e) {
+      if (!aliveRef.current) return
       toast.error(e instanceof Error ? e.message : '加载友链失败')
     } finally {
-      setLoading(false)
+      if (aliveRef.current) setLoading(false)
     }
   }, [])
 

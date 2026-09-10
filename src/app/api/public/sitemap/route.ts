@@ -9,6 +9,16 @@ function siteBase(domain: string): string | null {
   return `https://${d}`
 }
 
+/** 40-B: XML 文本节点转义 — 防 b.id/c.id 含 `&`/`<`/`>`/`"` 触发 XML 注入
+ * (当前 cuid 格式仅 [a-z0-9] 安全, 但 cuid 生成器换 base32 含特殊字符即注入面) */
+function xmlEscape(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
 export async function GET(req: Request) {
   return withGuard(async () => {
     const url = new URL(req.url)
@@ -31,13 +41,15 @@ export async function GET(req: Request) {
       select: { id: true, updatedAt: true },
     })
 
+    // base 自身经 siteBase 域名正则校验 (仅 [a-z0-9.-]) 或 url.origin 框架控制, 无需转义;
+    // 动态 b.id/c.id 经 encodeURIComponent 已处理 & ? = 等保留字, 但仍需 xmlEscape 防 < > " 注入
     const entries: string[] = []
-    entries.push(`  <url><loc>${base}/?view=home</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`)
+    entries.push(`  <url><loc>${xmlEscape(base)}/?view=home</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`)
     for (const b of books) {
-      entries.push(`  <url><loc>${base}/?view=book&id=${encodeURIComponent(b.id)}</loc><lastmod>${b.updatedAt.toISOString()}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`)
+      entries.push(`  <url><loc>${xmlEscape(base)}/?view=book&amp;id=${encodeURIComponent(b.id)}</loc><lastmod>${b.updatedAt.toISOString()}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`)
     }
     for (const c of chapters) {
-      entries.push(`  <url><loc>${base}/?view=read&chapter=${encodeURIComponent(c.id)}</loc><lastmod>${c.updatedAt.toISOString()}</lastmod><changefreq>weekly</changefreq><priority>0.6</priority></url>`)
+      entries.push(`  <url><loc>${xmlEscape(base)}/?view=read&amp;chapter=${encodeURIComponent(c.id)}</loc><lastmod>${c.updatedAt.toISOString()}</lastmod><changefreq>weekly</changefreq><priority>0.6</priority></url>`)
     }
 
     const xml = `<?xml version="1.0" encoding="UTF-8"?>

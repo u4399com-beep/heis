@@ -177,9 +177,11 @@ async function fetchContent(chapterUrl: string): Promise<ContentResult> {
     return { ok: false, error: `三参数提取失败(token=${token ? 'OK' : '空'}/ts=${timestamp ? 'OK' : '空'}/nonce=${nonce ? 'OK' : '空'}), 响应头120B: ${jsText.slice(0, 120)}`, aid, cid }
   }
 
-  // 27-B#9: js.php→ajax2 时效校验 — 若事件循环繁忙(GC / 其他重请求积压)致两调用间隔 >5s,
+  // 27-B#9: js.php→ajax2 时效校验 — 若事件循环繁忙(GC / 其他重请求积压)致两调用间隔 >4s,
   // 重取 js1 取新 timestamp(上游 ajax2 校验 timestamp 时效, 旧 timestamp → 403 "请求已过期")
-  if (Date.now() - t0 > 5000) {
+  // 40-C#2: 阈值由 5s 收紧至 4s —— 实测路径 js1 fetch 4s + 事件循环积压 2s + ajax2 发送 1s = 7s
+  // 已超上游 5s 窗口触发"请求已过期" 403; 收紧至 4s 在累计 ≤6s 时仍可成功刷新 timestamp
+  if (Date.now() - t0 > 4000) {
     const js1b = await getRes(jsUrl, headers)
     if (js1b.ok) {
       const jsTextB = new TextDecoder('utf-8', { fatal: false }).decode(js1b.buf)

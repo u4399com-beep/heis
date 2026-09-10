@@ -5,7 +5,7 @@
 // 批量操作: 全选/行复选框 + 批量删除(整批原子, 被任务引用则 409)
 // 极限校准: 每行「校准」入口 + 工具栏「全量校准」(CalibrateDialog, zz-c)
 // ============================================================
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -55,15 +55,21 @@ export function RulesSection() {
   const [importJson, setImportJson] = useState('')
   const [importing, setImporting] = useState(false)
 
+  // 40-B: aliveRef 守卫 — 卸载中 setState 触发 React warning; ad 轮修了 BooksSection/TasksSection/DownloadsSection/Dashboard
+  const aliveRef = useRef(true)
+  useEffect(() => () => { aliveRef.current = false }, [])
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const data = await api.get<RuleRow[]>('/api/admin/rules')
+      if (!aliveRef.current) return
       setRows(Array.isArray(data) ? data : [])
     } catch (e) {
+      if (!aliveRef.current) return
       toast.error(e instanceof Error ? e.message : '加载规则失败')
     } finally {
-      setLoading(false)
+      if (aliveRef.current) setLoading(false)
     }
   }, [])
 

@@ -4,7 +4,7 @@
 // 分类管理 — 简单 CRUD
 // 批量操作: 全选/行复选框 + 批量删除(强制删除勾选) + 按勾选顺序重排
 // ============================================================
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -58,15 +58,21 @@ export function CategoriesSection() {
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false)
   const [batchForce, setBatchForce] = useState(false)
 
+  // 40-B: aliveRef 守卫 — 卸载中 setState 触发 React warning
+  const aliveRef = useRef(true)
+  useEffect(() => () => { aliveRef.current = false }, [])
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const data = await api.get<CategoryRow[]>('/api/admin/categories')
+      if (!aliveRef.current) return
       setRows(Array.isArray(data) ? data : [])
     } catch (e) {
+      if (!aliveRef.current) return
       toast.error(e instanceof Error ? e.message : '加载分类失败')
     } finally {
-      setLoading(false)
+      if (aliveRef.current) setLoading(false)
     }
   }, [])
 

@@ -19,6 +19,29 @@ async function getCategories(): Promise<Category[]> {
   return data
 }
 
+// P0-5(39-A #5): smartCategory 用 globalThis.fetch monkey-patch 把 AbortSignal 注入 ZAI SDK
+// (SDK fetch 不接受 signal 透传), 两次 smartCategory 并发调用交错执行后, globalThis.fetch
+// 永久指向 patchedA 引用已 abort 的 ac_A.signal, 整进程 fetch 被毒化(后续任何 fetch 立即
+// AbortError)。加模块级串行锁: smartCategory LLM 段(从 monkey-patch 前到 finally 还原后)
+// 全程独占, 第二个调用者排队等待第一个还原后再进入, 保证 globalThis.fetch 在任意时刻只
+// 被一个调用者改写。LLM 调用本身有 15s 超时, 等待队列不会无限阻塞(单本等待上限 15s)。
+let smartLlmLocked = false
+const smartLlmQueue: Array<() => void> = []
+
+async function withSmartLlmLock<T>(fn: () => Promise<T>): Promise<T> {
+  while (smartLlmLocked) {
+    await new Promise<void>((r) => smartLlmQueue.push(r))
+  }
+  smartLlmLocked = true
+  try {
+    return await fn()
+  } finally {
+    smartLlmLocked = false
+    const next = smartLlmQueue.shift()
+    if (next) next()
+  }
+}
+
 // ---------------- 智能分类 ----------------
 const CATEGORY_KEYWORDS: [string, string[]][] = [
   ['玄幻', ['玄幻', '修罗', '斗气', '魔法学院', '异界', '大陆', '废材', '逆天', '神帝', '武魂']],
@@ -83,40 +106,44 @@ export async function smartCategory(
 
   // 3. LLM 兜底(带超时保护: LLM 挂起/网络黑洞不能拖住整本书的采集流水线)
   try {
-    const ZAI = (await import('z-ai-web-dev-sdk')).default
-    const zai = await ZAI.create()
-    const prompt = `你是一个小说分类专家。请从以下分类列表中选出最合适的一个分类(只返回分类名本身, 不要其他内容):\n分类列表: ${names.join('、')}\n\n书名: ${bookName}\n简介: ${intro.slice(0, 500)}\n\n只返回一个分类名:`
-    const timeoutP = new Promise<never>((_, rej) => {
-      const t = setTimeout(() => rej(new Error('LLM 分类超时(15s)')), 15_000)
-      if (typeof t.unref === 'function') t.unref()
-    })
-    timeoutP.catch(() => {}) // 落选后吞掉 rejection, 防 unhandled rejection
+    const llmResult = await withSmartLlmLock(async () => {
+      const ZAI = (await import('z-ai-web-dev-sdk')).default
+      const zai = await ZAI.create()
+      const prompt = `你是一个小说分类专家。请从以下分类列表中选出最合适的一个分类(只返回分类名本身, 不要其他内容):\n分类列表: ${names.join('、')}\n\n书名: ${bookName}\n简介: ${intro.slice(0, 500)}\n\n只返回一个分类名:`
+      const timeoutP = new Promise<never>((_, rej) => {
+        const t = setTimeout(() => rej(new Error('LLM 分类超时(15s)')), 15_000)
+        if (typeof t.unref === 'function') t.unref()
+      })
+      timeoutP.catch(() => {}) // 落选后吞掉 rejection, 防 unhandled rejection
 
-    // P1 反反爬(26-C #12): LLM 请求加 AbortSignal —— 原 Promise.race 仅丢弃结果但 ZAI
-    // 底层 fetch 继续在后台跑(占连接/内存, 多本并发时资源累积)。ZAI SDK 内部 fetch 不接受
-    // signal 透传(body.signal 不会被提取), 故临时 monkey-patch globalThis.fetch 注入
-    // AbortSignal, 调用结束后立即还原; abort 触发时底层 fetch 真正中止(连接释放)。
-    // Promise.race 兜底确保即使 monkey-patch 因并发干扰失效, 15s 后仍丢弃结果。
-    const ac = new AbortController()
-    const acTimer = setTimeout(() => ac.abort(), 15_000)
-    if (typeof acTimer.unref === 'function') acTimer.unref()
-    const originalFetch = globalThis.fetch
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-      originalFetch(input, { ...init, signal: ac.signal })) as typeof fetch
-    try {
-      const res = await Promise.race([
-        zai.chat.completions.create({
-          messages: [{ role: 'user', content: prompt }],
-        }),
-        timeoutP,
-      ])
-      const answer = (res.choices?.[0]?.message?.content || '').trim()
-      const hit = names.find((n) => answer.includes(n))
-      if (hit) return { category: hit, method: 'llm' }
-    } finally {
-      globalThis.fetch = originalFetch
-      clearTimeout(acTimer)
-    }
+      // P1 反反爬(26-C #12): LLM 请求加 AbortSignal —— 原 Promise.race 仅丢弃结果但 ZAI
+      // 底层 fetch 继续在后台跑(占连接/内存, 多本并发时资源累积)。ZAI SDK 内部 fetch 不接受
+      // signal 透传(body.signal 不会被提取), 故临时 monkey-patch globalThis.fetch 注入
+      // AbortSignal, 调用结束后立即还原; abort 触发时底层 fetch 真正中止(连接释放)。
+      // Promise.race 兜底确保即使 monkey-patch 因并发干扰失效, 15s 后仍丢弃结果。
+      // P0-5(39-A #5): monkey-patch 段被 withSmartLlmLock 串行保护, 防止双调用交错毒化
+      // globalThis.fetch (A 还原前 B 已 patch, 全局 fetch 永久指向 A 的已 abort signal)
+      const ac = new AbortController()
+      const acTimer = setTimeout(() => ac.abort(), 15_000)
+      if (typeof acTimer.unref === 'function') acTimer.unref()
+      const originalFetch = globalThis.fetch
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+        originalFetch(input, { ...init, signal: ac.signal })) as typeof fetch
+      try {
+        const res = await Promise.race([
+          zai.chat.completions.create({
+            messages: [{ role: 'user', content: prompt }],
+          }),
+          timeoutP,
+        ])
+        return (res.choices?.[0]?.message?.content || '').trim()
+      } finally {
+        globalThis.fetch = originalFetch
+        clearTimeout(acTimer)
+      }
+    })
+    const hit = names.find((n) => llmResult.includes(n))
+    if (hit) return { category: hit, method: 'llm' }
   } catch (e: any) {
     console.warn('[smart] llm category failed:', e?.message?.slice(0, 80))
   }

@@ -6,15 +6,18 @@ import { createReadStream, promises as fsp } from 'fs'
 import { Readable } from 'stream'
 import { withGuard, str, safeJoin } from '../../_lib/http'
 
-// ---------- 简易内存限流 (Task 12-A P2): 防 IP 滥用反复下载最大书耗尽带宽 ----------
-// 无 Redis, 进程内 Map: 每书每 IP 10 分钟窗口内最多 5 次。重启归零(可接受: 仅防短时滥用)。
-// 老条目懒清理 + 偶发主动扫, 防无界增长。
-const RATE_LIMIT_MAX = 5
+// ---------- 简易内存限流 (Task 12-A P2 + 40-B): 双层限流 ----------
+// 无 Redis, 进程内 Map:
+//   (1) 每书每 IP 10 分钟窗口内最多 5 次 — 防同书反复下载耗带宽
+//   (2) 每 IP 10 分钟窗口内最多 30 次 — 防跨书滥用 (100 本书 × 5 = 500 次/10min 单 IP)
+// 重启归零(可接受: 仅防短时滥用)。老条目懒清理 + 偶发主动扫, 防无界增长。
+const RATE_LIMIT_MAX = 5 // per-book-per-ip
+const IP_RATE_LIMIT_MAX = 30 // per-ip global
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000 // 10 分钟
 const RATE_LIMIT_EVICT_THRESHOLD = 5000 // 条目数触发主动扫
 const rateMap = new Map<string, { count: number; lastReset: number }>()
 
-function rateLimitCheck(key: string): boolean {
+function rateLimitCheck(key: string, max: number): boolean {
   const now = Date.now()
   // 主动扫: Map 过大时清理过期项(2× 窗口外视为冷数据)
   if (rateMap.size > RATE_LIMIT_EVICT_THRESHOLD) {
@@ -28,7 +31,7 @@ function rateLimitCheck(key: string): boolean {
     return true
   }
   entry.count++
-  return entry.count <= RATE_LIMIT_MAX
+  return entry.count <= max
 }
 
 function clientIpOf(req: Request): string {
@@ -73,9 +76,14 @@ export async function GET(req: Request) {
       return fail('文件路径非法', 400)
     }
 
-    // 限流检查(Task 12-A P2): 每书每 IP 10 分钟内最多 5 次下载, 防滥用耗带宽
-    const rlKey = `${job.bookId}:${clientIpOf(req)}`
-    if (!rateLimitCheck(rlKey)) {
+    // 双层限流(40-B): 每书每 IP 5 次 + 每 IP 全局 30 次 / 10min, 防跨书滥用耗带宽
+    const ip = clientIpOf(req)
+    const rlKey = `${job.bookId}:${ip}`
+    if (!rateLimitCheck(rlKey, RATE_LIMIT_MAX)) {
+      return fail('该书下载过于频繁, 请稍后再试', 429)
+    }
+    const ipKey = `ip:${ip}`
+    if (!rateLimitCheck(ipKey, IP_RATE_LIMIT_MAX)) {
       return fail('下载过于频繁, 请稍后再试', 429)
     }
 

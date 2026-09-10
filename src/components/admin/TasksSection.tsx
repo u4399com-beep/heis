@@ -341,6 +341,9 @@ export function TasksSection() {
                     const canStart = t.status !== 'running'
                     const canPause = t.status === 'running'
                     const canStop = t.status === 'running'
+                    // 40-B: 整行级控制禁用 — 任一控制动作在飞时禁用本行全部三个控制按钮,
+                    // 防用户 start→pause→stop 快速连点致三请求并发(后端状态机兜底但 UI 显示 stale)
+                    const rowActing = !!acting && acting.startsWith(t.id)
                     return (
                       <TableRow key={t.id} className="border-zinc-800/70">
                         <TableCell className="pr-0">
@@ -402,7 +405,7 @@ export function TasksSection() {
                           <div className="flex justify-end gap-0.5">
                             <IconBtn
                               title={canStart ? '启动' : '运行中'}
-                              disabled={!canStart || acting === t.id + 'start'}
+                              disabled={!canStart || rowActing}
                               onClick={() => control(t, 'start')}
                               className="text-emerald-400 hover:text-emerald-300"
                             >
@@ -410,7 +413,7 @@ export function TasksSection() {
                             </IconBtn>
                             <IconBtn
                               title="暂停"
-                              disabled={!canPause || acting === t.id + 'pause'}
+                              disabled={!canPause || rowActing}
                               onClick={() => control(t, 'pause')}
                               className="text-amber-400 hover:text-amber-300"
                             >
@@ -418,7 +421,7 @@ export function TasksSection() {
                             </IconBtn>
                             <IconBtn
                               title="停止"
-                              disabled={!canStop || acting === t.id + 'stop'}
+                              disabled={!canStop || rowActing}
                               onClick={() => control(t, 'stop')}
                               className="text-red-400 hover:text-red-300"
                             >

@@ -29,6 +29,7 @@ export const dynamic = 'force-dynamic'
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { withGuard } from '../../../../../_lib/http'
+import { collectRegexIssues } from '@/lib/crawl/types'
 
 /** 钳制上限: 校准引擎 HOST_GATE_CLAMP_MAX 同口径(hostgate 上限 10, 保守 8) */
 const HOST_GATE_CLAMP_MAX = 8
@@ -95,7 +96,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!cfg) return fail('规则配置非法(JSON 解析失败), 无法写入 hostGateLimit', 400)
     const fetchCfg = isPlainObj(cfg.fetch) ? { ...cfg.fetch } : {}
     fetchCfg.hostGateLimit = applied
-    const newConfig = JSON.stringify({ ...cfg, fetch: fetchCfg })
+    const newCfg = { ...cfg, fetch: fetchCfg }
+    // 安全闸门: 与 POST/PUT /api/admin/rules 同口径, apply 写回前复检 config 全量正则
+    // (防历史 config 已含危险正则、绕过保存接口闸门后, calibrate/apply 永久落库)
+    const rgxIssues = collectRegexIssues(newCfg)
+    if (rgxIssues.length > 0) {
+      return fail(`规则包含不安全的正则: ${rgxIssues[0].field} — ${rgxIssues[0].reason}`, 400)
+    }
+    const newConfig = JSON.stringify(newCfg)
     await db.rule.update({ where: { id }, data: { config: newConfig } })
 
     return ok({

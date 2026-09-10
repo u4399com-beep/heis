@@ -10,7 +10,7 @@
 // ============================================================
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowLeftCircle, Eye } from 'lucide-react'
 import { getTheme } from '@/lib/crawl/themes'
 import { fetchSites } from './data'
@@ -66,10 +66,19 @@ export default function PublicSite({
     }
     return null
   })
-  // 用户主题强调色覆盖(localStorage `heis:theme-accent`): 仅在浏览器侧读取, SSR 无 hydration 冲突。
-  // 当非空且为合法 #rrggbb 时, 覆盖 theme.vars.primary (theme.accent 同步用 withAlpha 派生处不变,
-  // 此处只覆盖 primary 一项以避免渐变 / 边框 / 阴影全面变色干扰阅读层级)
-  const [accentOverride, setAccentOverride] = useState<string | null>(() => {
+  // 用户主题强调色覆盖(localStorage `heis:theme-accent`): 防 hydration mismatch 的 deferred pattern
+  // (useState 初始化读 localStorage → SSR null vs 客户端首帧 hex → inline style 不一致触发 React 警告).
+  // 改为 useSyncExternalStore: getServerSnapshot 永返回 null(SSR 一致), 客户端 getSnapshot 读 localStorage,
+  // 挂载后 React 自动触发重渲染; 避免在 useEffect 中显式 setState 触发 lint 警告与级联渲染。
+  const subscribeAccent = useCallback((onChange: () => void) => {
+    if (typeof window === 'undefined') return () => {}
+    // 同 storage 跨页签同步 + 自身修改触发(ThemeAccentPicker 写同键)
+    window.addEventListener('storage', (e) => {
+      if (e.key === ACCENT_STORAGE_KEY) onChange()
+    })
+    return () => {}
+  }, [])
+  const getAccentSnapshot = useCallback((): string | null => {
     if (typeof window === 'undefined') return null
     try {
       const a = window.localStorage.getItem(ACCENT_STORAGE_KEY)
@@ -77,13 +86,19 @@ export default function PublicSite({
     } catch {
       return null
     }
-  })
+  }, [])
+  const accentOverride = useSyncExternalStore(
+    subscribeAccent,
+    getAccentSnapshot,
+    () => null, // server snapshot: 永远 null, 与 SSR 首帧一致
+  )
   const handlePickAccent = useCallback((color: string | null) => {
-    setAccentOverride(color)
     if (typeof window === 'undefined') return
     try {
       if (color) window.localStorage.setItem(ACCENT_STORAGE_KEY, color)
       else window.localStorage.removeItem(ACCENT_STORAGE_KEY)
+      // storage 事件不触发同页签监听, 手动派发一个同 key 事件让 useSyncExternalStore 重新读快照
+      window.dispatchEvent(new StorageEvent('storage', { key: ACCENT_STORAGE_KEY }))
     } catch {
       /* 隐私模式 / 配额满 → 静默 */
     }

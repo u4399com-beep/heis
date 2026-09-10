@@ -55,6 +55,13 @@ const selfTest = enaesToken(2530, 1)
 const selfTestOk = selfTest === SELF_TEST_VECTOR
 // ss-d2⑦: 启动日志不打印 token/iv/key 明文(站点公开常量, 但日志会被 docker logs 存档, 无谓扩散面)
 console.log(`[bqg713-proxy] self-test(id=2530,chapterid=1): ${selfTestOk ? 'PASS' : 'FAIL'}`)
+// 40-C#3: 自检失败必须退出 —— 密钥派生被站点更换时, 若带病运行, /rewrite 会签发 403-bound
+// 旧密钥 token, 上游全部失败但服务存活, 致采集引擎误判为"目标站点不可达"而非"代理密钥失效",
+// 故障定位难度激增; 自检失败立即 exit(1) 让容器编排(如 Docker restart_policy)感知并触发重启/告警
+if (!selfTestOk) {
+  console.error('[bqg713-proxy] self-test FAILED — 密钥派生结果与真网验证向量不符, exiting')
+  process.exit(1)
+}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {

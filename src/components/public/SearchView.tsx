@@ -193,7 +193,7 @@ export function SearchView({ q }: { q?: string }) {
             style={{ color: v.text }}
             aria-label="搜索关键词"
             autoComplete="off"
-            autoFocus
+            autoFocus={!q}
           />
           {input && (
             <button type="button" onClick={() => setInput('')} aria-label="清空输入" style={{ color: v.textMuted }}>

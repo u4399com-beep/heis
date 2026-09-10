@@ -3,7 +3,33 @@
 // ============================================================
 import { db } from '@/lib/db'
 import { decodeEntitiesOnce } from './cleaner'
+import { stripInteractiveContent } from './parser'
 import { saveDownloadTxt, readChapterTxt, openDownloadTxtWriter } from './storage'
+
+// P1-10(39-A #12): 全局并发下载限制 —— 原 generateBookTxt 无 per-user/per-process 并发
+// 上限, 调用方(api/admin/downloads 路由)已有 MAX_CONCURRENT_DOWNLOAD_JOBS=3 的请求层闸门,
+// 但 batch retry / regen / 未来其他调用方可能绕过该路由直接调用 generateBookTxt, 仍会并发
+// 开启大量 fs writer 句柄, 触发 OS fd 上限(1024)与磁盘 IO 抖动。本模块级 sem 作 defense-in-
+// depth, 与路由层 3 上限取 stricter(运行时同时活跃 ≤ min(3, 5) = 3, 路由层仍是绑定约束,
+// 但绕过路由的调用方被本层 5 兜底)。等待队列 FIFO, 无超时(调用方 generateBookTxt 内部有
+// 章节游标分页 break 出口, 不会无限阻塞)
+const MAX_CONCURRENT_DOWNLOADS = 5
+let activeDownloads = 0
+const downloadWaiters: Array<() => void> = []
+
+async function withDownloadLimit<T>(fn: () => Promise<T>): Promise<T> {
+  while (activeDownloads >= MAX_CONCURRENT_DOWNLOADS) {
+    await new Promise<void>((r) => downloadWaiters.push(r))
+  }
+  activeDownloads++
+  try {
+    return await fn()
+  } finally {
+    activeDownloads--
+    const next = downloadWaiters.shift()
+    if (next) next()
+  }
+}
 
 export interface DownloadOptions {
   /** 插入站点信息(头/尾/章末) */
@@ -81,7 +107,11 @@ function obfuscateText(text: string, mode: string, density: number): string {
 
 function stripHtmlToText(html: string): string {
   if (!html) return ''
-  const text = html
+  // P0-2(39-A #2): 先剥 script/style/noscript 内容 + HTML 注释 —— 原 `<[^>]+>` 仅剥标签不剥
+  // 内容, `<script>alert('x')</script>` 残留 `alert('x')` 作为正文。共享 helper
+  // stripInteractiveContent (parser.ts) 与 parser.applyTransform / cleaner.ts plainText 三处
+  // 统一应用; 此处保留 downloader 特有的 br/p/div → \n 转换在预剥离之后(段落保留)
+  const text = stripInteractiveContent(html)
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|h[1-6])>/gi, '\n')
     .replace(/<[^>]+>/g, '')
@@ -120,6 +150,9 @@ export async function generateBookTxt(
   defaultSiteName: string,
   defaultSiteUrl: string
 ): Promise<{ rel: string; size: number; chapters: number }> {
+  // P1-10(39-A #12): 全局下载并发 sem 包裹 —— 限制同时开启的 fs writer 句柄数, 防绕过路由
+  // 层闸门(batch retry / regen / 内部直调)的调用方触发 OS fd 上限与磁盘 IO 抖动
+  return withDownloadLimit(async () => {
   // P0 OOM(26-C #2): 原 include: { chapters: { orderBy: { idx: 'asc' } } }} 一次性把
   // 全部章节含 content 字段(DB 模式正文 HTML, 万章书 avg 5KB/章 = 50MB 单本峰值)拉进内
   // 存, 几本并发下载即 OOM。改为: ① 仅取 book 本身(无 chapters 关联) ② 下方游标分页
@@ -250,4 +283,5 @@ export async function generateBookTxt(
 
   const { rel, size } = await writer.finish()
   return { rel, size, chapters: totalChapters }
+  }) // withDownloadLimit
 }

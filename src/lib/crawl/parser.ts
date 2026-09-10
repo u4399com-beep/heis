@@ -12,10 +12,35 @@ import { type FieldRule, type PageRule, type TocItem, type ParsedBook, type Pars
 import { fetchPage } from './fetcher'
 
 // ---------------- 后处理 ----------------
+/** 修复 P0-2(39-A #2): script/style/noscript 内容预剥离 + HTML 注释剥离共享 helper。
+ *  原实现 `<[^>]+>` 仅剥标签不剥内容, `<script>alert('x')</script>` 残留 `alert('x')` 作为
+ *  正文。三处(parser.applyTransform / cleaner.ts plainText / downloader.stripHtmlToText)
+ *  直接走 regex 剥壳, 无 script/style 内容剥离。统一在此函数先删 script/style/noscript
+ *  内容 + HTML 注释, 调用方再做各自的 br/p/div → \n 转换与最终 `<[^>]+>` 剥壳 */
+export function stripInteractiveContent(html: string): string {
+  if (!html) return ''
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+}
+
+/** stripInteractiveContent + 完整剥壳(无段落保留需求时使用, 如 parser.applyTransform) */
+export function stripTags(html: string): string {
+  if (!html) return ''
+  return stripInteractiveContent(html).replace(/<[^>]+>/g, '')
+}
+
 function applyTransform(value: string, rule: FieldRule): string {
   let v = value ?? ''
-  if (rule.stripTags) v = v.replace(/<[^>]+>/g, '')
+  if (rule.stripTags) v = stripTags(v)
   if (rule.replaceFrom !== undefined && rule.replaceFrom !== '') {
+    // P0-1(39-A #1): replaceFrom 同样接受用户输入正则, expression 字段已守(line 176/188)
+    // 但 replaceFrom 漏 ReDoS 闸门, 与 expression 同级暴露。补 isSafeRegexPattern 守门,
+    // 命中灾难型嵌套量词/超长模式直接跳过替换(返回原 v), 与 regexExtract/regexExtractAll
+    // 命中即返回空结果语义对齐(不破坏字段缺失时上层兜底链)
+    if (!isSafeRegexPattern(rule.replaceFrom)) return v
     try {
       v = v.replace(new RegExp(rule.replaceFrom, 'g'), rule.replaceTo ?? '')
     } catch { /* 无效正则忽略 */ }
@@ -186,7 +211,11 @@ function regexExtract(html: string, rule: FieldRule): string {
 function regexExtractAll(html: string, rule: FieldRule): string[] {
   try {
     if (!isSafeRegexPattern(rule.expression || '')) return []
-    const flags = rule.flags || 'gi'
+    // P0-4(39-A #4): 用户传 flags='i'(无 g)时, re.lastIndex 永为 0, re.exec 每次返回首个匹配,
+    // while 循环 5000 次后断但 out 数组已塞 5000 个相同项 —— 即"无限循环"语义错位。强制 g
+    // 标志存在, 保证 lastIndex 单调递增, exec 在无新匹配时返回 null 自然退出循环
+    const baseFlags = rule.flags || 'gi'
+    const flags = baseFlags.includes('g') ? baseFlags : baseFlags + 'g'
     const re = new RegExp(rule.expression, flags)
     const group = rule.attr && /^\d+$/.test(rule.attr) ? parseInt(rule.attr) : (re.source.includes('(') ? 1 : 0)
     const out: string[] = []
@@ -251,10 +280,9 @@ export function jsonGet(root: unknown, path: string): unknown {
       if (/^\d+$/.test(op)) {
         cur = Number(op) < cur.length ? cur[Number(op)] : undefined
       } else if (op.includes('=')) {
-        const conds = op.split('&').map((c) => {
-          const i = c.indexOf('=')
-          return i < 0 ? [c, ''] : [c.slice(0, i), c.slice(i + 1)]
-        })
+        // P1-8(39-A #8): URL 值含 `&` 的合并由 splitFilterConditions 处理(原 op.split('&')
+        //   把 `[url=https://x?a=b&c=d]` 拆成 url=https://x?a=b + c= 空匹配致过滤错位)
+        const conds = splitFilterConditions(op)
         cur = (cur as Record<string, unknown>[]).filter(
           (el) => !!el && typeof el === 'object' && conds.every(([k, v]) => String((el as Record<string, unknown>)[k]) === v)
         )
@@ -272,6 +300,49 @@ function splitJsonSeg(seg: string): { name: string; ops: string[] } {
   let m: RegExpExecArray | null
   while ((m = re.exec(seg))) ops.push(m[1])
   return { name: seg.replace(/\[[^\]]*\]/g, '').trim(), ops }
+}
+
+/** P1-8(39-A #8): [k=v] 过滤条件的智能拆分 —— 原实现 `op.split('&')` 在 URL 值含 `&` 时
+ *  把 `[url=https://x?a=b&c=d]` 拆成 ['url=https://x?a=b', 'c=d'], 第二段被误当成新条件
+ *  `c=` 空匹配, 过滤结果错位。本 helper 用启发式合并 URL 查询串续段:
+ *  - 若上一条件值含 `://` 且含 `?`(URL 含查询串), 后续 `&`-分割段视为 URL 查询续段,
+ *    合并回上一条件的值, 直到命中"独立新条件"特征(以字母/_ 开头的 key=value 且非 URL 续段)
+ *  - 限制: URL 查询参数恰好形如 `key=value`(key 为字母开头) 时仍会被误判为新条件(罕见,
+ *    URL 查询参数名通常与 JSON 字段名不冲突); 长期方案需引入引号/分号分隔符的语法变更,
+ *    此处保持向后兼容仅做最小修复 + try/catch 兜底防崩 */
+function splitFilterConditions(op: string): Array<[string, string]> {
+  try {
+    const parts = op.split('&')
+    if (parts.length <= 1) {
+      const i = op.indexOf('=')
+      return i < 0 ? [[op, '']] : [[op.slice(0, i), op.slice(i + 1)]]
+    }
+    const merged: string[] = []
+    for (const p of parts) {
+      if (merged.length === 0) {
+        merged.push(p)
+        continue
+      }
+      const prev = merged[merged.length - 1]
+      const prevEq = prev.indexOf('=')
+      const prevVal = prevEq >= 0 ? prev.slice(prevEq + 1) : ''
+      // 上一条件值是含 `://` 与 `?` 的 URL(查询串已开启): 后续段视为 URL 查询续段,
+      // 除非当前段自身像独立新条件(字母/_ 开头 key + =, 且 key 不像 URL 续段)
+      const prevIsUrlWithQuery = /:\/\//.test(prevVal) && prevVal.includes('?')
+      if (prevIsUrlWithQuery) {
+        merged[merged.length - 1] = prev + '&' + p
+        continue
+      }
+      merged.push(p)
+    }
+    return merged.map((c) => {
+      const i = c.indexOf('=')
+      return i < 0 ? [c, ''] : [c.slice(0, i), c.slice(i + 1)]
+    })
+  } catch {
+    const i = op.indexOf('=')
+    return i < 0 ? [[op, '']] : [[op.slice(0, i), op.slice(i + 1)]]
+  }
 }
 
 /** itemSelector 专用: 逗号分隔多路径并集取"数组平面" —
@@ -329,10 +400,9 @@ function jsonArrayWalk(root: unknown, path: string): unknown {
       if (/^\d+$/.test(op)) {
         cur = Number(op) < cur.length ? cur[Number(op)] : undefined
       } else if (op.includes('=')) {
-        const conds = op.split('&').map((c) => {
-          const i = c.indexOf('=')
-          return i < 0 ? [c, ''] : [c.slice(0, i), c.slice(i + 1)]
-        })
+        // P1-8(39-A #8): URL 值含 `&` 的合并由 splitFilterConditions 处理(原 op.split('&')
+        //   把 `[url=https://x?a=b&c=d]` 拆成 url=https://x?a=b + c= 空匹配致过滤错位)
+        const conds = splitFilterConditions(op)
         cur = (cur as Record<string, unknown>[]).filter(
           (el) => !!el && typeof el === 'object' && conds.every(([k, v]) => String((el as Record<string, unknown>)[k]) === v)
         )
