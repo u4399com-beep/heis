@@ -1067,6 +1067,10 @@ export function reportProxyOutcome(proxy: string, ok: boolean): void {
   }
 }
 
+/** 48-A: fetchBinary 在 node 运行时降级直连的 warn 标志(模块级, 全进程仅 warn 一次,
+ *  原函数内局部变量每次调用重置 → 封面批量下载时 warn 逐本刷屏) */
+let fetchBinaryProxyDropWarned = false
+
 export function pickProxyFor(url: string, cfg: FetchConfig): string {
   const pool = parseProxyPool(cfg.proxyUrl)
   if (!pool.length || isLoopbackTarget(url)) return ''
@@ -1075,13 +1079,19 @@ export function pickProxyFor(url: string, cfg: FetchConfig): string {
   const now = Date.now()
   // 1. 同 host 钉扎命中且未过期且不在冷却 → 复用
   const pin = proxyHostPin.get(host)
-  if (pin && now - pin.at < PROXY_STICKY_TTL_MS) {
-    const pinnedProxy = pool[pin.idx]
-    if (pinnedProxy) {
-      const cu = proxyCooldownUntil.get(pinnedProxy)
-      if (!cu || cu <= now) {
-        proxyLastUsedAt.set(pinnedProxy, now)
-        return pinnedProxy
+  if (pin) {
+    if (now - pin.at >= PROXY_STICKY_TTL_MS) {
+      // 48-A: 钉扎过期即主动删除, 防 proxyHostPin Map 无界增长(原实现过期条目永不回收,
+      // 长跑场景数万 host 各留一条 stale pin → 内存泄漏). 删除后走下方正常选路+重新钉扎
+      proxyHostPin.delete(host)
+    } else {
+      const pinnedProxy = pool[pin.idx]
+      if (pinnedProxy) {
+        const cu = proxyCooldownUntil.get(pinnedProxy)
+        if (!cu || cu <= now) {
+          proxyLastUsedAt.set(pinnedProxy, now)
+          return pinnedProxy
+        }
       }
     }
   }
@@ -2231,16 +2241,17 @@ export async function fetchBinary(
     // "HTML 经代理 IP + 封面经真实 IP"被站点侧 IP 关联识别为同 bot 会话(27-A 注释已声明
     // 但实现漏修)。bun 运行时仅支持 http/https 代理(socks5 抛 UnsupportedProxyProtocol 由
     // catch 兜底); node 运行时一律不传 proxy 直连(语义仍优于"静默伪装直连"), 一次性 warn
-    let __fbProxyDropWarned = false
-    const effProxy = (() => {
-      if (!proxy) return ''
-      if (PROXY_FETCH_SUPPORTED) return proxy
-      if (!__fbProxyDropWarned) {
-        __fbProxyDropWarned = true
+    // 48-A: warn 标志提升为模块级 —— 原实现每次 fetchBinary 调用都重置 __fbProxyDropWarned=false,
+    // 封面批量下载(逐本封面)时 warn 日志逐本刷屏, 淹没真实诊断信息. 模块级后全进程仅 warn 一次
+    let effProxy = ''
+    if (proxy) {
+      if (PROXY_FETCH_SUPPORTED) {
+        effProxy = proxy
+      } else if (!fetchBinaryProxyDropWarned) {
+        fetchBinaryProxyDropWarned = true
         console.warn('[fetcher] fetchBinary: node 运行时(undici)静默忽略 RequestInit.proxy, 已降级直连避免暴露真实 IP; 建议 bun 运行时或 curl 链')
       }
-      return ''
-    })()
+    }
     // 27-A: 逐跳 manual 重定向(与 fetchHttp 同款), 每跳 Set-Cookie 归属到该跳 origin 域键.
     // 上限 MAX_REDIRECT_HOPS=20, 与 fetchHttp 一致; 跨 scheme 仅放行 http→https 升级
     for (let hop = 0; ; hop++) {

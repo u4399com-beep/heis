@@ -28,7 +28,7 @@ export const dynamic = 'force-dynamic'
 
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard } from '../../../../../_lib/http'
+import { withGuard, validateCuid } from '../../../../../_lib/http'
 import { collectRegexIssues } from '@/lib/crawl/types'
 
 /** 钳制上限: 校准引擎 HOST_GATE_CLAMP_MAX 同口径(hostgate 上限 10, 保守 8) */
@@ -48,6 +48,7 @@ function isPlainObj(v: unknown): v is Record<string, unknown> {
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
+    if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const rule = await db.rule.findUnique({ where: { id } })
     if (!rule) return fail('规则不存在', 404)
 

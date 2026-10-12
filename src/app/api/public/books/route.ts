@@ -1,7 +1,7 @@
 // 前台书籍列表 — 支持站群偏移量/分类/搜索/分页
 import { db } from '@/lib/db'
 import { ok } from '@/lib/api'
-import { withGuard, str, likeSafe, clampInt } from '../../_lib/http'
+import { withGuard, str, likeSafe, clampInt, validateCuid } from '../../_lib/http'
 
 export async function GET(req: Request) {
   return withGuard(async () => {
@@ -15,6 +15,9 @@ export async function GET(req: Request) {
     const page = clampInt(url.searchParams.get('page'), 1, 1, 1_000_000)
     const size = clampInt(url.searchParams.get('size'), 24, 1, 60)
 
+    // cuid 早退: 防任意字符串进 DB findUnique (探测/DoS 面); cat 非 cuid 直接走"无分类筛选"
+    if (siteId && !validateCuid(siteId)) return ok({ total: 0, page, size, books: [] })
+
     // 站群: 偏移量 + 可选域名 (站点不存在时 offset 保持 0)
     let offset = 0
     if (siteId) {
@@ -24,7 +27,8 @@ export async function GET(req: Request) {
 
     const where: Record<string, unknown> = {}
     if (q) where.OR = [{ name: { contains: q } }, { author: { contains: q } }, { keywords: { contains: q } }]
-    if (cat) where.categoryId = cat
+    // cat 仅在通过 cuid 校验时作为分类筛选, 否则忽略(避免脏值命中空集)
+    if (cat && validateCuid(cat)) where.categoryId = cat
     // 状态白名单: 非法值忽略(不报错), 防任意字符串进查询
     if (status && ['unknown', 'ongoing', 'completed'].includes(status)) where.status = status
 

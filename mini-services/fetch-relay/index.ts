@@ -26,7 +26,37 @@
 // 37-B: SSRF 防护的私网段判定复用 src/lib/net.ts isPrivateHost 单一事实源(与 fetch-relay
 //      旧 isPrivateIp 同口径 + .internal 后缀 + 元数据 IP 169.254.169.254, 旧实现已含),
 //      消除三处漂移副本(fetcher/health/fetch-relay)。bun 运行时直接解析相对路径, 跨项目导入可用。
-import { isPrivateHost } from '../../src/lib/net'
+// 48-A: isPrivateHost 仅覆盖 IPv4 私网段 + IPv6 ::1 回环, 不覆盖 IPv6 link-local(fe80::/10)
+//      与 IPv6 ULA(fc00::/7), 也不覆盖 IPv4-mapped IPv6(::ffff:127.0.0.1 等) —— 后者是已知
+//      SSRF 绕过向量(攻击者用 ::ffff:10.0.0.1 绕过 IPv4 私网段判定)。此处补 local 兜底:
+//      normalizeHost 后的 host 含多个 ':' 时按 IPv6 私网段补充判定。net.ts 不在本轮可改
+//      列表, 此 local 函数与 isPrivateHost 并列(同向叠加), net.ts 升级后可移除
+import { isPrivateHost, normalizeHost } from '../../src/lib/net'
+
+/** 48-A: IPv6 私网段补充判定(isPrivateHost 缺口兜底):
+ *  - ::1 回环已被 isLoopbackHost 覆盖(isPrivateHost 委托)
+ *  - fe80::/10 link-local(含 fe80::1 等链路本地地址)
+ *  - fc00::/7 Unique Local Address(含 fc00:: 与 fd00:: 段)
+ *  - ::ffff:0:0/96 IPv4-mapped IPv6(映射 IPv4 私网段, 攻击者可绕过 IPv4 检查的已知向量) */
+function isPrivateHostV6Extra(host: string): boolean {
+  const h = normalizeHost(host)
+  if (!h || h.indexOf(':') < 0) return false
+  // IPv4-mapped IPv6: ::ffff:a.b.c.d → 提取 IPv4 部分复用 isPrivateHost 判定
+  const mapped = h.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i)
+  if (mapped) return isPrivateHost(mapped[1])
+  // IPv4-compatible IPv6(已废弃但仍有实现): ::a.b.c.d
+  const compat = h.match(/^::(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i)
+  if (compat) return isPrivateHost(compat[1])
+  // fe80::/10 link-local: 首段 fe80~febf
+  const firstSeg = h.split(':')[0] || ''
+  const segNum = parseInt(firstSeg, 16)
+  if (Number.isFinite(segNum)) {
+    if (segNum >= 0xfe80 && segNum <= 0xfebf) return true
+    // fc00::/7 ULA: 首段 fc00~fdff
+    if (segNum >= 0xfc00 && segNum <= 0xfdff) return true
+  }
+  return false
+}
 
 const PORT = 3011
 const HOST = '127.0.0.1'
@@ -198,9 +228,11 @@ async function handleFetch(req: Request): Promise<Response> {
     return Response.json({ relayError: 'url 非法(仅 http/https)' }, { status: 502 })
   }
   // 27-B#2: SSRF 防护 — 私网段 hostname 默认拒(防引擎被攻陷/误发恶意 URL 探内网)
+  // 48-A: 叠加 IPv6 私网段补充判定(fe80::/10 + fc00::/7 + ::ffff:IPv4-mapped),
+  //      isPrivateHost 缺口兜底(详见 isPrivateHostV6Extra 注释)
   try {
     const targetUrl = new URL(url)
-    if (isPrivateHost(targetUrl.hostname) && process.env.ALLOW_PRIVATE_TARGETS !== '1') {
+    if ((isPrivateHost(targetUrl.hostname) || isPrivateHostV6Extra(targetUrl.hostname)) && process.env.ALLOW_PRIVATE_TARGETS !== '1') {
       console.log(`[fetch-relay] SSRF blocked: ${targetUrl.hostname}`)
       return Response.json({ relayError: `SSRF blocked: ${targetUrl.hostname} 为私网段` }, { status: 502 })
     }

@@ -10,9 +10,8 @@
 // 站点偏移量: 导出语义是"全站书库"备份, 不应用 site.offset 切片(与前台展示语义不同)。
 import { db } from '@/lib/db'
 import { fail } from '@/lib/api'
-import { withGuard } from '../../../../_lib/http'
+import { withGuard, validateCuid } from '../../../../_lib/http'
 
-const CUID_RE = /^[a-z0-9]{20,30}$/i
 const CSV_HEADERS = ['id', 'name', 'author', 'category', 'status', 'wordCount', 'sourceUrl', 'latestChapter', 'intro'] as const
 const CHUNK = 500
 
@@ -37,7 +36,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   return withGuard(async () => {
     const { id } = await params
     // 防御深度: cuid 校验, 防任意字符串进 Prisma where
-    if (!CUID_RE.test(id)) return fail('无效的站点 ID', 400)
+    if (!validateCuid(id)) return fail('无效的站点 ID', 400)
     const site = await db.site.findUnique({ where: { id } })
     if (!site) return fail('站点不存在', 404)
 

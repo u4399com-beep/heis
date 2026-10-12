@@ -1,7 +1,7 @@
 // 前台书籍详情 + 目录(TDK/SEO数据源)
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
-import { withGuard, str, clampInt } from '../../_lib/http'
+import { withGuard, str, clampInt, validateCuid } from '../../_lib/http'
 
 export async function GET(req: Request) {
   return withGuard(async () => {
@@ -11,7 +11,7 @@ export async function GET(req: Request) {
     const tocSize = clampInt(url.searchParams.get('tocSize'), 100, 1, 300)
     if (!id) return fail('缺少id')
     // 早退拒绝非 cuid 格式, 避免对随机串探测流量做 DB findUnique
-    if (!/^[a-z0-9]{20,40}$/i.test(id)) return fail('invalid id', 400)
+    if (!validateCuid(id)) return fail('invalid id', 400)
 
     const book = await db.book.findUnique({
       where: { id },

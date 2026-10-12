@@ -64,7 +64,7 @@ const STATUS_FILTER_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: 'error', label: '出错' },
 ]
 
-// 列表初始拉取上限(后端 5-A 暂未支持 take, 客户端再 slice 兜底; 后端实现后自然生效)
+// 列表初始拉取上限(后端 take 钳制 [1,500], 默认 100; 客户端再 slice 兜底)
 const TASKS_TAKE = 100
 
 export function TasksSection() {
@@ -101,7 +101,7 @@ export function TasksSection() {
     const seq = ++seqRef.current
     if (!silent) setLoading(true)
     try {
-      // 5-B: take=100 限长 + 状态过滤(后端忽略 take, 客户端再 slice 兜底)
+      // take=100 限长 + 状态过滤(后端 take 钳制 [1,500], 默认 100)
       const data = await api.get<TaskRow[]>('/api/admin/tasks', {
         take: TASKS_TAKE,
         status: statusFilter === 'all' ? undefined : statusFilter,
@@ -190,10 +190,11 @@ export function TasksSection() {
     setClearDoneConfirm(false)
     setClearingDone(true)
     try {
-      // 后端不支持 take, 这里传大数兜底; 后端实现后自然生效
+      // 后端 take 钳制 [1,500], 单次拉取最多 500 条; 若 done/stopped 任务超 500,
+      // 后续重挂的 clearDoneTasks 自会继续清。这里取 500 触发首批删除。
       const [doneRows, stoppedRows] = await Promise.all([
-        api.get<TaskRow[]>('/api/admin/tasks', { status: 'done', take: 10000 }),
-        api.get<TaskRow[]>('/api/admin/tasks', { status: 'stopped', take: 10000 }),
+        api.get<TaskRow[]>('/api/admin/tasks', { status: 'done', take: 500 }),
+        api.get<TaskRow[]>('/api/admin/tasks', { status: 'stopped', take: 500 }),
       ])
       const ids = [
         ...(Array.isArray(doneRows) ? doneRows : []),

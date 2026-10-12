@@ -106,6 +106,11 @@ function parseOffPeakConfig(fetchConfig: string | null | undefined): OffPeakConf
  * 解析当前小时是否落在 [offPeakStart, offPeakEnd) 区间内, 命中即返回 defaultDelayMs (按原计划
  * delayMin 分钟后刷新); 未命中即返回到下一个 offPeakStart 时刻的毫秒数 (推迟到夜间再跑)。
  *
+ * 时区口径(48-A 澄清): 使用服务器本地时区(getHours/setHours 均为 local time, 非 UTC)。
+ * 单机部署场景管理员配置 offPeakStart=23 即"本地 23:00 起采", 服务器与管理员同域时语义直白;
+ * 若服务器部署在 UTC 时区而管理员按 +8 配置, 需相应偏移配置值。Docker 容器内应设 TZ 环境变量
+ * 与管理员预期一致(install.sh 已设 TZ=Asia/Shanghai)。
+ *
  * 跨午夜区间 (offPeakStart > offPeakEnd, 如 23-7):
  *   - currentHour >= offPeakStart (e.g. 23): 命中 (前半夜) → defaultDelayMs
  *   - currentHour <  offPeakEnd   (e.g. 3):  命中 (后半夜) → defaultDelayMs

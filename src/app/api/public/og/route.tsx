@@ -11,6 +11,7 @@ import { ImageResponse } from 'next/og'
 import { readFileSync } from 'node:fs'
 import { db } from '@/lib/db'
 import { getTheme, type ThemeDef } from '@/lib/crawl/themes'
+import { validateCuid } from '../../_lib/http'
 
 // prisma(SQLite)需 nodejs runtime; edge 不支持
 export const runtime = 'nodejs'
@@ -52,7 +53,6 @@ function getFontData(): ArrayBuffer | null {
 }
 
 const DEFAULT_THEME: ThemeDef = getTheme('aurora')
-const CUID_RE = /^[a-z0-9]{20,40}$/i
 
 interface ResolvedSite {
   theme: ThemeDef
@@ -62,7 +62,7 @@ interface ResolvedSite {
 
 /** 解析站点 → (主题 + 站名 + 标语); 缺省回退到 isDefault 站, 再退到 aurora + 通用名 */
 async function resolveSite(siteId: string | null): Promise<ResolvedSite> {
-  if (siteId && CUID_RE.test(siteId)) {
+  if (siteId && validateCuid(siteId)) {
     const s = await db.site.findUnique({
       where: { id: siteId },
       select: { name: true, description: true, title: true, keywords: true, themeId: true },
@@ -92,7 +92,7 @@ async function resolveSite(siteId: string | null): Promise<ResolvedSite> {
 
 /** 解析书籍; 严格 CUID 校验防随机串探测流量打 DB */
 async function resolveBook(bookId: string | null) {
-  if (!bookId || !CUID_RE.test(bookId)) return null
+  if (!bookId || !validateCuid(bookId)) return null
   return await db.book.findUnique({
     where: { id: bookId },
     select: { name: true, author: true },

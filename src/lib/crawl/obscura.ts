@@ -1203,8 +1203,13 @@ export async function renderStealth(url: string, opts: ObscuraFetchOptions = {})
     }
     if (challengeWaited) {
       // 盾通过后页面通常自动 reload, 等 DOM 稳定再取内容
-      await page.waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => {})
-      await page.waitForTimeout(500)
+      // 48-A: 钳制到剩余预算 — 原实现 waitForLoadState(8000) + waitForTimeout(500)
+      // 不感知 totalBudgetMs, 预算耗尽后仍白等 8.5s 才进入下一阶段, 整体延迟可达预算 1.4x
+      const remainAfterChallenge = budgeted ? Math.max(0, deadline - Date.now()) : Number.MAX_SAFE_INTEGER
+      if (remainAfterChallenge > 0) {
+        await page.waitForLoadState('domcontentloaded', { timeout: Math.min(8000, remainAfterChallenge) }).catch(() => {})
+        if (remainAfterChallenge > 500) await page.waitForTimeout(Math.min(500, remainAfterChallenge - 500))
+      }
       try { html = await page.content() } catch { /* 保持上一轮内容 */ }
     }
 
@@ -1218,10 +1223,17 @@ export async function renderStealth(url: string, opts: ObscuraFetchOptions = {})
     }
     checkBudget('challenge-wait')
 
+    // 48-A: waitSelector/waitMs 同样钳制到剩余预算, 防预算耗尽后仍白等
     if (opts.waitSelector) {
-      await page.waitForSelector(opts.waitSelector, { timeout: opts.waitMs || 8000 }).catch(() => { /* 容忍超时 */ })
+      const remainW = budgeted ? Math.max(0, deadline - Date.now()) : Number.MAX_SAFE_INTEGER
+      if (remainW > 0) {
+        await page.waitForSelector(opts.waitSelector, { timeout: Math.min(opts.waitMs || 8000, remainW) }).catch(() => { /* 容忍超时 */ })
+      }
     }
-    if (opts.waitMs) await page.waitForTimeout(opts.waitMs)
+    if (opts.waitMs) {
+      const remainMs = budgeted ? Math.max(0, deadline - Date.now()) : Number.MAX_SAFE_INTEGER
+      if (remainMs > 0) await page.waitForTimeout(Math.min(opts.waitMs, remainMs))
+    }
 
     // —— 点击展开懒加载内容(ixdzs/101kks 系"点击展开全部目录"交互)——
     // AJAX 预取了数据但只有点击才注入 DOM; gg: 主 frame+跨域 iframe 全遍历
@@ -1229,7 +1241,11 @@ export async function renderStealth(url: string, opts: ObscuraFetchOptions = {})
     // 找不到元素(列表页/正文页)时静默跳过(全 frame 未命中=false → 跳过, 语义不变)
     if (opts.clickSelector) {
       const clicked = await clickSelectorAnywhere(page, opts.clickSelector)
-      if (clicked) await page.waitForTimeout(1200)
+      // 48-A: 点击后等待同样钳制剩余预算
+      if (clicked) {
+        const remainClick = budgeted ? Math.max(0, deadline - Date.now()) : Number.MAX_SAFE_INTEGER
+        if (remainClick > 0) await page.waitForTimeout(Math.min(1200, remainClick))
+      }
     }
 
     // —— 渲染稳定化采样: AJAX 页面在 waitMs 后仍可能持续注入内容(章节列表延迟加载、

@@ -15,9 +15,8 @@
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
 import { isPrivateHost } from '@/lib/net'
-import { withGuard } from '../../../../_lib/http'
+import { withGuard, validateCuid } from '../../../../_lib/http'
 
-const CUID_RE = /^[a-z0-9]{20,30}$/i
 const HEALTH_TIMEOUT_MS = 5000
 
 interface HealthData {
@@ -32,7 +31,7 @@ interface HealthData {
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
     const { id } = await params
-    if (!CUID_RE.test(id)) return fail('无效的站点 ID', 400)
+    if (!validateCuid(id)) return fail('无效的站点 ID', 400)
     const site = await db.site.findUnique({ where: { id } })
     if (!site) return fail('站点不存在', 404)
 

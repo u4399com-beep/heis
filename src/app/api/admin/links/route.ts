@@ -2,7 +2,7 @@
 // 变更后失效读侧缓存(links.ts), 页脚立即拿到新数据
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str, clampInt, httpUrl } from '../../_lib/http'
+import { withGuard, str, clampInt, httpUrl, validateCuid } from '../../_lib/http'
 import { invalidateLinksCache } from '@/lib/links'
 
 const SORT_MAX = 99_999
@@ -74,6 +74,7 @@ export async function PUT(req: Request) {
     const body = await readBody<Record<string, any>>(req)
     const id = str(body?.id, 64).trim()
     if (!id) return fail('缺少 id')
+    if (!validateCuid(id)) return fail('无效的友链 ID', 400)
     const exist = await db.friendLink.findUnique({ where: { id } })
     if (!exist) return fail('友链不存在', 404)
 
@@ -113,6 +114,7 @@ export async function DELETE(req: Request) {
     const url = new URL(req.url)
     const id = str(url.searchParams.get('id'), 64).trim()
     if (!id) return fail('缺少 id')
+    if (!validateCuid(id)) return fail('无效的友链 ID', 400)
     const exist = await db.friendLink.findUnique({ where: { id } })
     if (!exist) return fail('友链不存在', 404)
     try {

@@ -4,7 +4,7 @@ import { fail } from '@/lib/api'
 import { DATA_ROOT, DOWNLOADS_DIR } from '@/lib/crawl/storage'
 import { createReadStream, promises as fsp } from 'fs'
 import { Readable } from 'stream'
-import { withGuard, str, safeJoin } from '../../_lib/http'
+import { withGuard, str, safeJoin, validateCuid } from '../../_lib/http'
 
 // ---------- 简易内存限流 (Task 12-A P2 + 40-B): 双层限流 ----------
 // 无 Redis, 进程内 Map:
@@ -59,6 +59,9 @@ export async function GET(req: Request) {
     // (原先传 book.id 走 ?id= 任务通道, 永远查不到任务 → 恒 404 死链)
     const bookId = str(url.searchParams.get('book'), 64).trim()
     if (!id && !bookId) return fail('缺少id')
+    // cuid 早退: 防任意字符串打 DB findUnique(探测/DoS 面)
+    if (id && !validateCuid(id)) return fail('文件不存在或未生成完毕', 404)
+    if (bookId && !validateCuid(bookId)) return fail('文件不存在或未生成完毕', 404)
 
     const job = bookId
       ? await db.downloadJob.findFirst({

@@ -1,6 +1,6 @@
 // sitemap.xml 生成 (站群: 可带 ?site= 指定站点)
 import { db } from '@/lib/db'
-import { withGuard, str } from '../../_lib/http'
+import { withGuard, str, validateCuid } from '../../_lib/http'
 
 /** 站点域名 → 安全的 https base (仅接受合法域名格式, 防注入非法URL) */
 function siteBase(domain: string): string | null {
@@ -25,6 +25,13 @@ export async function GET(req: Request) {
     const siteId = str(url.searchParams.get('site'), 64).trim()
     let base = url.origin
     if (siteId) {
+      // cuid 早退: 防任意字符串打 DB findUnique(探测/DoS 面)
+      if (!validateCuid(siteId)) {
+        return new Response('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', {
+          status: 400,
+          headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+        })
+      }
       const site = await db.site.findUnique({ where: { id: siteId } })
       const custom = site?.domain && site.domain !== 'localhost:3000' ? siteBase(site.domain) : null
       if (custom) base = custom
