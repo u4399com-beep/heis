@@ -7,7 +7,11 @@ export async function GET(req: Request) {
   return withGuard(async () => {
     const url = new URL(req.url)
     const id = str(url.searchParams.get('id'), 64).trim()
-    const tocPage = clampInt(url.searchParams.get('tocPage'), 1, 1, 1_000_000)
+    // 53-B: tocPage 上限 1_000_000 → 10_000(size 300 × 10K = 300 万 skip 上限远超表行数;
+    // 本路由为公开无鉴权面, 巨大 page 仅制造 SQLite OFFSET O(n) 全表扫描 DoS —
+    // 与 ap 轮 /api/public/books 列表路由同口径收口。真实万章书页深翻页 10K 已远超需求,
+    // 越界 page 由前台 tocTotalPages 边界拦在前端, 这里做后端兜底)
+    const tocPage = clampInt(url.searchParams.get('tocPage'), 1, 1, 10_000)
     const tocSize = clampInt(url.searchParams.get('tocSize'), 100, 1, 300)
     if (!id) return fail('缺少id')
     // 早退拒绝非 cuid 格式, 避免对随机串探测流量做 DB findUnique

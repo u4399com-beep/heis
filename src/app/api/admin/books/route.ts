@@ -12,7 +12,9 @@ export async function GET(req: Request) {
     const categoryId = str(url.searchParams.get('categoryId'), 64).trim()
     const status = str(url.searchParams.get('status'), 20).trim()
     // 分页边界: page≥1 / size 1~50, 防 skip/take 负数导致 Prisma 500
-    const page = clampInt(url.searchParams.get('page'), 1, 1, 1_000_000)
+    // 51-B: page 上限 1_000_000 → 10_000(size 50 × 10K = 50 万 skip 上限, SQLite OFFSET
+    // O(n) 扫描, 真实万册站点 50 万 skip 已远超表行数; 巨大 page 仅制造无谓全表扫描 DoS 面)
+    const page = clampInt(url.searchParams.get('page'), 1, 1, 10_000)
     const size = clampInt(url.searchParams.get('size'), 20, 1, 50)
 
     const where: Record<string, unknown> = {}

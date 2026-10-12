@@ -715,9 +715,14 @@ export function looksBlocked(html: string): boolean {
   // CF JS Detections 脚本(challenge-platform/scripts/jsd/main.js)是 Bot Management 下
   // 正常页面普遍内嵌的探测脚本, 不代表当前是挑战页 —— 页面有正常标题且足够长时豁免,
   // 否则真实内容页(101kks 实测)被永久拒收
-  const jsdBenign = lower.includes('challenge-platform/scripts/jsd') && html.length >= 1200 && hasNormalTitle(html)
-  // 强挑战特征(CF 等): 无论长短一律判拦
-  if (!jsdBenign && STRONG_BLOCK_MARKERS.some((k) => lower.includes(k))) return true
+  // au 轮补: challenge-platform/scripts/precursor 也是 Bot Management 正常页面内嵌脚本,
+  // 与 jsd 同语义, 豁免口径一致 (cuoceng.com 实测被误拦)
+  const jsdBenign = (lower.includes('challenge-platform/scripts/jsd') || lower.includes('challenge-platform/scripts/precursor')) && html.length >= 1200 && hasNormalTitle(html)
+  // 同理: /cdn-cgi/ 是 CF CDN 正常资源路径 (rocket-loader/content 等), 非挑战特征;
+  // 含正常标题且足够长时豁免
+  const cdnCgiBenign = lower.includes('/cdn-cgi/') && html.length >= 1200 && hasNormalTitle(html) && jsdBenign
+  // 强挑战特征(CF 等): jsdBenign/cdnCgiBenign 豁免后, 其余强标记仍判拦
+  if (!jsdBenign && !cdnCgiBenign && STRONG_BLOCK_MARKERS.some((k) => lower.includes(k))) return true
   // 保留原规则: 极短内容视为被拦
   if (html.length < 200) return true
   // 含正常 <title> 且长度 >= 1200 的页面视为正常内容页,
@@ -855,8 +860,13 @@ async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): 
   const timeoutMs = cfg.timeout && cfg.timeout > 0 ? cfg.timeout : 20000
   // 27-A: 视口/移动性/触屏按 UA 派生, 与 Obscura 路径同一份 randomFingerprint 自洽
   const fp = randomFingerprint({ userAgent: ua })
+  // 51-A: ctx 声明在 try 外, finally 显式 close —— 原实现 ctx 仅在成功路径 close, page.goto /
+  // waitForSelector / waitForTimeout / content 抛错时 ctx 不显式关闭(虽 browser.close 会杀进程,
+  // 但 ctx 持有的 CDP session / 内存对象 GC 前不释放, 长跑高并发裸 Playwright 路径下累积);
+  // 显式 close 后 ctx=null 标记已关, finally 双重保险
+  let ctx: Awaited<ReturnType<typeof browser.newContext>> | null = null
   try {
-    const ctx = await browser.newContext({
+    ctx = await browser.newContext({
       userAgent: ua,
       viewport: fp.viewport,
       isMobile: fp.mobile,
@@ -904,8 +914,11 @@ async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): 
       html = await page.content()
     }
     await ctx.close()
+    ctx = null
     return html
   } finally {
+    // 51-A: 显式 close ctx —— 任何路径(含抛错)都先关 ctx 释放 CDP session/页面资源, 再关 browser
+    if (ctx) { try { await ctx.close() } catch { /* ignore */ } }
     await browser.close()
   }
 }
@@ -1043,6 +1056,11 @@ export function isLoopbackTarget(url: string): boolean {
  */
 const PROXY_STICKY_TTL_MS = 5 * 60 * 1000
 const PROXY_COOLDOWN_MS = 60 * 1000
+// 53-A: proxyHostPin 容量上限 —— 原实现无上限, 长跑场景数万 host 各留一条 pin
+// (即使 TTL 过期也只在再次访问时惰性删除, 不再访问的 host 永久驻留) → 内存无界增长。
+// 每条 {idx,at} 仅 ~32B, 2000 条 ≈ 64KB, 覆盖采集引擎实际活跃 host 数(几十~几百);
+// 超限按 pin.at(最近钉扎时刻)升序淘汰最旧 20%, 与 domainUa LRU 同款做法
+const PROXY_PIN_CAP = 2000
 interface ProxyPin { idx: number; at: number }
 const globalForProxy = globalThis as unknown as {
   __novelProxyPin_v1?: Map<string, ProxyPin>
@@ -1055,6 +1073,23 @@ const proxyCooldownUntil: Map<string, number> = globalForProxy.__novelProxyCoold
 globalForProxy.__novelProxyCooldown_v1 = proxyCooldownUntil
 const proxyLastUsedAt: Map<string, number> = globalForProxy.__novelProxyLastUsed_v1 || new Map()
 globalForProxy.__novelProxyLastUsed_v1 = proxyLastUsedAt
+
+/** 53-A: proxyHostPin LRU 有界化 —— 超限按 pin.at(钉扎时刻)升序淘汰最旧 20%,
+ *  与 domainUaTrim 同款语义: 进行中活跃域的 pin.at 较新不会被淘汰, 陈旧 host 自然回收。
+ *  同时顺带清扫已过期条目(TTL 5min), 减少惰性删除的延迟回收压力 */
+function proxyHostPinTrim(): void {
+  if (proxyHostPin.size <= PROXY_PIN_CAP) return
+  const now = Date.now()
+  // 先清过期条目(可能直接降到上限以下, 避免无谓排序)
+  for (const [host, pin] of proxyHostPin) {
+    if (now - pin.at >= PROXY_STICKY_TTL_MS) proxyHostPin.delete(host)
+  }
+  if (proxyHostPin.size <= PROXY_PIN_CAP) return
+  // 仍超限: 按 at 升序淘汰最旧 20%
+  const evict = Math.max(1, Math.floor(PROXY_PIN_CAP * 0.2))
+  const sorted = Array.from(proxyHostPin.entries()).sort((a, b) => a[1].at - b[1].at)
+  for (let i = 0; i < evict && i < sorted.length; i++) proxyHostPin.delete(sorted[i][0])
+}
 
 /** 代理使用结果反馈(27-A): 失败 → 60s 冷却; 成功 → 清冷却. 由 fetchHttpWithCurlFallback
  *  在代理 try/catch 路径调用, 让后续 pickProxyFor 跳过冷却中的代理 */
@@ -1114,6 +1149,7 @@ export function pickProxyFor(url: string, cfg: FetchConfig): string {
     chosen = bestProxy
   }
   // 钉扎: 同 host 后续请求复用同代理(5min TTL)
+  if (proxyHostPin.size >= PROXY_PIN_CAP) proxyHostPinTrim()
   proxyHostPin.set(host, { idx: pool.indexOf(chosen), at: now })
   proxyLastUsedAt.set(chosen, now)
   return chosen

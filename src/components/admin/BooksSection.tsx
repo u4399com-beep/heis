@@ -218,12 +218,15 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
     )
   }
 
+  // 40-B/al: t2s 后端返回 202 + { message, count, noop? } —— 后台异步执行, 不再同步阻塞。
+  // 旧 describe 读 r.affected/r.chapters/r.txtFailed 是改前同步实现的字段, 现已不存在,
+  // 恒显 "更新 0 本书籍 / 0 个章节" 误导用户。改为读实际字段 count/noop/message。
   const doBatchT2s = () => {
     setBatchConfirm('')
     void runBooksBatch({ action: 't2s' }, (r) =>
       r.noop
-        ? '所选书籍内容均为简体, 未发生任何转换'
-        : `繁转简完成: 更新 ${r.affected ?? 0} 本书籍 / ${r.chapters ?? 0} 个章节${r.txtFailed ? `, ${r.txtFailed} 个 TXT 章节读写失败` : ''}`
+        ? '所选书籍正在转换中, 请稍候'
+        : `已开始繁转简转换: ${r.count ?? 0} 本书籍(后台异步执行, 完成后无即时提示)`
     )
   }
 
@@ -573,7 +576,7 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
         description={
           <>
             将逐本转换书名/作者/简介/关键词/最新章节及章节标题与正文, txt 存储章节同步定点重写文件。
-            转换为同步处理, 章节量大时可能耗时数分钟, 期间请勿关闭页面。单批最多 50 本。
+            转换为<strong>后台异步执行</strong>, 提交后立即返回, 完成后服务端日志留痕(无客户端即时提示)。单批最多 50 本, 并发上限 3 本。
           </>
         }
         tone="amber"

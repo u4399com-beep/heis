@@ -35,12 +35,18 @@ import { isPrivateHost, normalizeHost } from '../../src/lib/net'
 
 /** 48-A: IPv6 私网段补充判定(isPrivateHost 缺口兜底):
  *  - ::1 回环已被 isLoopbackHost 覆盖(isPrivateHost 委托)
+ *  - 53-A: :: (unspecified, 全零)及其任意压缩形式(0:0:0:0:0:0:0:0 / ::0 / 0:: 等) ——
+ *    IPv6 未指定地址, 等价于 IPv4 0.0.0.0, 多数 OS 解析为本地通配, SSRF 向量;
+ *    isLoopbackHost 仅覆盖 ::1/0.0.0.0, 不含 ::, 此处补齐
  *  - fe80::/10 link-local(含 fe80::1 等链路本地地址)
  *  - fc00::/7 Unique Local Address(含 fc00:: 与 fd00:: 段)
  *  - ::ffff:0:0/96 IPv4-mapped IPv6(映射 IPv4 私网段, 攻击者可绕过 IPv4 检查的已知向量) */
 function isPrivateHostV6Extra(host: string): boolean {
   const h = normalizeHost(host)
   if (!h || h.indexOf(':') < 0) return false
+  // 53-A: :: (unspecified 全零地址)任意压缩形式 —— 剥除所有 '0' 与 ':' 后为空即全零。
+  // 覆盖 :: / 0:0:0:0:0:0:0:0 / ::0 / 0:: / 0::0 等全部形态; ::1 剥后为 '1' 不命中(由 isLoopbackHost 覆盖)
+  if (h.replace(/[0:]/g, '') === '') return true
   // IPv4-mapped IPv6: ::ffff:a.b.c.d → 提取 IPv4 部分复用 isPrivateHost 判定
   const mapped = h.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i)
   if (mapped) return isPrivateHost(mapped[1])

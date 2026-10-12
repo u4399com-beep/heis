@@ -944,18 +944,29 @@ async function createSlot(domain: string, fp: ObscuraFingerprint): Promise<PoolS
   }
 }
 
-/** 就地重建槽位: 关旧 context → 建新 context/page, 槽位对象引用保持不变(仍在 S.slots 中) */
+/** 就地重建槽位: 关旧 context → 建新 context/page, 槽位对象引用保持不变(仍在 S.slots 中)
+ *  51-A: newPage/applyUaCdpOverride 抛错时新 ctx 未关闭泄漏 —— 原实现无 try/catch 兜底,
+ *  与 createSlot 不同(createSlot 有 try-catch 关闭已建 ctx). 此处补同款防护:
+ *  newStealthContext 成功但 newPage / applyUaCdpOverride 抛错时, 关闭新建的 ctx 再抛出 */
 async function recreateSlot(slot: PoolSlot, domain: string, fp: ObscuraFingerprint): Promise<void> {
   try { await slot.ctx.close().catch(() => {}) } catch { /* ignore */ }
   const ctx = await newStealthContext(fp)
-  const page = await ctx.newPage()
-  const cdp = await applyUaCdpOverride(page, fp.userAgent)
-  slot.ctx = ctx
-  slot.page = page
-  slot.domain = domain
-  slot.fp = fp
-  slot.cdp = cdp
-  slot.busy = true
+  try {
+    const page = await ctx.newPage()
+    const cdp = await applyUaCdpOverride(page, fp.userAgent)
+    slot.ctx = ctx
+    slot.page = page
+    slot.domain = domain
+    slot.fp = fp
+    slot.cdp = cdp
+    slot.busy = true
+  } catch (e) {
+    // 51-A: 新 ctx 已建但 newPage/applyUaCdpOverride 失败 —— 关闭新 ctx 防 BrowserContext 泄漏
+    // (原实现无此防护, 重建失败时新 ctx 无任何引用, GC 前挂浏览器进程; 槽位 ctx 字段仍指向旧已关 ctx,
+    //  下次获取该槽位时 page.isClosed()=true 触发再次 recreate, 行为自愈但 ctx 泄漏未补)
+    try { await ctx.close().catch(() => {}) } catch { /* ignore */ }
+    throw e
+  }
 }
 
 function resetIdleTimer(): void {
@@ -1325,18 +1336,24 @@ export async function obscuraFetch(url: string, opts: ObscuraFetchOptions = {}):
   return renderStealth(url, opts)
 }
 
-/** 主动关闭浏览器与页面池(空闲回收/进程退出/测试收尾时调用) */
+/** 主动关闭浏览器与页面池(空闲回收/进程退出/测试收尾时调用)
+ *  51-A: S.browser=null 移至 await 之前 —— 原实现先 await ctx.close() 再置空 S.browser,
+ *  此窗口内并发新请求经 withObscuraPage → ensureBrowser → 见 S.browser 仍真值 → 直接拿到
+ *  正在关闭的旧 browser → newContext 在 dying browser 上建出 → b.close() 一并杀死, 渲染失败.
+ *  改为先同步置空 S.browser(及 probeOk/probeAt) 再 await, 并发新请求见到 S.browser=null 即
+ *  走 ensureBrowser 启动新浏览器(由 S.launchPromise 串行), 旧实例在后台异步关闭, 无交叉 */
 export async function shutdownObscura(): Promise<void> {
   if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = null }
   const slots = S.slots.splice(0, S.slots.length)
-  await Promise.allSettled(slots.map((s) => s.ctx.close().catch(() => {})))
   const b = S.browser
+  // 51-A: 同步置空 S.browser/probeOk/probeAt, 并唤醒等待者(让它们重新评估)——必须在 await 之前
   S.browser = null
   S.probeOk = null
   S.probeAt = 0
   // 唤醒所有等待者: 让它们重新评估(浏览器已关, 按需重建或快速失败), 防止永久挂起
   const waiters = S.waiters.splice(0, S.waiters.length)
   for (const w of waiters) w()
+  await Promise.allSettled(slots.map((s) => s.ctx.close().catch(() => {})))
   if (b) {
     try { await b.close() } catch { /* 已死则忽略 */ }
   }

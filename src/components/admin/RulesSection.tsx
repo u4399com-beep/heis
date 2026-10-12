@@ -21,7 +21,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { ConfirmDialog } from './ConfirmDialog'
-import { Copy, Download, FileCode2, Gauge, Activity, Inbox, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { Copy, Download, FileCode2, Gauge, Activity, Inbox, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload, BookOpen } from 'lucide-react'
 import { toast } from 'sonner'
 import { RuleEditor } from './RuleEditor'
 import { CalibrateAllDialog, CalibrateDialog } from './CalibrateDialog'
@@ -54,6 +54,12 @@ export function RulesSection() {
   const [importOpen, setImportOpen] = useState(false)
   const [importJson, setImportJson] = useState('')
   const [importing, setImporting] = useState(false)
+
+  // ---- Legado 书源导入 (as 轮): 从 yckceo URL 或 raw JSON 导入 legado 书源 ----
+  const [legadoOpen, setLegadoOpen] = useState(false)
+  const [legadoUrl, setLegadoUrl] = useState('')
+  const [legadoJson, setLegadoJson] = useState('')
+  const [legadoImporting, setLegadoImporting] = useState(false)
 
   // 40-B: aliveRef 守卫 — 卸载中 setState 触发 React warning; ad 轮修了 BooksSection/TasksSection/DownloadsSection/Dashboard
   const aliveRef = useRef(true)
@@ -221,6 +227,44 @@ export function RulesSection() {
     }
   }
 
+  // ---- Legado 书源导入 (as 轮): 从 yckceo URL 或 raw JSON 导入 ----
+  const doLegadoImport = async () => {
+    if (!legadoUrl.trim() && !legadoJson.trim()) {
+      toast.error('请填写书源 URL 或粘贴 JSON')
+      return
+    }
+    setLegadoImporting(true)
+    try {
+      const res = await fetch('/api/admin/rules/import-legado', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: legadoUrl.trim() || undefined,
+          json: legadoJson.trim() || undefined,
+        }),
+      })
+      const data = await res.json()
+      if (data.ok) {
+        const { imported, skipped, total, errors } = data.data
+        if (imported > 0) {
+          toast.success(`成功导入 ${imported} 条规则${skipped > 0 ? `, 跳过 ${skipped} 条` : ''}${total > imported + skipped ? `, 共 ${total} 条` : ''}`)
+          setLegadoOpen(false)
+          setLegadoUrl('')
+          setLegadoJson('')
+          load()
+        } else {
+          toast.error(`未导入任何规则, 跳过 ${skipped} 条${errors?.length ? ': ' + errors[0] : ''}`)
+        }
+      } else {
+        toast.error(data.message || '导入失败')
+      }
+    } catch (e: unknown) {
+      toast.error('导入请求失败: ' + (e instanceof Error ? e.message : String(e)))
+    } finally {
+      setLegadoImporting(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -259,6 +303,15 @@ export function RulesSection() {
           >
             <Upload className="h-3.5 w-3.5" />
             导入规则
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+            onClick={() => setLegadoOpen(true)}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            导入书源URL
           </Button>
           {batch.selectedCount > 0 && (
             <Button
@@ -380,8 +433,15 @@ export function RulesSection() {
                             variant="ghost"
                             size="sm"
                             className="h-7 gap-1 px-2 text-xs text-zinc-400 hover:text-zinc-100"
-                            onClick={() => {
-                              setEditing(r)
+                            onClick={async () => {
+                              // 列表 API 不返 config (RULE_LIST_SELECT 精简),
+                              // 编辑前需拉取完整规则 (含 config)
+                              try {
+                                const full = await api.get<RuleRow>(`/api/admin/rules/${r.id}`)
+                                setEditing(full)
+                              } catch {
+                                setEditing(r) // fallback 用列表行 (config 可能为空)
+                              }
                               setEditorOpen(true)
                             }}
                           >
@@ -485,6 +545,66 @@ export function RulesSection() {
             <Button size="sm" onClick={doImport} disabled={importing || !importJson.trim()} className="gap-1.5">
               {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
               导入
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Legado 书源导入对话框 (as 轮): 从 yckceo URL 或 raw JSON 导入 */}
+      <Dialog open={legadoOpen} onOpenChange={(v) => { if (!v) { setLegadoUrl(''); setLegadoJson('') }; setLegadoOpen(v) }}>
+        <DialogContent className="sm:max-w-[640px] border-zinc-800 bg-zinc-900">
+          <DialogHeader>
+            <DialogTitle className="text-base text-zinc-100">导入 Legado 书源</DialogTitle>
+            <DialogDescription className="text-xs text-zinc-500">
+              从 yckceo 书源 URL (如 https://www.yckceo.com/yuedu/shuyuans/json/id/1298.json) 自动抓取并转换,
+              或直接粘贴 legado 书源 JSON。选择器自动转换, @js 规则可能需手动调整。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-xs text-zinc-400">书源 URL (yckceo 或其他 legado 书源 JSON 地址)</label>
+              <Input
+                className="h-9 border-zinc-700 bg-zinc-950 text-sm"
+                placeholder="https://www.yckceo.com/yuedu/shuyuans/json/id/1298.json"
+                value={legadoUrl}
+                onChange={(e) => setLegadoUrl(e.target.value)}
+                disabled={legadoImporting}
+              />
+            </div>
+            <div className="flex items-center gap-2 text-xs text-zinc-500">
+              <div className="h-px flex-1 bg-zinc-800" />
+              或粘贴 JSON
+              <div className="h-px flex-1 bg-zinc-800" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-zinc-400">直接粘贴 legado 书源 JSON</label>
+              <Textarea
+                className="admin-scroll max-h-48 min-h-32 border-zinc-700 bg-zinc-950 font-mono text-xs"
+                placeholder='[{ "bookSourceName": "示例", "bookSourceUrl": "https://...", "ruleSearch": {...}, ... }]'
+                value={legadoJson}
+                onChange={(e) => setLegadoJson(e.target.value)}
+                disabled={legadoImporting}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-zinc-700 bg-transparent text-zinc-300 hover:bg-zinc-800"
+              onClick={() => { setLegadoOpen(false); setLegadoUrl(''); setLegadoJson('') }}
+              disabled={legadoImporting}
+            >
+              取消
+            </Button>
+            <Button
+              size="sm"
+              onClick={doLegadoImport}
+              disabled={legadoImporting || (!legadoUrl.trim() && !legadoJson.trim())}
+              className="gap-1.5"
+            >
+              {legadoImporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BookOpen className="h-3.5 w-3.5" />}
+              抓取并导入
             </Button>
           </DialogFooter>
         </DialogContent>

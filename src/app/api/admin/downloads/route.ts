@@ -2,7 +2,7 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { generateBookTxt, type DownloadOptions } from '@/lib/crawl/downloader'
-import { withGuard, str, httpUrl, isPlainObject, clampInt } from '../../_lib/http'
+import { withGuard, str, httpUrl, clampInt, validateCuid } from '../../_lib/http'
 
 const OBFUSCATE_MODES = ['zero-width', 'homoglyph', 'punctuation', 'mixed'] as const
 
@@ -38,6 +38,9 @@ export async function POST(req: Request) {
     const body = await readBody(req)
     const bookId = str(body?.bookId, 64).trim()
     if (!bookId) return fail('请选择书籍')
+    // 51-B: CUID 早退 — 与 public/download / admin/books/[id] 同口径, 防任意字符串进
+    // findUnique(探测/DoS 面); 非 cuid 格式直接 404, 不烧 DB 查询
+    if (!validateCuid(bookId)) return fail('书籍不存在', 404)
     const book = await db.book.findUnique({ where: { id: bookId }, include: { _count: { select: { chapters: true } } } })
     if (!book) return fail('书籍不存在', 404)
     if (book._count.chapters === 0) return fail('该书暂无章节, 无法生成下载')

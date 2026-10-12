@@ -12,7 +12,9 @@ export async function GET(req: Request) {
     const status = str(url.searchParams.get('status'), 20).trim()
     const sort = str(url.searchParams.get('sort'), 20).trim() || 'latest'
     // 分页边界: page≥1 / size 1~60, 防 skip/take 负数导致 Prisma 500
-    const page = clampInt(url.searchParams.get('page'), 1, 1, 1_000_000)
+    // 51-B: page 上限 1_000_000 → 10_000(size 60 × 10K = 60 万 skip 上限, SQLite OFFSET
+    // O(n) 扫描, 巨大 page 仅制造全表扫描 DoS 面; 真实万册站点无需深翻页, 用搜索/分类代替)
+    const page = clampInt(url.searchParams.get('page'), 1, 1, 10_000)
     const size = clampInt(url.searchParams.get('size'), 24, 1, 60)
 
     // cuid 早退: 防任意字符串进 DB findUnique (探测/DoS 面); cat 非 cuid 直接走"无分类筛选"

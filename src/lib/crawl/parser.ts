@@ -233,7 +233,11 @@ function regexExtractAll(html: string, rule: FieldRule): string[] {
 /** 响应体 → JSON值: 非对象/数组开头或解析失败返回 undefined(由调用方决定空结果) */
 export function parseJsonBody(html: string): unknown | undefined {
   if (!html) return undefined
-  const s = html.trim()
+  // 53-A: 去 UTF-8 BOM(\uFEFF) —— trim() 不剥 BOM(非空白类), s[0] 会是 BOM 而非 '{'/'['
+  // 直接返回 undefined; 且 JSON.parse('\uFEFF{}') 在 Node.js 抛 SyntaxError(不识别 BOM)。
+  // 部分源站 API 响应带 BOM(Java/PHP 默认输出 / 编辑器误存), 原 trim 不剥即整体失效
+  const trimmed = html.trim()
+  const s = trimmed.charCodeAt(0) === 0xfeff ? trimmed.slice(1) : trimmed
   if (!s || (s[0] !== '{' && s[0] !== '[')) return undefined
   try {
     return JSON.parse(s)

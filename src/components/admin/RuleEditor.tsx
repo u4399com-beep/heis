@@ -33,6 +33,7 @@ import { Loader2, Save, ChevronDown, ChevronRight } from 'lucide-react'
 import { toast } from 'sonner'
 import { FieldRuleEditor } from './FieldRuleEditor'
 import { TestPanel } from './TestPanel'
+import { ConfirmDialog } from './ConfirmDialog'
 import {
   api,
   arrayToLines,
@@ -77,6 +78,15 @@ function textToHeaders(t: string): Record<string, string> {
   return out
 }
 
+/**
+ * 53-B: 序列化规则编辑态为可比较字符串(用于 dirty 判定)。
+ * 定义在组件外保持引用稳定, 避免 useEffect 依赖项告警; JSON.stringify 默认按 key 插入序
+ * 序列化, 对同一份 config 对象两次序列化结果一致(同组件实例内编辑不会重排 key)。
+ */
+function serializeRuleState(n: string, d: string, e: boolean, c: RuleConfig): string {
+  return JSON.stringify({ n, d, e, c })
+}
+
 export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProps) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -85,6 +95,12 @@ export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProp
   const [saving, setSaving] = useState(false)
   // 22-A: 记忆上次编辑的段页签, 重开编辑器不再恒落列表页; 持久化到 localStorage.
   const [activeTab, setActiveTab] = useState<string>('list')
+  // 53-B: 未保存变更警告 —— 打开编辑器时快照初始状态, 关闭前对比当前状态判定 dirty;
+  // dirty=true 时拦截 onOpenChange(false) 弹确认对话框, 防误关丢失大量配置编辑
+  const [snapshot, setSnapshot] = useState('')
+  const [discardOpen, setDiscardOpen] = useState(false)
+
+  const dirty = open && snapshot !== '' && serializeRuleState(name, description, enabled, config) !== snapshot
 
   useEffect(() => {
     if (open) {
@@ -93,6 +109,9 @@ export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProp
       setEnabled(rule?.enabled ?? true)
       // 兜底解析: 旧格式/损坏 JSON 不会白屏, 回退默认配置
       setConfig(safeParseRuleConfig(rule?.config))
+      // 53-B: 快照初始状态用于 dirty 判定; 与 dirty 比较口径一致(都用 serializeRuleState)
+      setSnapshot(serializeRuleState(rule?.name || '', rule?.description || '', rule?.enabled ?? true, safeParseRuleConfig(rule?.config)))
+      setDiscardOpen(false)
     }
   }, [open, rule])
 
@@ -139,6 +158,8 @@ export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProp
         await api.post('/api/admin/rules', { name: name.trim(), description, enabled, config })
         toast.success('规则已创建')
       }
+      // 53-B: 保存成功后同步快照, dirty 归 false, 后续 onOpenChange(false) 不再被拦截
+      setSnapshot(serializeRuleState(name.trim(), description, enabled, config))
       onSaved()
       onOpenChange(false)
     } catch (e) {
@@ -148,8 +169,24 @@ export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProp
     }
   }
 
+  // 53-B: 拦截关闭信号 —— dirty=true 时弹确认对话框, 防误关丢失配置编辑
+  const handleOpenChange = (v: boolean) => {
+    if (!v && dirty) {
+      setDiscardOpen(true)
+      return
+    }
+    onOpenChange(v)
+  }
+
+  const confirmDiscard = () => {
+    setDiscardOpen(false)
+    // 同步快照到当前态使 dirty 归 false, 再走原 onOpenChange 关闭(不再被拦截)
+    setSnapshot(serializeRuleState(name, description, enabled, config))
+    onOpenChange(false)
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="flex h-[94vh] sm:max-w-[min(1100px,96vw)] flex-col gap-0 overflow-hidden border-zinc-800 bg-zinc-900 p-0 sm:rounded-xl">
         <DialogHeader className="shrink-0 border-b border-zinc-800 bg-zinc-900 px-6 py-4">
           <DialogTitle className="text-base text-zinc-100">
@@ -281,9 +318,15 @@ export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProp
           <div className="flex items-center gap-2 text-xs text-zinc-500">
             <Switch checked={enabled} onCheckedChange={setEnabled} />
             启用该规则
+            {/* 53-B: dirty 提示徽章 —— 让用户感知到当前有未保存变更 */}
+            {dirty && (
+              <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-[10px] text-amber-400">
+                未保存
+              </span>
+            )}
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent text-zinc-300 hover:bg-zinc-800" onClick={() => onOpenChange(false)}>
+            <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent text-zinc-300 hover:bg-zinc-800" onClick={() => handleOpenChange(false)}>
               取消
             </Button>
             <Button size="sm" className="gap-1.5" onClick={save} disabled={saving}>
@@ -293,6 +336,17 @@ export function RuleEditor({ open, onOpenChange, rule, onSaved }: RuleEditorProp
           </div>
         </DialogFooter>
       </DialogContent>
+
+      {/* 53-B: 未保存变更丢弃确认 —— 用户在 dirty=true 时关闭编辑器(点取消/遮罩/Esc)弹此确认 */}
+      <ConfirmDialog
+        open={discardOpen}
+        onOpenChange={setDiscardOpen}
+        title="放弃未保存的修改?"
+        description="规则配置已修改但未保存, 关闭后将丢失所有改动, 且无法恢复。"
+        confirmText="放弃修改"
+        tone="danger"
+        onConfirm={confirmDiscard}
+      />
     </Dialog>
   )
 }
