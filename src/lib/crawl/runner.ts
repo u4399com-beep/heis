@@ -19,6 +19,16 @@ import { fetchSuggestKeywords, mergeSuggestWords } from './suggest'
 
 type ControlAction = 'start' | 'pause' | 'stop'
 
+/** 59-A: 批量 DB 写 buffer 条目 —— 章节正文写入收集结构, 用于 $transaction 批量 flush */
+interface PendingWrite {
+  chId: string
+  q: { chId?: string; title: string; url: string; volume: string; idx: number }
+  rel: string | null
+  cleaned: string
+  plainLen: number
+  storage: 'db' | 'txt'
+}
+
 interface TaskRuntime {
   paused: boolean
   stopped: boolean
@@ -993,6 +1003,7 @@ export class TaskRunner {
     //   D) 旧章回填最终 idx(目标位一一对应, 无其他占用者)
     const queue: { chId?: string; title: string; url: string; volume: string; idx: number }[] = []
     const creates: { title: string; url: string; volume: string; idx: number }[] = []
+    const createUrls = new Set<string>() // 59-A: creates URL 去重(SQLite 不支持 createMany skipDuplicates)
     const moves: { id: string; to: number }[] = []
     const volumeBackfill: { id: string; volume: string }[] = []
     for (let i = 0; i < tocItems.length; i++) {
@@ -1005,7 +1016,13 @@ export class TaskRunner {
         // 全量: 全部重建 / 增量: 只采不存在的
         const q = { title, url, volume, idx: i + 1 }
         queue.push(q)
-        if (url) creates.push(q)
+        // 59-A: URL 去重(防 tocItems 自身含重复 URL 时 createMany 触发后续 findMany idMap
+        // 取回重复行只填首条 → 队列内同 URL 不同 idx 的后一条 update 走错 chId; SQLite 不支持
+        // createMany skipDuplicates, 此处显式去重兜底, 同 url 仅入首条)
+        if (url && !createUrls.has(url)) {
+          creates.push(q)
+          createUrls.add(url)
+        }
       } else if (old.idx !== i + 1) {
         // 已存在但序号变了: 记录重排计划(阶段A/D 执行)
         moves.push({ id: old.id, to: i + 1 })
@@ -1049,9 +1066,12 @@ export class TaskRunner {
     // 阶段C: 新章批量建行(57-A 效率优化) —— 原 for 循环逐章 create, 800 章书 = 800 次
     // DB roundtrip(SQLite 单写串行下显著拖慢启动阶段)。改为 createMany 一次性插入 +
     // findMany 按 url 取回 ID 填充 idMap(createMany 不返回 ID, url 有 @@index([bookId, url])
-    // 查回高效)。skipDuplicates:true 兜底阶段A/B 重排中途被杀等边缘残留导致的 idx 撞车
-    // (INSERT OR IGNORE 语义, 撞车行跳过, 后续 findMany 仍能按 url 取回既有行 ID); 批量
-    // 失败(真 DB 故障)降级回原逐章 create 兜底, 行为与原实现完全一致。
+    // 查回高效)。
+    // 59-A 修复(TS2322 + SQLite 语义): Prisma 的 SQLite createMany 类型不含 skipDuplicates
+    // 字段(显式标 never), 且 SQLite 运行时也不支持 skipDuplicates。阶段A/B 已保证新章 idx
+    // 与现存行无交(临时负位 + 挪尾); 此处 createUrls 去重再兜一层防 tocItems 自身 URL 重复
+    // (URL 仅为 @@index 非 @@unique, 重复 URL 不会撞约束但 idMap 只取回首条致后续 update 走错)。
+    // 批量失败(真 DB 故障/约束撞车)降级回原逐章 create 兜底, 行为与原实现完全一致。
     const idMap = new Map<string, string>()
     if (creates.length > 0) {
       try {
@@ -1060,10 +1080,9 @@ export class TaskRunner {
             bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume,
             storage: taskCfg.storageMode, fetched: false,
           })),
-          skipDuplicates: true,
         })
         stats.chaptersCreated += creates.length
-        // 按 url 取回全部新章 ID(含 skipDuplicates 跳过的撞车行既有 ID), 填充 idMap
+        // 按 url 取回全部新章 ID, 填充 idMap
         const urls = creates.map((q) => q.url).filter(Boolean)
         if (urls.length > 0) {
           const created = await db.chapter.findMany({
@@ -1134,6 +1153,11 @@ export class TaskRunner {
     let batchSeq = 0
     let lastLoggedThread = -1
     let lastLoggedInterval = -1
+    // 59-A: 批量 DB 写 buffer —— 收集本批所有章节正文写入, Promise.all 结束后用 $transaction
+    // 批量 flush(单次 fsync 替代逐章 fsync, SQLite delete 模式下采集耗时大幅降低).
+    // 每批 while 循环迭代末尾清空, 生命周期严格与本批对齐.
+    const pendingUpdates: PendingWrite[] = []
+    const pendingCreates: Omit<PendingWrite, 'chId'>[] = []
     while (queue.length > 0) {
       if (rt.stopped || rt.epoch !== myEpoch) break
       while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
@@ -1238,52 +1262,20 @@ export class TaskRunner {
             const plainLen = cleaned.replace(/<[^>]+>/g, '').length
             const chId0 = q.chId || idMap.get(q.url)
             let rel: string | null = null
-            // oo-①修复(qq-c收编): 内容保存路径的 chapter.update 此前无 catch —— 章节行在
-            // 任务运行中被并发删除(删书/清空章节/另一任务重采同书)时 Prisma 抛 P2025
-            // "Invalid prisma.chapter.update() invocation: An operation failed because it
-            // depends on one or more records..." 且整章记 error。重排段四处早已 .catch()
-            // 防护, 唯独此处漏网。现改为: update 失败(P2025 行已删等)不抛, 落到下方 create
-            // 兜底重建该章(内容不丢失); create 自身失败仍走外层 catch 计 error(真 DB 故障不吞)
-            let chId: string | null | undefined = chId0
+            // 59-A: 批量 DB 写优化 —— 正文内容不再逐章 update, 而是收集到 pendingWrites
+            // 在 Promise.all 结束后用 $transaction 批量 flush(SQLite delete 模式下每独立
+            // write 都触发 journal+fsync, 800 章=800 次 fsync; 事务批量化降至每批 1 次 fsync).
+            // txt 模式文件写盘(saveChapterTxt)仍即时执行(I/O 并行, 不走 DB 事务).
+            // oo-① P2025 兜底语义保留: 批量事务因某章被并发删除而整体回滚时, 降级到逐条
+            // update + create 兜底, 与原实现逐章 .catch(()=>false)+create 行为完全一致.
             if (taskCfg.storageMode === 'txt') {
               rel = await saveChapterTxt(bookId, q.idx, q.title, cleaned.replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n'))
-              if (chId) {
-                const updated = await db.chapter.update({
-                  where: { id: chId },
-                  data: { content: null, filePath: rel, storage: 'txt', wordCount: plainLen, fetched: true },
-                }).then(() => true).catch(() => false)
-                if (!updated) chId = null
-              }
+            }
+            const storage = taskCfg.storageMode === 'txt' ? 'txt' : 'db'
+            if (chId0) {
+              pendingUpdates.push({ chId: chId0, q, rel, cleaned, plainLen, storage })
             } else {
-              if (chId) {
-                const updated = await db.chapter.update({
-                  where: { id: chId },
-                  data: { content: cleaned, storage: 'db', wordCount: plainLen, fetched: true },
-                }).then(() => true).catch(() => false)
-                if (!updated) chId = null
-              }
-            }
-            if (!chId) {
-              // 兜底: 直接建(filePath 用已写盘的 rel, 原占位 '待补' 会让公开API读不到文件)
-              // zz-d: 去掉 .catch(()=>{}) 吞错 —— create 失败(P2025 书被删/真 DB 故障)必须落
-              // 外层计 error + 连败熔断推进, 修前虚记成功致该章内容静默丢失(与 oo-① 注释
-              // "create 自身失败仍走外层 catch 计 error" 的声明对齐)
-              await db.chapter.create({
-                data: {
-                  bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume,
-                  content: taskCfg.storageMode === 'txt' ? null : cleaned,
-                  filePath: rel,
-                  storage: taskCfg.storageMode,
-                  wordCount: plainLen, fetched: true,
-                },
-              })
-            }
-            stats.chaptersUpdated++
-            consecutiveErrs = 0
-            done++
-            progress.contentDone = done
-            if (done % 10 === 0 || done === progress.contentTotal) {
-              await this.saveProgress(taskId, progress, stats)
+              pendingCreates.push({ q, rel, cleaned, plainLen, storage })
             }
           } catch (e: any) {
             if (e?.isFetchTimeout) {
@@ -1308,6 +1300,84 @@ export class TaskRunner {
           }
         })
       )
+
+      // 59-A: 批量 flush 章节正文写入 —— $transaction 合并 N 个 update 为单次 fsync
+      // (SQLite delete journal 模式下, 每次独立 update 都触发 journal write + fsync,
+      // 800 章书 = 800 次 fsync 是采集耗时主因之一; 事务批量化降至每批 1 次 fsync).
+      // P2025(章节被并发删除)在事务内致整体回滚 → 降级到逐条 update + create 兜底,
+      // 行为与原逐章 .then(()=>true).catch(()=>false)+create 完全一致(零回归).
+      // 统计: 成功 update/创建计 chaptersUpdated++ + consecutiveErrs=0 + done++; 失败 create
+      // 计 errors++ + consecutiveErrs++; 事务降级路径下被并发删除的章走 create 兜底.
+      if (pendingUpdates.length > 0 || pendingCreates.length > 0) {
+        const buildUpdateData = (w: PendingWrite): {
+          content: string | null; filePath: string | null; storage: string; wordCount: number; fetched: boolean
+        } => w.storage === 'txt'
+          ? { content: null, filePath: w.rel, storage: 'txt', wordCount: w.plainLen, fetched: true }
+          : { content: w.cleaned, filePath: null, storage: 'db', wordCount: w.plainLen, fetched: true }
+
+        // 阶段1: 批量 update(happy path: 单事务单 fsync)
+        const p2025Fallens: PendingWrite[] = []
+        if (pendingUpdates.length > 0) {
+          try {
+            await db.$transaction(
+              pendingUpdates.map((w) =>
+                db.chapter.update({ where: { id: w.chId }, data: buildUpdateData(w) })
+              )
+            )
+          } catch {
+            // 事务失败(大概率 P2025 某章被并发删除致整体回滚) → 降级逐条 update
+            const results = await Promise.allSettled(
+              pendingUpdates.map((w) =>
+                db.chapter.update({ where: { id: w.chId }, data: buildUpdateData(w) })
+              )
+            )
+            pendingUpdates.forEach((w, i) => {
+              if (results[i].status === 'rejected') p2025Fallens.push(w)
+            })
+          }
+        }
+
+        // 阶段2: 创建新章(无 chId 的 + P2025 降级的)
+        const allCreates: PendingWrite[] = [
+          ...pendingCreates.map((c) => ({ ...c, chId: '' })),
+          ...p2025Fallens,
+        ]
+        let createFailures = 0
+        for (const w of allCreates) {
+          try {
+            await db.chapter.create({
+              data: {
+                bookId, idx: w.q.idx, title: w.q.title, url: w.q.url, volume: w.q.volume,
+                content: w.storage === 'txt' ? null : w.cleaned,
+                filePath: w.rel,
+                storage: w.storage,
+                wordCount: w.plainLen, fetched: true,
+              },
+            })
+          } catch (e: any) {
+            // zz-d: create 失败(P2025 书被删/真 DB 故障)必须计 error + 连败熔断推进
+            createFailures++
+            stats.errors++
+            consecutiveErrs++
+            await this.log(taskId, 'error', `章节创建失败 ${w.q.title}: ${e?.message?.slice(0, 100)}`)
+          }
+        }
+
+        // 阶段3: 统计回填(成功 update 数 + 成功 create 数)
+        const successCount = (pendingUpdates.length - p2025Fallens.length) + (allCreates.length - createFailures)
+        stats.chaptersUpdated += successCount
+        done += successCount
+        progress.contentDone = done
+        // 有成功章即重置连败计数(批内任意成功 = 站点部分可用, 不应触发熔断)
+        if (successCount > 0) consecutiveErrs = 0
+        // 清空本批 buffer(下批复用)
+        pendingUpdates.length = 0
+        pendingCreates.length = 0
+        // 批末保存进度(替代原每 10 章 saveProgress, 粒度从 10 章→批次大小≈12 章, 接近)
+        if (done > 0 && (done >= progress.contentTotal || done % 10 === 0)) {
+          await this.saveProgress(taskId, progress, stats)
+        }
+      }
       // tt-c: 连续错误熔断检查(每批次末) —— 达阈值即刻中止, 不再继续敲站点
       if (consecutiveErrs >= CIRCUIT_ERROR_LIMIT) {
         await this.log(taskId, 'error', `🔴 熔断中止: 连续 ${consecutiveErrs} 章采集失败(上游站点异常/被反爬拦截), 停止继续请求以保护站点与出口 IP; autoRefresh 任务将按计划自动重试`)

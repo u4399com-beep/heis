@@ -786,6 +786,36 @@ function pickUaFor(domain: string, cfg: FetchConfig): string {
   return ua
 }
 
+/**
+ * 59-A: 被拦截时换 UA 家族重试 —— 站点 WAF 可能按 UA 家族(Chromium/Firefox/Safari)做
+ * 指纹封锁, 同家族 UA 换版本号无效。本函数从【不同家族】子池随机选一条 UA, 并更新
+ * 域钉扎让后续请求继承新家族(直到下次整轮失败再换)。
+ * - 当前 UA 家族 = chromium → 从 firefox+safari 子池随机
+ * - 当前 UA 家族 = firefox → 从 chromium+safari 子池随机
+ * - 当前 UA 家族 = safari/unknown → 从 chromium+firefox 子池随机
+ * - mobile/desktop 模式: 在目标家族内再按移动性过滤(与 pickUaFor 同口径)
+ * - 钉扎更新: domainUa.set(domain, {ua, now}) —— 下次 pickUaFor 命中钉扎复用新 UA
+ * 返回新 UA 字符串; 池中无其他家族时回退到全池随机(不硬断重试链)
+ */
+function pickUaFromDifferentFamily(domain: string, currentUa: string, cfg: FetchConfig): string {
+  if (cfg.uaMode === 'custom' && cfg.customUa) return cfg.customUa // 自定义 UA 不轮换
+  const currentFamily = uaFamilyOf(currentUa)
+  // 目标家族 = 全部家族减当前家族
+  const candidates = UA_POOL.filter((u) => uaFamilyOf(u) !== currentFamily)
+  // mobile/desktop 模式: 在候选内再按移动性过滤
+  let pool = candidates
+  if (cfg.uaMode === 'mobile' || cfg.uaMode === 'desktop') {
+    const subset = candidates.filter((u) => isMobileUa(u) === (cfg.uaMode === 'mobile'))
+    pool = subset.length ? subset : candidates // 候选内无目标移动性时回退到候选全集
+  }
+  const ua = pool.length ? pool[Math.floor(Math.random() * pool.length)] : randomUa()
+  if (domain) {
+    if (domainUa.size >= DOMAIN_UA_CAP) domainUaTrim()
+    domainUa.set(domain, { ua, lastAccessed: Date.now() })
+  }
+  return ua
+}
+
 export async function checkBrowser(): Promise<boolean> {
   // 失败结果只缓存 60s: 防瞬时异常把裸 Playwright 降级路径永久判死; 成功结果仍永久缓存
   if (browserAvailable === true) return true
@@ -2083,7 +2113,10 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
     }
   }
 
-  const ua = pickUaFor(originHost(url), cfg)
+  // 59-A: ua 改 let —— 被拦截重试时换 UA 家族(pickUaFromDifferentFamily)需重新赋值,
+  // 让后续 retry 与浏览器升级链都用新 UA(原 const ua 在重试链内不变, 同家族 UA 反复
+  // 撞 WAF 的 UA 家族封锁无法脱困)
+  let ua = pickUaFor(originHost(url), cfg)
 
   // 通用 token 预取(bb-d): tokenUrl+tokenPattern 配置齐全时先取 token, 再按 tokenInjection
   // 注入('url'=URL 占位符替换/查询参数追加, 'header'=请求头); 未配置/预取失败原样直连
@@ -2165,6 +2198,8 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
       const gotNewCookieOk = cookieJar.count(domain) > cookiesBefore
       if ((gotNewCookieOk || isJsChallenge(html)) && cookieRetries < MAX_COOKIE_RETRIES) {
         cookieRetries++
+        // 59-A: 200+挑战壳重试时换 UA 家族 —— WAF 可能按 UA 家族封锁, 同家族 UA 换版本无效
+        ua = pickUaFromDifferentFamily(domain, ua, cfg)
         await new Promise((r) => setTimeout(r, 350))
         continue
       }
@@ -2183,6 +2218,8 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
         const gotNewCookie = cookieJar.count(domain) > cookiesBefore
         if ((gotNewCookie || isJsChallenge(bodyHtml)) && cookieRetries < MAX_COOKIE_RETRIES) {
           cookieRetries++
+          // 59-A: 403/412/429/503 Cookie 重试时换 UA 家族 —— 同家族 UA 反复撞 WAF 封锁无法脱困
+          ua = pickUaFromDifferentFamily(domain, ua, cfg)
           await new Promise((r) => setTimeout(r, 350))
           continue // 带刚种下的新 Cookie 重发
         }
@@ -2192,6 +2229,8 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
         if (lastStatus === 403 && cookieJar.count(domain) > 0 && cookieRetries < MAX_COOKIE_RETRIES) {
           cookieJar.clear(domain)
           cookieRetries++
+          // 59-A: 陈旧会话清罐重试同样换 UA 家族 —— 旧 Cookie 与旧 UA 绑定, 换 UA + 清罐 = 全新身份
+          ua = pickUaFromDifferentFamily(domain, ua, cfg)
           await new Promise((r) => setTimeout(r, 350))
           continue
         }
@@ -2205,6 +2244,8 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
         // 限流站点反复触发浏览器渲染开销大且无效; 429 是源站限流信号, 退避等待后重试同一 HTTP 链即可
         if (lastStatus === 429 && rateLimitRetries < MAX_RATE_LIMIT_RETRIES) {
           rateLimitRetries++
+          // 59-A: 429 退避重试换 UA 家族 —— 限流可能针对特定 UA 家族, 换家族给重试新指纹
+          ua = pickUaFromDifferentFamily(domain, ua, cfg)
           // Retry-After 头优先(服务端给多少歇多久); 缺失/非法/≤0 时用指数退避 1s/2s/4s/8s
           const raMs = typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? e.retryAfterMs : 0
           const delay = raMs > 0
