@@ -321,6 +321,20 @@ export class TaskRunner {
 
     switch (action) {
       case 'start': {
+        // 57-A: 僵尸运行态自愈 —— runtimes Map 无此任务条目(进程重启后新单例/HMR 重建/
+        // recoverOnBoot 异步未完成时用户立即点开始) 但 DB 仍标记 running/pending 时, 视为
+        // 旧实例遗留的孤儿状态。先把 DB 复位为 stopped 再走正常启动流程, 避免与"任务已在
+        // 运行中"分支相互矛盾(recoverOnBoot 只在进程首次加载跑一次, HMR 重建单例后
+        // __novelRecoveredAt 全局守卫不重跑, 此处兜底该窗口; pending 是 control route 在
+        // 终态→start 时写入的中间态, runtimes 无条目说明 runner 还没接管, 同样视作孤儿)。
+        // 注: rt 此处要么是 runtimes.get 的真实条目, 要么是 {running:false} 兜底空对象;
+        // !this.runtimes.has(taskId) 精确区分"Map 无条目"与"有条目但 running=false"(后者
+        // 是正常停止态, 无需复位 DB)
+        if (!rt.running && !this.runtimes.has(taskId) && (task.status === 'running' || task.status === 'pending')) {
+          await db.task.update({ where: { id: taskId }, data: { status: 'stopped' } }).catch(() => {})
+          task.status = 'stopped'
+          await this.log(taskId, 'warn', '检测到僵尸运行状态(进程重启/HMR 重建单例), 已复位为停止并重新启动').catch(() => {})
+        }
         if (rt.running) {
           if (rt.paused) {
             rt.paused = false
@@ -966,8 +980,10 @@ export class TaskRunner {
       select: { id: true, url: true, title: true, fetched: true, idx: true, volume: true },
       take: 5000,
     })
-    const existUrlMap = new Map(existChapters.filter((c) => c.url).map((c) => [c.url, c]))
-    const existTitleMap = new Map(existChapters.map((c) => [c.title, c]))
+    // 57-A: 显式标注 Map 值类型 —— 原 `new Map(arr.map(c => [k, c]))` 推断为 Map<string, {}>,
+    // 后续 .get() 返回 {} | undefined, 访问 .idx/.id/.volume 报 TS2339(6 处预存错误)
+    const existUrlMap = new Map<string, typeof existChapters[number]>(existChapters.filter((c) => c.url).map((c) => [c.url, c] as const))
+    const existTitleMap = new Map<string, typeof existChapters[number]>(existChapters.map((c) => [c.title, c] as const))
 
     // 修复(高危): 章节表有 @@unique([bookId, idx]) —— 源站中途插入新章时, 新章最终 idx 会与
     // 尚未移位的旧章冲突, 原 create 直接抛错导致整本书采集失败。改为三阶段重排:
@@ -1030,18 +1046,49 @@ export class TaskRunner {
         await db.chapter.update({ where: { id: c.id }, data: { idx: tailIdx } }).catch(() => {})
       }
     }
-    // 阶段C: 新章按最终 idx 建行; 单章建行失败只计错误, 不再拖垮整本书
+    // 阶段C: 新章批量建行(57-A 效率优化) —— 原 for 循环逐章 create, 800 章书 = 800 次
+    // DB roundtrip(SQLite 单写串行下显著拖慢启动阶段)。改为 createMany 一次性插入 +
+    // findMany 按 url 取回 ID 填充 idMap(createMany 不返回 ID, url 有 @@index([bookId, url])
+    // 查回高效)。skipDuplicates:true 兜底阶段A/B 重排中途被杀等边缘残留导致的 idx 撞车
+    // (INSERT OR IGNORE 语义, 撞车行跳过, 后续 findMany 仍能按 url 取回既有行 ID); 批量
+    // 失败(真 DB 故障)降级回原逐章 create 兜底, 行为与原实现完全一致。
     const idMap = new Map<string, string>()
-    for (const q of creates) {
+    if (creates.length > 0) {
       try {
-        const created = await db.chapter.create({
-          data: { bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume, storage: taskCfg.storageMode, fetched: false },
+        await db.chapter.createMany({
+          data: creates.map((q) => ({
+            bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume,
+            storage: taskCfg.storageMode, fetched: false,
+          })),
+          skipDuplicates: true,
         })
-        idMap.set(q.url, created.id)
-        stats.chaptersCreated++
+        stats.chaptersCreated += creates.length
+        // 按 url 取回全部新章 ID(含 skipDuplicates 跳过的撞车行既有 ID), 填充 idMap
+        const urls = creates.map((q) => q.url).filter(Boolean)
+        if (urls.length > 0) {
+          const created = await db.chapter.findMany({
+            where: { bookId, url: { in: urls } },
+            select: { id: true, url: true },
+          })
+          for (const c of created) {
+            if (c.url) idMap.set(c.url, c.id)
+          }
+        }
       } catch (e: any) {
-        stats.errors++
-        await this.log(taskId, 'error', `章节记录创建失败 ${q.title}: ${e?.message?.slice(0, 80)}`)
+        // 降级: 逐章 create 兜底(真 DB 故障/Prisma 版本不兼容 createMany 等边缘场景)
+        await this.log(taskId, 'warn', `批量建章失败, 降级逐章创建: ${e?.message?.slice(0, 80)}`)
+        for (const q of creates) {
+          try {
+            const created = await db.chapter.create({
+              data: { bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume, storage: taskCfg.storageMode, fetched: false },
+            })
+            idMap.set(q.url, created.id)
+            stats.chaptersCreated++
+          } catch (e2: any) {
+            stats.errors++
+            await this.log(taskId, 'error', `章节记录创建失败 ${q.title}: ${e2?.message?.slice(0, 80)}`)
+          }
+        }
       }
     }
     // 已存在但未fetched的旧章节也进队列(挪过尾部位的用新序号, 保证txt文件名与DB一致)
@@ -1082,6 +1129,11 @@ export class TaskRunner {
     // 达阈值即中止本书后续请求: 防止站点改版/被反爬拦截时引擎无休止硬敲(烧站点+烧出口IP),
     // 同时把任务推向 error 终态(autoRefresh 任务会按计划自动重试, 站点恢复后自愈)
     let consecutiveErrs = 0
+    // 57-A: 批次计数器 —— 每 5 批打一次批次日志(原每批一条, 800 章@threads=3 = 267 条日志
+    // 在 taskLog 表里既是噪音又摊薄 5-A 的 50 条摊销 trim 检查); 线程/间隔变化时立即打一条
+    let batchSeq = 0
+    let lastLoggedThread = -1
+    let lastLoggedInterval = -1
     while (queue.length > 0) {
       if (rt.stopped || rt.epoch !== myEpoch) break
       while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
@@ -1110,10 +1162,24 @@ export class TaskRunner {
           interval = randInt(clampMin(live.intervalMin, live.intervalMax), live.intervalMax)
         }
       } catch { /* 读取失败沿用书首快照 */ }
-      const batch = queue.splice(0, threads)
+      // 57-A 效率优化: 批次深度 threads×4 预取 —— gateFetch 的 acquireHostGate(limit=threads,
+      // minGapMs=interval) 是真实限速闸门, 批次内多章排队等 acquire 即可; 取 4 倍深度填满
+      // hostGate 等待队列, 杜绝"批次内 3 章跑完→Promise.all resolve→下一批 splice 重组"的
+      // 毫秒级空转。守 HOST_GATE_WAIT_TIMEOUT_MS=30s: 第 N 章排队等待 ~(N-1)*minGapMs,
+      // 12 章@1s 间隔 ≈ 11s 安全; 间隔 2s 时 4 倍=12 章 ≈ 22s 仍安全, 间隔 3s+ 时自动收回到
+      // threads(不放大)避免触 30s 超时。原行为(批次=threads)在 minGapMs 已限速前提下吞吐不变,
+      // 此优化纯粹消除批次间空闲间隙 + 减少 while 循环迭代次数(267 次→67 次)降低调度开销
+      const batchSize = interval >= 3000 ? threads : Math.max(threads, threads * 4)
+      const batch = queue.splice(0, batchSize)
       progress.lastThread = threads
       progress.lastInterval = interval
-      await this.log(taskId, 'info', `⚙ 线程批次: ${threads} 线程 × ${batch.length} 章`)
+      batchSeq++
+      // 57-A: 批次日志降频 —— 每 5 批或线程/间隔变化时打一条, 避免大书采集时刷屏
+      if (batchSeq === 1 || batchSeq % 5 === 0 || threads !== lastLoggedThread || interval !== lastLoggedInterval) {
+        await this.log(taskId, 'info', `⚙ 线程批次 #${batchSeq}: ${threads} 线程 × ${batch.length} 章 (累计已采${done}/${progress.contentTotal})`)
+        lastLoggedThread = threads
+        lastLoggedInterval = interval
+      }
 
       await Promise.all(
         batch.map(async (q) => {
@@ -1250,7 +1316,12 @@ export class TaskRunner {
         ;(cbErr as any).isCircuitBreak = true
         throw cbErr
       }
-      await sleepGap(interval, rt, myEpoch)
+      // 57-A: 移除批次间 sleepGap(interval) —— gateFetch 的 acquireHostGate 已通过
+      // minGapMs=interval 限速(同 host 相邻准入最小间隔), 批次间再 sleepGap 等于双重
+      // 节流, 800 章@1000ms 间隔实测耗时翻倍(批次背靠背衔接后吞吐贴近 1/minGapMs 理论上限)。
+      // 节奏完全由 minGapMs 把控(用户配 intervalMin/Max 即限速语义, 不变); 暂停/停止/换代
+      // 检查点仍在 while 循环头部每批复查(批次深度 threads×4, 单批耗时 ≤12s 可接受)。
+      // 注: 列表页/书籍页之间的 sleepGap 保留 —— 那些是单次请求间的礼貌间隔, 无 gateFetch 限速。
     }
     // 收尾保存: 原先仅靠 done===contentTotal 触发, contentTotal 因队列追加/失败章偏低时进度会停在旧值
     // jj-d: epoch 漂移(被新一轮 start 取代)时跳过 —— 进度权归新循环, 旧循环的过期对象不得回滚其刚写进度

@@ -2137,9 +2137,17 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
   // 追加用尽仍失败才 break 升级。429/503 仍走原退避重试路径。
   const baseAttempts = (cfg.retries ?? 0) + 1
   const MAX_COOKIE_RETRIES = 2
+  // 57-A: 429 专用指数退避计数器 —— 不受 cfg.retries 约束(默认 retries=0 时原 ff-b④ 的
+  // `attempt < baseAttempts + cookieRetries` 条件天然不满足, 429 直接 break 升级浏览器,
+  // 限流站点反复触发浏览器渲染开销大且无效)。429 是源站限流信号, 退避等待后重试同一 HTTP
+  // 链即可; 上限 4 次(1s+2s+4s+8s=15s 总等待), 用尽再 break 升级。Retry-After 头优先
+  // (服务端给多少歇多久, 钳 8s 防单请求过长占 hostGate 槽位; hostgate 侧另有 30s 全局冷却
+  // 兜底, 此处是单请求级补充, 覆盖 rules/test 测试路由直连等不经 gateFetch 的场景)。
+  const MAX_RATE_LIMIT_RETRIES = 4
   let cookieRetries = 0
+  let rateLimitRetries = 0
   let attempt = 0
-  while (attempt < baseAttempts + cookieRetries) {
+  while (attempt < baseAttempts + cookieRetries + rateLimitRetries) {
     attempt++
     const cookiesBefore = cookieJar.count(domain)
     try {
@@ -2188,14 +2196,28 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
           continue
         }
         // ff-b④: 429/瞬时 5xx(500/502/504) 且重试额度未用尽 → 指数退避重试 HTTP 级
-        // (1.5s×2^n 封顶 8s; 瞬时故障升级浏览器收益低)。retries=0(默认)时 baseAttempts=1
-        // 额度天然耗尽 → 行为与原先完全一致(break 升级), 仅显式配 retries≥1 的规则享受退避。
+        // (1s×2^n 封顶 8s; 瞬时故障升级浏览器收益低)。retries=0(默认)时 baseAttempts=1
+        // 额度天然耗尽 → 5xx 行为与原先完全一致(break 升级), 仅显式配 retries≥1 的规则享受 5xx 退避。
         // 503 不参与(常为 CF 挑战壳, 保留升级浏览器语义); 超时不在此路径(isFetchTimeout 另行喂 hostGate)
+        // 57-A: 429 拆出独立重试链 —— 不受 cfg.retries 约束, 默认 retries=0 时也享受 4 次指数退避
+        // (1s/2s/4s/8s), Retry-After 头优先(钳 8s 防过长占 hostGate 槽位)。原 429 与 5xx 共用
+        // `attempt < baseAttempts + cookieRetries` 条件导致默认配置下 429 零重试直接升级浏览器,
+        // 限流站点反复触发浏览器渲染开销大且无效; 429 是源站限流信号, 退避等待后重试同一 HTTP 链即可
+        if (lastStatus === 429 && rateLimitRetries < MAX_RATE_LIMIT_RETRIES) {
+          rateLimitRetries++
+          // Retry-After 头优先(服务端给多少歇多久); 缺失/非法/≤0 时用指数退避 1s/2s/4s/8s
+          const raMs = typeof e?.retryAfterMs === 'number' && e.retryAfterMs > 0 ? e.retryAfterMs : 0
+          const delay = raMs > 0
+            ? Math.min(raMs, 8000)
+            : Math.min(1000 * Math.pow(2, rateLimitRetries - 1), 8000)
+          await new Promise((r) => setTimeout(r, delay))
+          continue
+        }
         if (
-          (lastStatus === 429 || lastStatus === 500 || lastStatus === 502 || lastStatus === 504) &&
-          attempt < baseAttempts + cookieRetries
+          (lastStatus === 500 || lastStatus === 502 || lastStatus === 504) &&
+          attempt < baseAttempts + cookieRetries + rateLimitRetries
         ) {
-          const delay = Math.min(1500 * Math.pow(2, attempt - 1), 8000)
+          const delay = Math.min(1000 * Math.pow(2, attempt - 1), 8000)
           await new Promise((r) => setTimeout(r, delay))
           continue
         }
