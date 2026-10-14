@@ -367,6 +367,33 @@ export const THEMES: ThemeDef[] = [
     },
     preview: ['#ffffff', '#0d9488', '#f59e0b'],
   },
+  {
+    id: 'washai',
+    name: '书海阁',
+    desc: '仿 book.washai.net·浅色绿调·网格书架·焦点推荐·典书版阅读',
+    layout: 'grid',
+    dark: false,
+    read: {
+      layout: 'classic', measure: 720, lineHeight: 1.6, fontBase: 15,
+      indent: true, justify: false, toolbar: 'inline', texture: 'none', chapterDeco: 'none',
+    },
+    vars: {
+      bg: '#edf1ef',
+      surface: '#ffffff',
+      surfaceAlt: '#f5f7f6',
+      text: '#11161c',
+      textMuted: '#666666',
+      primary: '#2f9f6d',
+      primaryText: '#ffffff',
+      accent: '#67ca9b',
+      border: '#dfe7e3',
+      radius: '4px',
+      fontFamily: '"PingFang SC","Microsoft YaHei","Helvetica Neue",sans-serif',
+      cardShadow: '0 1px 3px rgba(0,0,0,0.06)',
+      headerStyle: 'solid',
+    },
+    preview: ['#edf1ef', '#2f9f6d', '#67ca9b'],
+  },
 ]
 
 export function getTheme(id: string | null | undefined): ThemeDef {
