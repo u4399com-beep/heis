@@ -8,9 +8,37 @@
 import iconv from 'iconv-lite'
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import * as zlib from 'node:zlib'
 import { type FetchConfig, DEFAULT_FETCH_CONFIG, isValidMirrorHost } from './types'
 import { applyProxyToConfig } from '@/lib/proxy-config'
 import { obscuraFetch, checkObscuraAvailable, clickSelectorAnywhere, buildIdentityInitScript, applyUaCdpOverride, randomFingerprint } from './obscura'
+
+// ---------- 61: HTTP 连接复用 (keep-alive 池调优) ----------
+// 场景: 章节采集批量请求同一 host, undici 默认 Agent 的 keepAliveTimeout=4s 在
+// minGapMs≥2s 的限速下频繁超时关闭连接, 每章重建 TLS 握手(100-300ms/次)——
+// 800 章额外 80-240s 纯握手开销。设全局 undici Agent: keepAliveTimeout=30s
+// 覆盖典型批次窗口(12 章×2s=24s), connections=128/origin 满足高并发采集。
+// Bun 运行时自带连接池(无 undici 模块), 跳过; undici 不可用时静默回退默认 Agent。
+;(async () => {
+  try {
+    if (typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined') return
+    const undici = await import('undici')
+    if (typeof undici.setGlobalDispatcher !== 'function' || typeof undici.Agent !== 'function') return
+    const agent = new undici.Agent({
+      keepAliveTimeout: 30_000,
+      keepAliveMaxTimeout: 60_000,
+      connections: 128,
+    })
+    undici.setGlobalDispatcher(agent)
+  } catch { /* undici 不可用(极旧 node/裁剪运行时): 静默回退默认 Agent */ }
+})()
+
+/** 61: 运行时 zstd 解压能力检测 —— Node 22+ 有 zlib.zstdDecompressSync, Bun 原生支持。
+ *  无 zstd 能力的运行时不发 zstd(服务端响应 zstd 时 undici 无法解压 → 乱码), 退回 gzip/deflate/br。
+ *  与 curl 链(原生支持 zstd 解压)解耦: native 链按运行时能力发, curl 链始终发 zstd */
+const RUNTIME_SUPPORTS_ZSTD: boolean = typeof (zlib as { zstdDecompressSync?: unknown }).zstdDecompressSync === 'function'
+  || typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined'
+const ACCEPT_ENCODING_NATIVE = RUNTIME_SUPPORTS_ZSTD ? 'gzip, deflate, br, zstd' : 'gzip, deflate, br'
 
 // ---------- UA 池 ----------
 // C.3(y-a重放): Chrome 系版本升级至当前稳定段 137~140(原池 118~131 过旧, 属明显
@@ -204,6 +232,11 @@ export function fingerprintHeadersFor(ua: string, referer: string, targetUrl: st
       headers['sec-ch-ua-mobile'] = isMobileUa(ua) ? '?1' : '?0'
       headers['sec-ch-ua-platform'] = `"${uaPlatformHint(ua)}"`
     }
+    // 61: Priority 头(RFC 9218, Chrome 101+ 文档导航必发) —— `u=0`=urgent, `i`=incremental。
+    // 真实 Chrome 在点击链接的文档导航中发 `Priority: u=0, i`; 爬虫缺此头在支持 HTTP/2+
+    // 优先级调度的 WAF(如 Cloudflare)侧是可识别指纹。仅 Chromium 系注入(Firefox/Safari
+    // 不发 Priority), 与 sec-ch-ua 同族口径
+    headers['Priority'] = 'u=0, i'
   }
   return headers
 }
@@ -974,6 +1007,10 @@ function buildHeaders(url: string, cfg: FetchConfig, ua: string, opts?: { finger
     'User-Agent': ua,
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
     'Accept-Language': acceptLanguageForUa(ua),
+    // 61: 显式 Accept-Encoding —— undici/Bun 默认发 gzip,deflate,br 但不透明; 显式设置后
+    // native 链与 curl 链指纹一致(curl 链在 fetchViaCurl 内发同样的值)。zstd 按运行时
+    // 解压能力决定(Node 22+/Bun 发 zstd, 旧 Node 不发防乱码)。cfg.headers 可覆盖
+    'Accept-Encoding': ACCEPT_ENCODING_NATIVE,
   }
   // 27-A: opts.referer 显式覆盖(用于重定向链); 优先级 chainReferer > opts.referer > origin
   const chainReferer = cfg.refererChain && cfg.refererUrl ? cfg.refererUrl : ''

@@ -759,31 +759,12 @@ export class TaskRunner {
       await this.log(taskId, 'info', `智能完结初判: ${det.status}(${det.reason})`)
     }
 
-    // ---------- 2. 封面下载 → webp ----------
-    // ab-b 注(设计如此): 封面 fetchBinary 直连外部 CDN(封面常不在目标站域), 不经 gateFetch
-    // 同站闸门、不传 minGapMs —— 与列表/书籍/目录/章节的"目标站"口径刻意区分
-    // P1 反反爬(26-C #10): 透传规则 fetchConfig.proxyUrl 给 fetchBinary —— 经 buildFetch
-    // 展开 rule.fetch 含 proxyUrl(27-A 已让 fetchBinary 经 pickProxyFor 支持代理), 封面
-    // 走代理出口 IP 与采集主链路一致, 避免"HTML 经代理 IP + 封面经真实 IP"被站点侧
-    // IP 关联指纹识别为同一 bot 会话。fetchOverride 优先级最高(任务级代理覆盖规则级)
-    let coverPath = ''
-    if (parsed.cover) {
-      try {
-        const bin = await fetchBinary(parsed.cover, { ...buildFetch(rule, fetchOverride), engine: 'http' })
-        if (bin) {
-          const saved = await saveCoverWebp(bin.buf, `book_${Date.now()}_${Math.floor(Math.random() * 9999)}`)
-          if (saved) {
-            coverPath = saved
-            stats.coversSaved++
-            await this.log(taskId, 'success', `封面已转存webp: ${saved}`)
-          }
-        }
-      } catch (e: any) {
-        await this.log(taskId, 'warn', `封面下载失败: ${e?.message?.slice(0, 80)}`)
-      }
-    }
-
-    // ---------- 3. 建库/更新书籍 ----------
+    // ---------- 2. 建库/更新书籍 (先入库, 封面后台下载) ----------
+    // 61: 封面下载改为 fire-and-forget —— 原实现 await 封面下载完成后才建库/进 TOC/采章节,
+    // 封面 CDN 慢(1-3s/本)时多本任务的关键路径被串行阻塞; 封面非关键数据(书名/目录/正文
+    // 不依赖它), 改为先入库(cover 留空/清空), 后台异步下载完成后回填 book.cover。
+    // ab-b 注(设计如此, 保留): 封面 fetchBinary 直连外部 CDN(封面常不在目标站域), 不经
+    // gateFetch 同站闸门、不传 minGapMs; 透传 proxyUrl 与采集主链路出口 IP 一致(反 IP 关联指纹)
     const existing = await db.book.findFirst({ where: { OR: [{ sourceUrl: bookUrl }, { name: bookName, author }] } })
     let bookId: string
     const bookData = {
@@ -799,14 +780,13 @@ export class TaskRunner {
     }
     if (existing) {
       if (taskCfg.recrawlMode === 'full') {
-        // 完全覆盖: 删除旧章节(及txt文件), 重置封面
+        // 完全覆盖: 删除旧章节(及txt文件), 重置封面(后台下载完成后回填新封面)
         await db.chapter.deleteMany({ where: { bookId: existing.id } })
         if (existing.storageMode === 'txt') await deleteBookTxt(existing.id)
-        await db.book.update({ where: { id: existing.id }, data: { ...bookData, cover: coverPath, wordCount: 0, latestChapter: '' } })
+        await db.book.update({ where: { id: existing.id }, data: { ...bookData, cover: '', wordCount: 0, latestChapter: '' } })
         await this.log(taskId, 'warn', `完全覆盖重采集: 清除《${existing.name}》旧数据`)
       } else {
-        const upd: any = { ...bookData }
-        if (coverPath) upd.cover = coverPath
+        const upd: { name: string; author: string; categoryId: string | null; intro: string; status?: 'completed' | 'ongoing' | 'unknown'; sourceUrl: string; sourceRuleId: string; storageMode: string; collectedAt: Date } = { ...bookData }
         if (detectedStatus !== 'unknown') {
           upd.status = detectedStatus
         } else {
@@ -817,16 +797,25 @@ export class TaskRunner {
           // 保留库中原值(完全覆盖路径不动: 全量重建本就重置一切, 且目录采完后终判仍可回填)
           delete upd.status
         }
+        // 61: 封面 fire-and-forget —— 增量路径不在此处写 cover 字段(保留库中原值),
+        // 后台下载成功后单独 update cover; 下载失败时保留原封面(优于原实现下载失败清空)
         await db.book.update({ where: { id: existing.id }, data: upd })
       }
       stats.booksUpdated++
       bookId = existing.id
       await this.log(taskId, 'info', `更新书籍: 《${bookName}》(${bookUrl})`)
     } else {
-      const nb = await db.book.create({ data: { ...bookData, cover: coverPath } })
+      const nb = await db.book.create({ data: { ...bookData, cover: '' } })
       stats.booksCreated++
       bookId = nb.id
       await this.log(taskId, 'success', `新建书籍: 《${bookName}》`)
+    }
+
+    // 61: 封面后台下载(fire-and-forget) —— 不阻塞 TOC/章节采集关键路径。
+    // 下载 + 转 webp + 回填 book.cover 全部异步; 失败静默(cover 非关键, 下载失败保留原封面/空封面)。
+    // 不经 gateFetch(封面 CDN 非目标站域), 透传 proxyUrl 与采集主链路出口 IP 一致
+    if (parsed.cover) {
+      this.downloadCoverInBackground(taskId, bookId, parsed.cover, rule, fetchOverride, stats, rt, myEpoch).catch(() => {})
     }
 
     // ---------- 4. 目录页(预留分页 + 乱序重排 + 去重) ----------
@@ -1165,7 +1154,7 @@ export class TaskRunner {
 
       // 在线调参即时生效: 每批次实时读任务行(原来用书首快照, 大部头中途调线程/间隔要等下一本书才生效)
       let threads = nextThreads()
-      let interval = nextInterval()
+      let baseInterval = nextInterval()
       try {
         const live = await db.task.findUnique({
           where: { id: taskId },
@@ -1183,9 +1172,18 @@ export class TaskRunner {
             continue
           }
           threads = randInt(clampMin(live.threadMin, live.threadMax), live.threadMax)
-          interval = randInt(clampMin(live.intervalMin, live.intervalMax), live.intervalMax)
+          baseInterval = randInt(clampMin(live.intervalMin, live.intervalMax), live.intervalMax)
         }
       } catch { /* 读取失败沿用书首快照 */ }
+      // 61: 自适应退避(反反爬) —— 连续章节失败时自动放大 minGapMs, 防止硬敲被限流/被拦
+      // 站点触发 IP 封禁。连续失败 <3 不退避(正常抖动); ≥3 开始退避, 每多 2 次翻一档,
+      // 上限 8x(1000ms→8000ms)。任意成功章在批末重置 consecutiveErrs=0(下方既有逻辑),
+      // 退避自然衰减。退避只影响 minGapMs(同 host 准入间隔)与 batchSize/hostGate 队列深度,
+      // 不改用户配置的 intervalMin/Max(在线调参语义不变, DB 值不被覆盖)。
+      const backoffMultiplier = consecutiveErrs >= 3
+        ? Math.min(8, Math.pow(2, Math.floor((consecutiveErrs - 3) / 2) + 1))
+        : 1
+      const interval = Math.round(baseInterval * backoffMultiplier)
       // 57-A 效率优化: 批次深度 threads×4 预取 —— gateFetch 的 acquireHostGate(limit=threads,
       // minGapMs=interval) 是真实限速闸门, 批次内多章排队等 acquire 即可; 取 4 倍深度填满
       // hostGate 等待队列, 杜绝"批次内 3 章跑完→Promise.all resolve→下一批 splice 重组"的
@@ -1199,8 +1197,10 @@ export class TaskRunner {
       progress.lastInterval = interval
       batchSeq++
       // 57-A: 批次日志降频 —— 每 5 批或线程/间隔变化时打一条, 避免大书采集时刷屏
-      if (batchSeq === 1 || batchSeq % 5 === 0 || threads !== lastLoggedThread || interval !== lastLoggedInterval) {
-        await this.log(taskId, 'info', `⚙ 线程批次 #${batchSeq}: ${threads} 线程 × ${batch.length} 章 (累计已采${done}/${progress.contentTotal})`)
+      // 61: 退避生效时(backoffMultiplier>1)也立即打一条, 让用户感知自适应降速
+      if (batchSeq === 1 || batchSeq % 5 === 0 || threads !== lastLoggedThread || interval !== lastLoggedInterval || backoffMultiplier > 1) {
+        const backoffNote = backoffMultiplier > 1 ? ` ⚠自适应退避${backoffMultiplier}x(连续${consecutiveErrs}章失败)` : ''
+        await this.log(taskId, 'info', `⚙ 线程批次 #${batchSeq}: ${threads} 线程 × ${batch.length} 章 (累计已采${done}/${progress.contentTotal})${backoffNote}`)
         lastLoggedThread = threads
         lastLoggedInterval = interval
       }
@@ -1460,6 +1460,45 @@ export class TaskRunner {
     } catch (e: any) {
       if (e?.code === 'P2025') return
       console.warn(`[runner] saveProgress 落库失败(task:${taskId}): ${String(e?.message || e).slice(0, 140)}`)
+    }
+  }
+
+  /** 61: 封面后台下载(fire-and-forget) —— 不阻塞 TOC/章节采集关键路径。
+   *  由 crawlOneBook 在书籍入库后启动, 全程异步: 下载封面 → 转 webp → 回填 book.cover。
+   *  失败静默(cover 非关键数据, 下载失败保留原封面/空封面); epoch 漂移时停止后写入(旧轮
+   *  不再拥有任务, 但封面回填无害 — bookId 仍有效, P2025 兜底书被删场景)。
+   *  ab-b 注(保留): 封面 fetchBinary 直连外部 CDN, 不经 gateFetch 同站闸门; 透传 proxyUrl
+   *  与采集主链路出口 IP 一致(反 IP 关联指纹)。fetchOverride 优先级最高(任务级代理覆盖规则级) */
+  private async downloadCoverInBackground(
+    taskId: string,
+    bookId: string,
+    coverUrl: string,
+    rule: RuleConfig,
+    fetchOverride: Partial<FetchConfig>,
+    stats: TaskStats,
+    rt: TaskRuntime,
+    myEpoch: number,
+  ): Promise<void> {
+    try {
+      const bin = await fetchBinary(coverUrl, { ...buildFetch(rule, fetchOverride), engine: 'http' })
+      if (!bin) return
+      const saved = await saveCoverWebp(bin.buf, `book_${Date.now()}_${Math.floor(Math.random() * 9999)}`)
+      if (!saved) return
+      // 回填 cover: P2025(书被并发删除)静默跳过; 其余 DB 故障也静默(cover 非关键)
+      await db.book.update({ where: { id: bookId }, data: { cover: saved } }).catch((e: any) => {
+        if (e?.code === 'P2025') return
+        // 非删除型故障: 记 warn 但不抛(fire-and-forget 调用方 .catch 兜底)
+        console.warn(`[runner] 封面回填失败(book:${bookId}): ${String(e?.message || e).slice(0, 120)}`)
+      })
+      stats.coversSaved++
+      // epoch 漂移/停止后仍记日志(bookId 封面已回填, 日志供管理员排查; log 自身 P2025 兜底)
+      await this.log(taskId, 'success', `封面已转存webp(后台): ${saved}`)
+    } catch (e: any) {
+      // 下载/转换失败: 静默 warn(不抛, fire-and-forget 调用方 .catch 兜底; cover 缺失不影响采集)
+      // epoch 漂移后旧轮仍可能走到此分支 — 日志写"旧轮"无意义, 但 log 表自身不区分轮次, 可接受
+      if (rt.epoch === myEpoch) {
+        await this.log(taskId, 'warn', `封面下载失败: ${e?.message?.slice(0, 80)}`).catch(() => {})
+      }
     }
   }
 }
