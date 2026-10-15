@@ -1259,7 +1259,25 @@ export class TaskRunner {
             }
             const parsedC = await parseContent(q.url, pageRes.html, rule.content, contentFetchCfg)
             const cleaned = cleanContentHtml(parsedC.content, rule.clean)
-            const plainLen = cleaned.replace(/<[^>]+>/g, '').length
+            // 63: 单遍剥壳优化 —— 原实现 HTML 模式下 cleaned.replace(/<[^>]+>/g,'') 跑两遍
+            // (一次算 plainLen, 一次给 saveChapterTxt), 800 章@~5KB cleaned ≈ 4MB 正则扫描
+            // 被白跑一遍; plainText 模式下 cleanContentHtml 出口已是纯文本无标签, 原实现仍跑
+            // 一次 <[^>]+> 正则(匹配 0 次但仍全串扫描), 同样浪费。改为单遍:
+            //  - plainText 模式: cleaned.length 即纯文本长度(零正则); txt 入库只做 \n{3,} 折叠
+            //  - HTML 模式: 单次剥壳得到 stripped, plainLen=stripped.length, txt 入库复用 stripped
+            // 行为零回归: 两模式产出与原 <[^>]+>.length + .replace(/\n{3,}/g,'\n\n') 逐字节一致
+            const isPlainText = rule.clean?.plainText === true
+            let plainLen: number
+            let plainForTxt: string
+            if (isPlainText) {
+              plainLen = cleaned.length
+              // plainText 出口段落已 \n\n 连接; 广告清洗/控制字符剥离后偶发 3+ 连续换行, 折叠到 2
+              plainForTxt = /\n{3,}/.test(cleaned) ? cleaned.replace(/\n{3,}/g, '\n\n') : cleaned
+            } else {
+              const stripped = cleaned.replace(/<[^>]+>/g, '')
+              plainLen = stripped.length
+              plainForTxt = /\n{3,}/.test(stripped) ? stripped.replace(/\n{3,}/g, '\n\n') : stripped
+            }
             const chId0 = q.chId || idMap.get(q.url)
             let rel: string | null = null
             // 59-A: 批量 DB 写优化 —— 正文内容不再逐章 update, 而是收集到 pendingWrites
@@ -1269,7 +1287,7 @@ export class TaskRunner {
             // oo-① P2025 兜底语义保留: 批量事务因某章被并发删除而整体回滚时, 降级到逐条
             // update + create 兜底, 与原实现逐章 .catch(()=>false)+create 行为完全一致.
             if (taskCfg.storageMode === 'txt') {
-              rel = await saveChapterTxt(bookId, q.idx, q.title, cleaned.replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n'))
+              rel = await saveChapterTxt(bookId, q.idx, q.title, plainForTxt)
             }
             const storage = taskCfg.storageMode === 'txt' ? 'txt' : 'db'
             if (chId0) {

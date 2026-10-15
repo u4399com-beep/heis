@@ -855,11 +855,21 @@ export async function parseContent(
   const maxPages = pageRule.pagination?.enabled ? (pageRule.pagination.maxPages || 10) : 1
   const visited = new Set<string>()
 
+  // 63: XPath 文档惰性构建 —— htmlToDoc 内部跑【第二次】 cheerio.load + XML 序列化
+  // + 15 条实体正则替换 + xmldom DOMParser 解析(单页 5-20ms), 仅在 extractField 命中
+  // xpath 分支时被消费。CSS/regex/json/const 类型的 contentRule 与 nextLink 全程不读 doc
+  // (extractField 的 xpath 分支顶部 `if (!doc) return ''` 已守 null 入参)。预判一次: 任一
+  // 可能消费 doc 的规则是 xpath 才构建; 否则传 null 跳过整条 htmlToDoc 链。800 章 CSS 站
+  // 节省 4-16s/本; xpath 站行为零回归(全量构建)。判定按 type 字段精确比对, 不假设默认值
+  const nextRuleForCheck = pageRule.pagination?.enabled ? pageRule.pagination.nextLink : undefined
+  const needsXPath = contentRule.type === 'xpath' || nextRuleForCheck?.type === 'xpath'
+
   for (let p = 1; p <= maxPages && url; p++) {
     if (visited.has(url)) break
     visited.add(url)
     const $ = cheerio.load(current)
-    const doc = getDoc(current)
+    // 63: 仅 xpath 规则才构建 xmldom 文档; 否则 null 跳过 cheerio.load+XML 序列化+xmldom 解析
+    const doc = needsXPath ? getDoc(current) : null
     // <base href> 生效时相对"下一页"按基址解析(bb-g 修复, 与 parseToc 同口径):
     // 原先直接按文档 URL 解析, 页面携带 base href 时翻页链错位成 404 → 静默断页丢正文
     const base = docBase($, url || firstUrl)

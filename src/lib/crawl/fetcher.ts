@@ -9,25 +9,116 @@ import iconv from 'iconv-lite'
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import * as zlib from 'node:zlib'
+import * as dns from 'node:dns'
 import { type FetchConfig, DEFAULT_FETCH_CONFIG, isValidMirrorHost } from './types'
 import { applyProxyToConfig } from '@/lib/proxy-config'
 import { obscuraFetch, checkObscuraAvailable, clickSelectorAnywhere, buildIdentityInitScript, applyUaCdpOverride, randomFingerprint } from './obscura'
 
-// ---------- 61: HTTP 连接复用 (keep-alive 池调优) ----------
+// ---------- 63: 进程内 DNS 缓存 (反反爬 + 性能) ----------
+// 场景: 章节采集批量请求同一 host, undici 默认 lookup = dns.lookup = getaddrinfo 系统调用。
+// OS resolver 虽缓存 A/AAAA 记录, 但每次 lookup 仍触发 syscall(5-50μs/次); keep-alive
+// 超时重连时反复查同一 host, 800 章@27 次重连(keepAliveMaxTimeout 60s 下 1600s/60s) ≈ 27
+// 次 syscall, 单本 ~1-2ms。更关键: 容器/虚拟网络 DNS resolver 对高频查询可能限速, 进程
+// 内缓存可避免被 resolver 侧限速。设计: Map<hostname, {address, family, expiresAt,
+// lastAccessed}>; TTL 60s(DNS 记录极少 60s 内变化); 容量 1000 host(LRU 按 lastAccessed
+// 淘汰最旧 20%, 与 domainUa/proxyHostPin 同款); 兼容 LookupOneOptions/LookupAllOptions;
+// 失败不缓存下次仍尝试。挂 globalThis 防 HMR 重建丢失缓存(与 hostGates/__novelT2S 同款)
+const DNS_CACHE_TTL_MS = 60_000
+const DNS_CACHE_MAX = 1000
+interface DnsCacheEntry {
+  address: string
+  family: number
+  expiresAt: number
+  lastAccessed: number
+}
+const globalForDns = globalThis as unknown as { __novelDnsCache_v1?: Map<string, DnsCacheEntry> }
+const dnsCache: Map<string, DnsCacheEntry> = globalForDns.__novelDnsCache_v1 || new Map()
+globalForDns.__novelDnsCache_v1 = dnsCache
+
+/** LRU 淘汰: 超容量时按 lastAccessed 升序淘汰最旧 20%(与 proxyHostPinTrim 同款做法) */
+function dnsCacheTrim(): void {
+  if (dnsCache.size <= DNS_CACHE_MAX) return
+  const evict = Math.max(1, Math.floor(DNS_CACHE_MAX * 0.2))
+  const sorted = Array.from(dnsCache.entries()).sort((a, b) => a[1].lastAccessed - b[1].lastAccessed)
+  for (let i = 0; i < evict && i < sorted.length; i++) dnsCache.delete(sorted[i][0])
+}
+
+/**
+ * 63: 进程内 DNS 缓存 lookup —— 兼容 Node net.LookupFunction 签名, 用于 undici Agent
+ * connect.lookup 选项。命中缓存直接回调(0 syscall); 未命中走 dns.lookup(all:true 内部
+ * 统一解析)并缓存首条结果。兼容 all:true(返回 LookupAddress[])与默认(返回 string+family)
+ * 两种调用形态。失败不缓存, 下次仍尝试真实解析。
+ */
+function cachedLookup(
+  hostname: string,
+  options: dns.LookupOptions,
+  callback: (err: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void,
+): void {
+  const now = Date.now()
+  const cached = dnsCache.get(hostname)
+  if (cached && cached.expiresAt > now) {
+    cached.lastAccessed = now
+    if (options?.all === true) {
+      callback(null, [{ address: cached.address, family: cached.family }])
+    } else {
+      callback(null, cached.address, cached.family)
+    }
+    return
+  }
+  // 始终用 all:true 内部解析, 统一回调形态; 再按调用方期望格式回写
+  dns.lookup(hostname, { ...options, all: true } as dns.LookupAllOptions, (err, addresses) => {
+    if (err) {
+      callback(err, '', 4)
+      return
+    }
+    if (addresses.length > 0) {
+      dnsCache.set(hostname, {
+        address: addresses[0].address,
+        family: addresses[0].family,
+        expiresAt: now + DNS_CACHE_TTL_MS,
+        lastAccessed: now,
+      })
+      dnsCacheTrim()
+    }
+    if (options?.all === true) {
+      callback(null, addresses)
+    } else {
+      callback(null, addresses[0]?.address || '', addresses[0]?.family || 4)
+    }
+  })
+}
+
+// ---------- 61: HTTP 连接复用 (keep-alive 池调优) + 63: DNS 缓存 + TLS 会话票 ----------
 // 场景: 章节采集批量请求同一 host, undici 默认 Agent 的 keepAliveTimeout=4s 在
 // minGapMs≥2s 的限速下频繁超时关闭连接, 每章重建 TLS 握手(100-300ms/次)——
 // 800 章额外 80-240s 纯握手开销。设全局 undici Agent: keepAliveTimeout=30s
 // 覆盖典型批次窗口(12 章×2s=24s), connections=128/origin 满足高并发采集。
+// 63 增强:
+//  - connect.lookup: 进程内 DNS 缓存(见上方 cachedLookup), 跳过 getaddrinfo syscall
+//  - connect.maxCachedSessions: TLS 会话票缓存上限(显式 100, 与 undici 默认对齐),
+//    keep-alive 超时后重连可复用 session ticket 跳过完整 TLS 握手(100-300ms→20-60ms);
+//    undici 内部已按 origin 维护会话缓存, 此处显式声明防未来 Node/undici 默认值漂移
 // Bun 运行时自带连接池(无 undici 模块), 跳过; undici 不可用时静默回退默认 Agent。
 ;(async () => {
   try {
     if (typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined') return
     const undici = await import('undici')
     if (typeof undici.setGlobalDispatcher !== 'function' || typeof undici.Agent !== 'function') return
+    // 63: connect 选项注入 DNS 缓存 lookup + TLS 会话票缓存上限
+    // 注: undici buildConnector.BuildOptions = (tls.ConnectionOptions|net.TcpNetConnectOpts|
+    // net.IpcNetConnectOpts) & { maxCachedSessions, ... }。IpcNetConnectOpts(Unix socket)不含
+    // lookup, 致 TS 上 Partial<BuildOptions> 的 lookup 键不可见; 但 undici buildConnector 实际
+    // 把 options 透传给 tls.connect/net.connect(两者均接受 lookup), 运行时完全安全。double-cast
+    // 绕过联合类型窄化, 注释固化设计意图
+    const connectOpts = {
+      lookup: cachedLookup,
+      maxCachedSessions: 100,
+    } as unknown as Partial<import('undici').buildConnector.BuildOptions>
     const agent = new undici.Agent({
       keepAliveTimeout: 30_000,
       keepAliveMaxTimeout: 60_000,
       connections: 128,
+      connect: connectOpts,
     })
     undici.setGlobalDispatcher(agent)
   } catch { /* undici 不可用(极旧 node/裁剪运行时): 静默回退默认 Agent */ }
