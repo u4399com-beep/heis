@@ -78,6 +78,19 @@ const CIRCUIT_ERROR_LIMIT = 20
  *  而非连败降额链; 403/验证码等其余特征维持既有降额链不变 */
 const RATE_LIMIT_HINT_RE = /429|rate[ _-]?limit|too many requests/i
 
+/** 66: 自适应加速(采集效率) —— 站点稳定时主动降低 minGapMs, 提升吞吐。
+ *  现有 61 退避链只在【失败】时把 interval 放大(backoffMultiplier>1), 站点健康时
+ *  interval 恒等于用户配的 baseInterval 不放松 —— 800 章@2000ms 配置 = 1600s 下限,
+ *  即便站点其实能扛 1000ms 节奏也不松手。本层补"加速"侧: 自连续无错章节累计到阈值
+ *  起逐档下调 effective interval(0.85→0.7→0.6 三档), 任意失败立即归零回原始节奏。
+ *  安全设计: ① 只在 consecutiveErrs=0 时累计(successCount>0 已隐含) ② 失败立即归零
+ *  与 61 退避链形成"慢加急退"对偶(站点抖动一秒即回基线) ③ 下限钳 500ms 防异常加速
+ *  ④ 不改 baseInterval(在线调参/DB 配置语义不变), 仅乘入 effective interval
+ *  ⑤ 不影响 batchSize 推导(基于 effective interval, 降到 <3000 时 4x 预取自动启用) */
+const SPEEDUP_SUCCESS_THRESHOLD = 50
+const SPEEDUP_FLOOR_MS = 500
+const SPEEDUP_MULTIPLIERS = [1.0, 0.85, 0.7, 0.6] as const
+
 // ---------- 智能调度 off-peak (Task 18-A) ----------
 // Task 13-A 在 TaskDialog 加了「仅夜间运行 (23:00-07:00)」UI 开关, 持久化到 task.fetchConfig
 // JSON 的 offPeak 布尔字段。runner 之前一直 TODO 未消费 —— 这里补上:
@@ -1137,6 +1150,12 @@ export class TaskRunner {
     // 达阈值即中止本书后续请求: 防止站点改版/被反爬拦截时引擎无休止硬敲(烧站点+烧出口IP),
     // 同时把任务推向 error 终态(autoRefresh 任务会按计划自动重试, 站点恢复后自愈)
     let consecutiveErrs = 0
+    // 66: 自适应加速状态 —— successSinceLastSpeedup 累计本档无错章节数, 达 SPEEDUP_SUCCESS_THRESHOLD
+    // 升一档(speedupLevel++); 任意章节失败立即 speedupLevel=0 + 计数清零(慢加急退)。
+    // 档位以 SPEEDUP_MULTIPLIERS 索引取倍率, 与 61 退避 backoffMultiplier 乘积共同决定 effective interval。
+    let successSinceLastSpeedup = 0
+    let speedupLevel = 0
+    let lastLoggedSpeedupLevel = 0
     // 57-A: 批次计数器 —— 每 5 批打一次批次日志(原每批一条, 800 章@threads=3 = 267 条日志
     // 在 taskLog 表里既是噪音又摊薄 5-A 的 50 条摊销 trim 检查); 线程/间隔变化时立即打一条
     let batchSeq = 0
@@ -1147,6 +1166,13 @@ export class TaskRunner {
     // 每批 while 循环迭代末尾清空, 生命周期严格与本批对齐.
     const pendingUpdates: PendingWrite[] = []
     const pendingCreates: Omit<PendingWrite, 'chId'>[] = []
+    // 66: 自适应加速归零辅助 —— 任意源站失败路径(isFetchTimeout/章节抓取异常/create 失败)
+    // 共用同一动作: speedupLevel=0 + successSinceLastSpeedup=0(慢加急退, 站点抖动一秒回基线)。
+    // AbortError/HostGateTimeout 路径不计源站失败, 不调用本函数(保持当前加速档)。
+    const resetAdaptiveSpeedup = (): void => {
+      speedupLevel = 0
+      successSinceLastSpeedup = 0
+    }
     while (queue.length > 0) {
       if (rt.stopped || rt.epoch !== myEpoch) break
       while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
@@ -1183,7 +1209,14 @@ export class TaskRunner {
       const backoffMultiplier = consecutiveErrs >= 3
         ? Math.min(8, Math.pow(2, Math.floor((consecutiveErrs - 3) / 2) + 1))
         : 1
-      const interval = Math.round(baseInterval * backoffMultiplier)
+      // 66: 自适应加速倍率(站点健康时主动降速) —— speedupLevel 取自 SUCCESS 链累计,
+      // 与 backoffMultiplier 乘积决定 effective interval。退避生效时(consecutiveErrs>0)
+      // speedupLevel 已被失败路径归零(下方 catch 内重置), 此处乘 1.0 不影响退避放大。
+      const speedupMultiplier = SPEEDUP_MULTIPLIERS[speedupLevel]
+      const interval = Math.max(
+        SPEEDUP_FLOOR_MS,
+        Math.round(baseInterval * backoffMultiplier * speedupMultiplier),
+      )
       // 57-A 效率优化: 批次深度 threads×4 预取 —— gateFetch 的 acquireHostGate(limit=threads,
       // minGapMs=interval) 是真实限速闸门, 批次内多章排队等 acquire 即可; 取 4 倍深度填满
       // hostGate 等待队列, 杜绝"批次内 3 章跑完→Promise.all resolve→下一批 splice 重组"的
@@ -1198,11 +1231,14 @@ export class TaskRunner {
       batchSeq++
       // 57-A: 批次日志降频 —— 每 5 批或线程/间隔变化时打一条, 避免大书采集时刷屏
       // 61: 退避生效时(backoffMultiplier>1)也立即打一条, 让用户感知自适应降速
-      if (batchSeq === 1 || batchSeq % 5 === 0 || threads !== lastLoggedThread || interval !== lastLoggedInterval || backoffMultiplier > 1) {
+      // 66: 加速档位变化时(speedupLevel !== lastLoggedSpeedupLevel)也立即打一条, 让用户感知自适应加速
+      if (batchSeq === 1 || batchSeq % 5 === 0 || threads !== lastLoggedThread || interval !== lastLoggedInterval || backoffMultiplier > 1 || speedupLevel !== lastLoggedSpeedupLevel) {
         const backoffNote = backoffMultiplier > 1 ? ` ⚠自适应退避${backoffMultiplier}x(连续${consecutiveErrs}章失败)` : ''
-        await this.log(taskId, 'info', `⚙ 线程批次 #${batchSeq}: ${threads} 线程 × ${batch.length} 章 (累计已采${done}/${progress.contentTotal})${backoffNote}`)
+        const speedupNote = speedupLevel > 0 ? ` ⚡自适应加速${speedupLevel}档(间隔×${SPEEDUP_MULTIPLIERS[speedupLevel]})` : ''
+        await this.log(taskId, 'info', `⚙ 线程批次 #${batchSeq}: ${threads} 线程 × ${batch.length} 章 (累计已采${done}/${progress.contentTotal})${backoffNote}${speedupNote}`)
         lastLoggedThread = threads
         lastLoggedInterval = interval
+        lastLoggedSpeedupLevel = speedupLevel
       }
 
       await Promise.all(
@@ -1302,17 +1338,23 @@ export class TaskRunner {
               // 章节保持 fetched=false, 增量重试照常优先; hostGate 连败已由 gateFetch 统一喂
               stats.errors++
               consecutiveErrs++
+              // 66: 源站超时是站点承压信号 → 自适应加速立即归零(慢加急退)
+              resetAdaptiveSpeedup()
               await this.log(taskId, 'error', `章节失败(源站超时) ${q.title.slice(0, 60)}: ${q.url.slice(0, 120)}`)
             } else if (e?.name === 'AbortError' || e?.code === 'ABORT_ERR') {
               // 修复(x-a): 停止/换代造成的中止不计章节失败(防停止时批量刷错误+errors虚高)
               // 章节保持 fetched=false, 下次增量照常优先重采
+              // 66: 中止是控制信号非源站故障, 不归零加速档(下次同等健康度可继续加速)
             } else if (e?.name === 'HostGateTimeout') {
               // bb-d: 同站并发闸门槽满等待超时 — hostGate 限流保护(引擎侧)而非源站故障,
               // 不计 errors/不计源站连续失败; 章节保持 fetched=false, 稍后增量重试可恢复
+              // 66: hostGate 槽满是引擎侧限流非源站故障, 不归零加速档
               await this.log(taskId, 'warn', `章节 ${q.title.slice(0, 60)} 同站并发闸门等待超时(host:${hostGateKeyOf(q.url) || '未知'}, 该站并发已达上限), 章节保持未采集; 稍后增量重试可恢复`)
             } else {
               stats.errors++
               consecutiveErrs++
+              // 66: 章节抓取异常(挑战壳/网络层错误等) → 自适应加速立即归零
+              resetAdaptiveSpeedup()
               await this.log(taskId, 'error', `章节失败 ${q.title}: ${e?.message?.slice(0, 100)}`)
             }
           }
@@ -1377,6 +1419,9 @@ export class TaskRunner {
             createFailures++
             stats.errors++
             consecutiveErrs++
+            // 66: create 失败属源站故障的下游表现(章抓到了但写库失败也可能是 P2025 书被删,
+            // 此场景书已不在, 加速档归零对下次重采无害; 真 DB 故障时也不应继续加速) → 归零
+            resetAdaptiveSpeedup()
             await this.log(taskId, 'error', `章节创建失败 ${w.q.title}: ${e?.message?.slice(0, 100)}`)
           }
         }
@@ -1388,11 +1433,24 @@ export class TaskRunner {
         progress.contentDone = done
         // 有成功章即重置连败计数(批内任意成功 = 站点部分可用, 不应触发熔断)
         if (successCount > 0) consecutiveErrs = 0
+        // 66: 自适应加速累计 —— 本批 successCount 个无错章节累入, 达阈值升一档。
+        // 升档时打 info 日志(站点稳定信号, 用户感知加速); 最高档位不再升(乘 0.6 已是地板)。
+        if (successCount > 0 && speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
+          successSinceLastSpeedup += successCount
+          while (successSinceLastSpeedup >= SPEEDUP_SUCCESS_THRESHOLD && speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
+            successSinceLastSpeedup -= SPEEDUP_SUCCESS_THRESHOLD
+            speedupLevel++
+            await this.log(taskId, 'info', `⚡ 自适应加速: 站点稳定, 采集间隔降至 ×${SPEEDUP_MULTIPLIERS[speedupLevel]} (档位 ${speedupLevel}/${SPEEDUP_MULTIPLIERS.length - 1})`)
+          }
+        }
         // 清空本批 buffer(下批复用)
         pendingUpdates.length = 0
         pendingCreates.length = 0
-        // 批末保存进度(替代原每 10 章 saveProgress, 粒度从 10 章→批次大小≈12 章, 接近)
-        if (done > 0 && (done >= progress.contentTotal || done % 10 === 0)) {
+        // 66: 批末保存进度改为 batchSeq % 5 === 0(原 done % 10 在不同 batchSize/失败率下
+        // 触发频率不稳定: batch=12 happy path ≈每 5 批, 失败率高时可能每批触发)。
+        // 改用 batchSeq 计数让频率确定 = 每 5 批一次, 平均每批 ~0.2 次 saveProgress(2 roundtrip),
+        // 800 章@12/批 = 67 批 = ~13 次 saveProgress = ~26 DB roundtrip(原 ~40+ roundtrip)
+        if (done > 0 && (done >= progress.contentTotal || batchSeq % 5 === 0)) {
           await this.saveProgress(taskId, progress, stats)
         }
       }

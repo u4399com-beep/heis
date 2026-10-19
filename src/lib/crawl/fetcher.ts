@@ -1077,6 +1077,34 @@ async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): 
   }
 }
 
+/** 66: 批内指纹多样化(反反爬) —— 同一批 12 章并发请求若 UA+Accept-Language+Priority
+ *  完全相同, 站点侧"同 IP 同 UA 同头组瞬时 N 请求"是清晰的批量采集指纹。本层在 UA 钉扎
+ *  不变(cookie 会话一致性所需, 同会话 UA 跳变是更明显的爬虫特征)前提下, 给每个
+ *  buildHeaders 调用注入 3 档次要指纹小幅度抖动:
+ *  - Accept-Language: 3 档 zh-CN 权重微调(q 值在真实浏览器口径内属正常配置差异)
+ *  - Priority(仅 Chromium 系): 3 档 u=0/u=1/u=2(真实 Chrome 文档导航 Priority 在
+ *    `u=0, i`/`u=1, i`/`u=2, i` 间随机, 恒发 `u=0, i` 反成指纹)
+ *  UA 不变(换 UA 会破坏 domainUa 钉扎语义); Accept-Language/Priority 抖动幅度小到不构成
+ *  "非浏览器"特征, 但足以打散"N 请求完全同头组"的批量指纹。
+ *  合并次序纪律保留: 仅在 cfg.headers 未显式配置 Accept-Language/Priority 时注入抖动
+ *  (规则自定义头永远最优先, 不被覆盖)。 */
+const FP_VARIANT_COUNT = 3
+const FP_ACCEPT_LANGUAGE_VARIANTS: readonly string[] = [
+  'zh-CN,zh;q=0.9,en;q=0.6',
+  'zh-CN,zh;q=0.8,en;q=0.5',
+  'zh-CN,zh;q=0.9,en;q=0.7',
+]
+const FP_PRIORITY_VARIANTS: readonly string[] = ['u=0, i', 'u=1, i', 'u=2, i']
+
+/** 66: 选取本次请求的指纹变体索引(0..FP_VARIANT_COUNT-1)。
+ *  Math.random per buildHeaders call —— 同一 fetchPage 的多个 buildHeaders 调用
+ *  (重定向逐跳/重试)各得独立变体, 多跳间变体可能不同; 这无伤大雅(逐跳指纹本就可
+ *  视作独立请求, 真实浏览器逐跳 Accept-Language 也会因用户切换 tab 而变), 收益是
+ *  天然打散批量请求的同头组指纹。 */
+function pickFingerprintVariant(): number {
+  return Math.floor(Math.random() * FP_VARIANT_COUNT)
+}
+
 /** 头组构造(HTTP 内容链专用; ff-b 增强①: opts.fingerprint=true 时注入完整浏览器指纹头组)
  *  - 指纹纪律: 仅 fetchHttp(逐跳)/fetchViaCurl 传入 fingerprint —— 裸 Playwright 链
  *    (renderWithBrowser)与 fetchBinary 刻意不传: 真浏览器自发自洽的原生 sec-ch-ua/Sec-Fetch-*,
@@ -1090,7 +1118,7 @@ async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): 
  *    无重试计数, 不在此处注入
  *  - 27-A: Cookie 调用改 `cookieJar.get(url)` 传完整 URL(启用 path 过滤, 与 CookieJar 新
  *    实现配合); 原传 origin 仅能做域过滤
- *  - 合并次序: 基础头 → 指纹头组 → cfg.headers(规则显式配置最优先, 可覆盖任意单项) */
+ *  - 合并次序: 基础头 → 指纹头组 → 66 指纹变体抖动 → cfg.headers(规则显式配置最优先, 可覆盖任意单项) */
 function buildHeaders(url: string, cfg: FetchConfig, ua: string, opts?: { fingerprint?: boolean; referer?: string }): Record<string, string> {
   let origin = ''
   try { origin = new URL(url).origin } catch { /* ignore */ }
@@ -1111,6 +1139,20 @@ function buildHeaders(url: string, cfg: FetchConfig, ua: string, opts?: { finger
     // 指纹头组按【实际选中 UA】+【生效 Referer】推导(Sec-Fetch-Site 语义依赖后者);
     // 先于 cfg.headers 合并 —— 规则显式配置的头永远最优先
     Object.assign(headers, fingerprintHeadersFor(ua, effReferer || origin, url))
+    // 66: 批内指纹变体抖动 —— 仅在 cfg.headers 未显式覆盖时注入(规则自定义头永远最优先)。
+    // Accept-Language 仅在 zh-CN 池默认口径下抖动(ja-JP/en-US 等非 zh-CN 派生值保留原口径,
+    // 不强覆盖回 zh-CN 变体以免破坏 UA-locale 自洽); Priority 仅 Chromium 系注入(firefox/safari
+    // 不发 Priority, fingerprintHeadersFor 也不设该头 → headers['Priority'] 缺失即跳过)
+    const variantIdx = pickFingerprintVariant()
+    if (!cfg.headers?.['Accept-Language']) {
+      const al = acceptLanguageForUa(ua)
+      if (al.startsWith('zh-CN')) {
+        headers['Accept-Language'] = FP_ACCEPT_LANGUAGE_VARIANTS[variantIdx]
+      }
+    }
+    if (!cfg.headers?.['Priority'] && headers['Priority']) {
+      headers['Priority'] = FP_PRIORITY_VARIANTS[variantIdx]
+    }
   }
   Object.assign(headers, cfg.headers)
   if (chainReferer) headers.Referer = chainReferer
