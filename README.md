@@ -35,9 +35,11 @@ bash install.sh
 
 # 常用命令:
 #   bash install.sh                  # 一键安装
+#   bash install.sh --no-rebuild     # 仅 up -d, 不带 --build(配合已构建好的镜像)
 #   bash install.sh --no-autofill    # 不自动填充
 #   bash install.sh --update         # 拉取最新并升级
 #   bash install.sh --status         # 查看运行状态
+#   bash install.sh --version        # 查看版本(git 短哈希 + 提交日期)
 #   bash install.sh --doctor         # 健康诊断 (13 项检查)
 #   bash install.sh --upgrade-config # 配置迁移检查
 #   bash install.sh --logs           # 查看日志

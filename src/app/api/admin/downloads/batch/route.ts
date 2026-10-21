@@ -33,7 +33,8 @@ export async function POST(req: Request) {
       where: { id: { in: ids } },
       include: { book: { select: { name: true } } },
     })
-    const byId = new Map(rows.map((j) => [j.id, j]))
+    // ba: 显式 Map 值类型 + as const —— 防 TS2339(.book/.id/.filePath/.status/.options/.bookId 访问)
+    const byId = new Map<string, typeof rows[number]>(rows.map((j) => [j.id, j] as const))
 
     for (const id of ids) {
       const job = byId.get(id)

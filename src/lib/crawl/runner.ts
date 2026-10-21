@@ -1173,6 +1173,98 @@ export class TaskRunner {
       speedupLevel = 0
       successSinceLastSpeedup = 0
     }
+    // ba: 写入 flush 阈值 —— happy path 累积至 ~2 批(24 章, 12/批 ×2)再 flush, 把
+    // $transaction 的 fsync 次数从"每批 1 次"降到"每 ~2 批 1 次"(800 章 67 批 → ~33 次
+    // fsync, SQLite WAL/delete journal 每次 fsync ~5-10ms, 节省 ~200-350ms 采集尾延).
+    // 章节正文 buffer 在内存(每章 ~5KB cleaned, 24 章 ~120KB 峰值可控); 失败路径立即
+    // flush(见 while 内 shouldFlush)保熔断精度, happy path 才享受累积收益.
+    const WRITE_FLUSH_THRESHOLD = 24
+    // ba: 提取 flush 为闭包 —— while 内条件调用 + 循环外末次 drain 共用同一逻辑.
+    // 捕获 pendingUpdates/pendingCreates(done/consecutiveErrs/speedupLevel 等 let 变量
+    // 按引用, 闭包内 ++/=0 直接反映到外层). buildUpdateData/p2025 降级/统计回填/加速累计
+    // 全部内聚于此, 与原 59-A 内联块逐行等价(零行为回归, 仅调用时机由"每批"变"阈值/失败/末批").
+    const flushPending = async (): Promise<void> => {
+      if (pendingUpdates.length === 0 && pendingCreates.length === 0) return
+      const buildUpdateData = (w: PendingWrite): {
+        content: string | null; filePath: string | null; storage: string; wordCount: number; fetched: boolean
+      } => w.storage === 'txt'
+        ? { content: null, filePath: w.rel, storage: 'txt', wordCount: w.plainLen, fetched: true }
+        : { content: w.cleaned, filePath: null, storage: 'db', wordCount: w.plainLen, fetched: true }
+
+      // 阶段1: 批量 update(happy path: 单事务单 fsync)
+      const p2025Fallens: PendingWrite[] = []
+      if (pendingUpdates.length > 0) {
+        try {
+          await db.$transaction(
+            pendingUpdates.map((w) =>
+              db.chapter.update({ where: { id: w.chId }, data: buildUpdateData(w) })
+            )
+          )
+        } catch {
+          // 事务失败(大概率 P2025 某章被并发删除致整体回滚) → 降级逐条 update
+          const results = await Promise.allSettled(
+            pendingUpdates.map((w) =>
+              db.chapter.update({ where: { id: w.chId }, data: buildUpdateData(w) })
+            )
+          )
+          pendingUpdates.forEach((w, i) => {
+            if (results[i].status === 'rejected') p2025Fallens.push(w)
+          })
+        }
+      }
+
+      // 阶段2: 创建新章(无 chId 的 + P2025 降级的)
+      const allCreates: PendingWrite[] = [
+        ...pendingCreates.map((c) => ({ ...c, chId: '' })),
+        ...p2025Fallens,
+      ]
+      let createFailures = 0
+      for (const w of allCreates) {
+        try {
+          await db.chapter.create({
+            data: {
+              bookId, idx: w.q.idx, title: w.q.title, url: w.q.url, volume: w.q.volume,
+              content: w.storage === 'txt' ? null : w.cleaned,
+              filePath: w.rel,
+              storage: w.storage,
+              wordCount: w.plainLen, fetched: true,
+            },
+          })
+        } catch (e: any) {
+          // zz-d: create 失败(P2025 书被删/真 DB 故障)必须计 error + 连败熔断推进
+          createFailures++
+          stats.errors++
+          consecutiveErrs++
+          // 66: create 失败属源站故障的下游表现 → 加速档归零
+          resetAdaptiveSpeedup()
+          await this.log(taskId, 'error', `章节创建失败 ${w.q.title}: ${e?.message?.slice(0, 100)}`)
+        }
+      }
+
+      // 阶段3: 统计回填(成功 update 数 + 成功 create 数)
+      const successCount = (pendingUpdates.length - p2025Fallens.length) + (allCreates.length - createFailures)
+      stats.chaptersUpdated += successCount
+      done += successCount
+      progress.contentDone = done
+      // 有成功章即重置连败计数(批内任意成功 = 站点部分可用, 不应触发熔断)
+      if (successCount > 0) consecutiveErrs = 0
+      // 66: 自适应加速累计 —— 本批 successCount 个无错章节累入, 达阈值升一档。
+      if (successCount > 0 && speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
+        successSinceLastSpeedup += successCount
+        while (successSinceLastSpeedup >= SPEEDUP_SUCCESS_THRESHOLD && speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
+          successSinceLastSpeedup -= SPEEDUP_SUCCESS_THRESHOLD
+          speedupLevel++
+          await this.log(taskId, 'info', `⚡ 自适应加速: 站点稳定, 采集间隔降至 ×${SPEEDUP_MULTIPLIERS[speedupLevel]} (档位 ${speedupLevel}/${SPEEDUP_MULTIPLIERS.length - 1})`)
+        }
+      }
+      // 清空 buffer(下批/末次复用)
+      pendingUpdates.length = 0
+      pendingCreates.length = 0
+      // 66: 批末保存进度改为 batchSeq % 5 === 0(原 done % 10 频率不稳定)
+      if (done > 0 && (done >= progress.contentTotal || batchSeq % 5 === 0)) {
+        await this.saveProgress(taskId, progress, stats)
+      }
+    }
     while (queue.length > 0) {
       if (rt.stopped || rt.epoch !== myEpoch) break
       while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
@@ -1361,98 +1453,15 @@ export class TaskRunner {
         })
       )
 
-      // 59-A: 批量 flush 章节正文写入 —— $transaction 合并 N 个 update 为单次 fsync
-      // (SQLite delete journal 模式下, 每次独立 update 都触发 journal write + fsync,
-      // 800 章书 = 800 次 fsync 是采集耗时主因之一; 事务批量化降至每批 1 次 fsync).
-      // P2025(章节被并发删除)在事务内致整体回滚 → 降级到逐条 update + create 兜底,
-      // 行为与原逐章 .then(()=>true).catch(()=>false)+create 完全一致(零回归).
-      // 统计: 成功 update/创建计 chaptersUpdated++ + consecutiveErrs=0 + done++; 失败 create
-      // 计 errors++ + consecutiveErrs++; 事务降级路径下被并发删除的章走 create 兜底.
-      if (pendingUpdates.length > 0 || pendingCreates.length > 0) {
-        const buildUpdateData = (w: PendingWrite): {
-          content: string | null; filePath: string | null; storage: string; wordCount: number; fetched: boolean
-        } => w.storage === 'txt'
-          ? { content: null, filePath: w.rel, storage: 'txt', wordCount: w.plainLen, fetched: true }
-          : { content: w.cleaned, filePath: null, storage: 'db', wordCount: w.plainLen, fetched: true }
-
-        // 阶段1: 批量 update(happy path: 单事务单 fsync)
-        const p2025Fallens: PendingWrite[] = []
-        if (pendingUpdates.length > 0) {
-          try {
-            await db.$transaction(
-              pendingUpdates.map((w) =>
-                db.chapter.update({ where: { id: w.chId }, data: buildUpdateData(w) })
-              )
-            )
-          } catch {
-            // 事务失败(大概率 P2025 某章被并发删除致整体回滚) → 降级逐条 update
-            const results = await Promise.allSettled(
-              pendingUpdates.map((w) =>
-                db.chapter.update({ where: { id: w.chId }, data: buildUpdateData(w) })
-              )
-            )
-            pendingUpdates.forEach((w, i) => {
-              if (results[i].status === 'rejected') p2025Fallens.push(w)
-            })
-          }
-        }
-
-        // 阶段2: 创建新章(无 chId 的 + P2025 降级的)
-        const allCreates: PendingWrite[] = [
-          ...pendingCreates.map((c) => ({ ...c, chId: '' })),
-          ...p2025Fallens,
-        ]
-        let createFailures = 0
-        for (const w of allCreates) {
-          try {
-            await db.chapter.create({
-              data: {
-                bookId, idx: w.q.idx, title: w.q.title, url: w.q.url, volume: w.q.volume,
-                content: w.storage === 'txt' ? null : w.cleaned,
-                filePath: w.rel,
-                storage: w.storage,
-                wordCount: w.plainLen, fetched: true,
-              },
-            })
-          } catch (e: any) {
-            // zz-d: create 失败(P2025 书被删/真 DB 故障)必须计 error + 连败熔断推进
-            createFailures++
-            stats.errors++
-            consecutiveErrs++
-            // 66: create 失败属源站故障的下游表现(章抓到了但写库失败也可能是 P2025 书被删,
-            // 此场景书已不在, 加速档归零对下次重采无害; 真 DB 故障时也不应继续加速) → 归零
-            resetAdaptiveSpeedup()
-            await this.log(taskId, 'error', `章节创建失败 ${w.q.title}: ${e?.message?.slice(0, 100)}`)
-          }
-        }
-
-        // 阶段3: 统计回填(成功 update 数 + 成功 create 数)
-        const successCount = (pendingUpdates.length - p2025Fallens.length) + (allCreates.length - createFailures)
-        stats.chaptersUpdated += successCount
-        done += successCount
-        progress.contentDone = done
-        // 有成功章即重置连败计数(批内任意成功 = 站点部分可用, 不应触发熔断)
-        if (successCount > 0) consecutiveErrs = 0
-        // 66: 自适应加速累计 —— 本批 successCount 个无错章节累入, 达阈值升一档。
-        // 升档时打 info 日志(站点稳定信号, 用户感知加速); 最高档位不再升(乘 0.6 已是地板)。
-        if (successCount > 0 && speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
-          successSinceLastSpeedup += successCount
-          while (successSinceLastSpeedup >= SPEEDUP_SUCCESS_THRESHOLD && speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
-            successSinceLastSpeedup -= SPEEDUP_SUCCESS_THRESHOLD
-            speedupLevel++
-            await this.log(taskId, 'info', `⚡ 自适应加速: 站点稳定, 采集间隔降至 ×${SPEEDUP_MULTIPLIERS[speedupLevel]} (档位 ${speedupLevel}/${SPEEDUP_MULTIPLIERS.length - 1})`)
-          }
-        }
-        // 清空本批 buffer(下批复用)
-        pendingUpdates.length = 0
-        pendingCreates.length = 0
-        // 66: 批末保存进度改为 batchSeq % 5 === 0(原 done % 10 在不同 batchSize/失败率下
-        // 触发频率不稳定: batch=12 happy path ≈每 5 批, 失败率高时可能每批触发)。
-        // 改用 batchSeq 计数让频率确定 = 每 5 批一次, 平均每批 ~0.2 次 saveProgress(2 roundtrip),
-        // 800 章@12/批 = 67 批 = ~13 次 saveProgress = ~26 DB roundtrip(原 ~40+ roundtrip)
-        if (done > 0 && (done >= progress.contentTotal || batchSeq % 5 === 0)) {
-          await this.saveProgress(taskId, progress, stats)
-        }
+      // ba: 累积写入 flush —— 59-A 原每批必 flush; 现改为 happy path 累积至
+      // WRITE_FLUSH_THRESHOLD(~2 批)或末批(queue 空)再 flush, 把 fsync 次数砍半.
+      // 关键: consecutiveErrs>0 时立即 flush —— 连败计数仅在 flush 时按 successCount
+      // 重置(line 1250), 推迟 flush 会令失败批次间的成功无法及时清零, 误触
+      // CIRCUIT_ERROR_LIMIT(20). 故"任何失败 → 当批即 flush"保熔断精度, happy path
+      // 才享受累积收益. flushPending 内部已 guard 空 buffer, 此处条件可直接调用.
+      const pendingCount = pendingUpdates.length + pendingCreates.length
+      if (pendingCount > 0 && (pendingCount >= WRITE_FLUSH_THRESHOLD || consecutiveErrs > 0 || queue.length === 0)) {
+        await flushPending()
       }
       // tt-c: 连续错误熔断检查(每批次末) —— 达阈值即刻中止, 不再继续敲站点
       if (consecutiveErrs >= CIRCUIT_ERROR_LIMIT) {
@@ -1469,6 +1478,11 @@ export class TaskRunner {
       // 检查点仍在 while 循环头部每批复查(批次深度 threads×4, 单批耗时 ≤12s 可接受)。
       // 注: 列表页/书籍页之间的 sleepGap 保留 —— 那些是单次请求间的礼貌间隔, 无 gateFetch 限速。
     }
+    // ba: 循环外末次 flush —— while 内 happy path 累积未达阈值/无失败的 pending 在此 drain.
+    // 必须在 agg 聚合(line 1486, 按 fetched=true 统 wordCount)之前 flush, 否则刚抓到的章节
+    // fetched 仍为 false 不进统计; break(停止/漂移)路径同样执行: 把已抓正文落库, 下次增量
+    // 不重采. flushPending guard 空 buffer, 无 pending 时零开销(单次 length 判断).
+    await flushPending()
     // 收尾保存: 原先仅靠 done===contentTotal 触发, contentTotal 因队列追加/失败章偏低时进度会停在旧值
     // jj-d: epoch 漂移(被新一轮 start 取代)时跳过 —— 进度权归新循环, 旧循环的过期对象不得回滚其刚写进度
     if (rt.epoch === myEpoch) await this.saveProgress(taskId, progress, stats)

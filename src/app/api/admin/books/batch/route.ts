@@ -84,7 +84,9 @@ export async function POST(req: Request) {
           where: { id: { in: ids } },
           select: { id: true, name: true, sourceUrl: true, sourceRuleId: true, storageMode: true },
         })
-        const byId = new Map(books.map((b) => [b.id, b]))
+        // 57-A/ba: 显式 Map 值类型 + as const —— 原 `new Map(arr.map(b => [b.id, b]))` 推断为
+        // Map<string, {}>, 后续 .get() 返回 {} | undefined, 访问 .sourceUrl/.name 报 TS2339
+        const byId = new Map<string, typeof books[number]>(books.map((b) => [b.id, b] as const))
         const fallbackRule = await db.rule.findFirst({ select: { id: true } })
         if (!fallbackRule) return fail('系统中无采集规则, 请先创建')
 
@@ -149,7 +151,8 @@ export async function POST(req: Request) {
           where: { id: { in: ids } },
           select: { id: true, name: true, author: true, intro: true, keywords: true, latestChapter: true },
         })
-        const byId = new Map(books.map((b) => [b.id, b]))
+        // 57-A/ba: 显式 Map 值类型 + as const —— 防 TS2339(同 recrawl 分支)
+        const byId = new Map<string, typeof books[number]>(books.map((b) => [b.id, b] as const))
 
         // 40-B: 并发去重 + 上限闸门 —— 跳过已在飞的 bookId, 防重复请求并发起多个并行 t2s 任务;
         // 当前在飞去重后剩 0 本则直接返回; 全集合大于并发上限且无任何在飞占用时拒绝(避免饿死)。

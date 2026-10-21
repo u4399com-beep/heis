@@ -23,8 +23,10 @@
 | --- | --- |
 | 一键安装 | `bash install.sh` |
 | 不自动填充 | `AUTO_FILL=0 bash install.sh` 或 `bash install.sh --no-autofill` |
+| 不重建镜像 | `bash install.sh --no-rebuild`（仅 `docker compose up -d`，不带 `--build`，配合已构建好的镜像） |
 | 拉取并升级 | `bash install.sh --update`（自动 `git pull --ff-only` + 备份 DB + 重建） |
 | 查看运行状态 | `bash install.sh --status`（容器/版本/数据大小，只读不安装） |
+| 查看版本 | `bash install.sh --version`（git 短哈希 + 提交日期，只读无副作用） |
 | 健康诊断 | `bash install.sh --doctor`（13 项检查: Docker/磁盘/内存/端口/容器/DB/版本/日志） |
 | 配置迁移检查 | `bash install.sh --upgrade-config`（校验 .env/版本标记/DB schema, 必要时修复） |
 | 查看安装/容器日志 | `bash install.sh --logs`（install.log 尾部 + 容器日志尾部，只读） |
@@ -41,7 +43,7 @@
 | 日志 | `docker compose logs -f` 或 `docker logs <container>` |
 | 备份 | `cp -r db data db-backup-$(date +%F)` 或 `bash install.sh --backup` |
 | 升级 | `git pull && bash install.sh` (脚本会自动备份) |
-| 版本 | `git rev-parse --short HEAD` |
+| 版本 | `bash install.sh --version` 或 `git rev-parse --short HEAD` |
 | 安装会话日志 | `install.log`（每次 `bash install.sh` 全程 tee，便于回看/反馈） |
 
 ---
@@ -487,6 +489,16 @@ bash install.sh --status
 #   [信息] 📁 数据目录:    不存在(尚未生成下载产物/封面)
 #   [注意] Docker 未安装 — 容器与镜像状态略过
 #   [完成] 状态打印完成 (exit 0)
+```
+
+### `bash install.sh --version` — 查看版本（只读，无副作用）
+
+打印当前部署的版本（git 短哈希 + 提交日期）后立即 `exit 0`，是 `--status` 的精简版（只输出版本行，不含容器/DB/镜像信息），便于脚本/CI 调用。纯查询：不写 `install.log`、不探测 Docker。仓库非 git（压缩包部署）时版本降级为 `unknown`，仍 `exit 0`。
+
+```bash
+bash install.sh --version
+# 输出示例:
+#   [信息] heis 3c6293f (2026-10-19 13:20:44 +0000)
 ```
 
 ### `bash install.sh --rollback` — 列出 db 备份并回滚

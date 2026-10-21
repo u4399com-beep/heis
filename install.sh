@@ -29,6 +29,7 @@
 #   --no-autofill     等价 AUTO_FILL=0, 不自动导入规则/任务
 #   --update          git pull --ff-only 后走正常安装流程(升级前自动备份 DB)
 #   --status          打印当前运行状态(容器/版本/数据大小) 后退出, 不安装
+#   --version         打印当前版本(git 短哈希 + 提交日期) 后退出, 不安装(只读, 无副作用)
 #   --backup          手动备份 db + data → db.bak.<ts> 与 data.bak.<ts> (保留最近 5 份) 后退出
 #   --restore         列出 db 备份, 选一份恢复(停容器→安全网备份→覆盖 db→匹配时间戳的 data) 后退出
 #                     非交互模式默认选最新备份; 不自动启动容器, 提示用户运行 `bash install.sh --no-rebuild`
@@ -75,6 +76,8 @@ RESET_ONLY="${RESET_ONLY:-0}"
 DOCTOR_ONLY="${DOCTOR_ONLY:-0}"
 # UPGRADE_CONFIG_ONLY: 1=执行配置迁移检查后 exit 0, 不进入安装流程
 UPGRADE_CONFIG_ONLY="${UPGRADE_CONFIG_ONLY:-0}"
+# ba: VERSION_ONLY: 1=打印当前版本(git 短哈希 + 提交日期)后 exit 0(只读, 不写 install.log)
+VERSION_ONLY="${VERSION_ONLY:-0}"
 case "${1:-}" in
   --help|-h)
     # 打印脚本顶部 doc comment 块(2~54 行, 含子命令与环境变量说明)作为帮助
@@ -92,6 +95,9 @@ case "${1:-}" in
     ;;
   --status)
     STATUS_ONLY=1
+    ;;
+  --version)
+    VERSION_ONLY=1
     ;;
   --backup)
     BACKUP_ONLY=1
@@ -117,9 +123,9 @@ case "${1:-}" in
 esac
 
 # ---------- install.log 轮转(单次保留 current + 1 份, > 1MB 触发) ----------
-# --logs / --reset 等只读/清理子命令不触发轮转(--logs 要读完整 install.log,
-# --reset 即将删 install.log; 轮转它们会破坏语义)
-if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ -f "install.log" ]; then
+# --logs / --reset / --version 等只读/清理子命令不触发轮转(--logs 要读完整 install.log,
+# --reset 即将删 install.log, --version 是纯查询不应写 install.log; 轮转它们会破坏语义)
+if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ -f "install.log" ]; then
   # 跨平台取文件大小字节: Linux 用 stat -c %s, macOS/BSD 用 stat -f %z
   LOG_SIZE=$(stat -c %s install.log 2>/dev/null || stat -f %z install.log 2>/dev/null || echo 0)
   if [ "${LOG_SIZE:-0}" -gt 1048576 ]; then
@@ -128,10 +134,11 @@ if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ -f "install.log" ]; th
 fi
 
 # ---------- install.log: 全程会话日志(支持/调试用; .gitignore 已含 *.log) ----------
-# --logs/--reset 不 tee 进 install.log: --logs 要读 install.log 不能边读边写;
-# --reset 要删 install.log 不能边删边写; --help 走 sed 早退不经此行无影响
+# --logs/--reset/--version 不 tee 进 install.log: --logs 要读 install.log 不能边读边写;
+# --reset 要删 install.log 不能边删边写; --version 是纯查询不应创建 install.log;
+# --help 走 sed 早退不经此行无影响
 # --status/--rollback/--update/--uninstall 仍 tee(便于回看; 与既有行为一致)
-if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ]; then
+if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ]; then
   exec > >(tee -a install.log) 2>&1
 fi
 
@@ -643,6 +650,24 @@ if [ "$STATUS_ONLY" = "1" ]; then
   fi
   info "═══════════════════════════════════════════════"
   ok "状态打印完成 (exit 0)"
+  exit 0
+fi
+
+# ---------- --version: 打印当前版本(git 短哈希 + 提交日期)后退出(只读, 无副作用) ----------
+# ba: 与 --status 同口径取版本, 但只输出版本行(不含容器/DB/镜像信息), 便于脚本/CI 调用.
+# 纯查询: 不写 install.log(VERSION_ONLY 已在 tee/轮转条件中排除), 不启动 Docker 探测.
+# 仓库非 git(压缩包部署)时 git 命令失败 → 版本降级 "unknown", 日期留空, 仍 exit 0.
+if [ "$VERSION_ONLY" = "1" ]; then
+  GIT_VER_S=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+  GIT_VER_DATE=""
+  if [ "$GIT_VER_S" != "unknown" ]; then
+    GIT_VER_DATE=$(git -C "$PROJECT_DIR" show -s --format=%ci HEAD 2>/dev/null | head -n1 || echo "")
+  fi
+  if [ -n "$GIT_VER_DATE" ]; then
+    info "heis ${GIT_VER_S} (${GIT_VER_DATE})"
+  else
+    info "heis ${GIT_VER_S}"
+  fi
   exit 0
 fi
 

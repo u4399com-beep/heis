@@ -15,7 +15,8 @@ export async function POST(req: Request) {
       // ---------------- 批量删除: force=false 有书 409 附各分类本书数; force=true 事务摘书+删类 ----------------
       case 'delete': {
         const rows = await db.category.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })
-        const byId = new Map(rows.map((c) => [c.id, c]))
+        // ba: 显式 Map 值类型 + as const —— 防 TS2339(.name 访问)
+        const byId = new Map<string, typeof rows[number]>(rows.map((c) => [c.id, c] as const))
         for (const id of ids) {
           if (!byId.has(id)) skipped.push(skipItem('分类不存在(可能已删除)'))
         }

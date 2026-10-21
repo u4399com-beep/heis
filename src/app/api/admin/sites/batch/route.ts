@@ -19,7 +19,8 @@ export async function POST(req: Request) {
           where: { id: { in: ids } },
           select: { id: true, name: true, isDefault: true },
         })
-        const byId = new Map(rows.map((s) => [s.id, s]))
+        // ba: 显式 Map 值类型 + as const —— 防 TS2339(.isDefault/.name 访问)
+        const byId = new Map<string, typeof rows[number]>(rows.map((s) => [s.id, s] as const))
         let affected = 0
         for (const id of ids) {
           const s = byId.get(id)

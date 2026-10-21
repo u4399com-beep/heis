@@ -24,7 +24,8 @@ export async function POST(req: Request) {
 
     if (act === 'delete') {
       const rows = await db.task.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })
-      const byId = new Map(rows.map((t) => [t.id, t]))
+      // ba: 显式 Map 值类型 + as const —— 防 TS2339(.name 访问)
+      const byId = new Map<string, typeof rows[number]>(rows.map((t) => [t.id, t] as const))
       for (const id of ids) {
         const t = byId.get(id)
         if (!t) {
@@ -56,7 +57,8 @@ export async function POST(req: Request) {
       where: { id: { in: ids } },
       select: { id: true, name: true, status: true },
     })
-    const byId = new Map(rows.map((t) => [t.id, t]))
+    // ba: 显式 Map 值类型 + as const —— 防 TS2339(.name/.status 访问)
+    const byId = new Map<string, typeof rows[number]>(rows.map((t) => [t.id, t] as const))
     for (const id of ids) {
       const t = byId.get(id)
       if (!t) {

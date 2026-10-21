@@ -1177,6 +1177,47 @@ function originHost(url: string): string {
   try { return new URL(url).origin } catch { return '' }
 }
 
+// ---------- ba: 反反爬 — 诱饵请求(decoy) ----------
+// 章节采集是"逐章顺序轰同一 host"的强批量指纹: 请求路径高度集中在 /chapter/* /book/*/序号,
+// 时序严格按章节顺序, WAF 行为画像(路径分布 + 时序熵)极易据此判定机器人。真实读者会先在
+// 站点浏览(首页/关于/帮助/站点地图/robots)再读章节, 路径分布更分散。本层以低概率(5%)
+// + 全局冷却(≥8s)在真实章节请求前 fire-and-forget 打一发诱饵请求到同 origin 的良性路径,
+// 让请求路径分布与时序更接近真人浏览。
+//
+// 设计约束(避免反作用):
+//  - 仅 HTTP/auto 引擎: fetchPageOnce 内 browser 早退之后才调用, scrapling 桥早退亦然;
+//    真浏览器/scrapling 路径已自洽, 诱饵只会徒增负载
+//  - fire-and-forget(不 await): 不阻塞真实请求; 走 fetchHttp 共享 cookie jar + UA + 指纹头组,
+//    让诱饵与真实请求"同一身份"被 WAF 看到(分散的是路径, 不是身份)
+//  - 全局冷却防密集风暴: 即便 800 章@5% 期望 40 发, 冷却把实际密度压到 ≤1 发/8s;
+//    诱饵不经 hostGate(它是附加请求, 走 gate 会占真实请求的限速槽反而拖慢采集),
+//    5% + 8s 冷却的稀疏度对源站礼貌性可接受(远低于真实章节请求密度)
+//  - 失败静默吞: 诱饵本就为"被看到发出", 返回内容无意义; 任何网络/拦截错误都不影响真实请求
+//  - 良性路径池: / / /about / /help / /sitemap.xml / /robots.txt —— 都是站点公开页,
+//    不会触发登录/支付等副作用端点; 404 也无伤(真人也会点失效链接)
+const DECOY_PROBABILITY = 0.05
+const DECOY_MIN_INTERVAL_MS = 8000
+const DECOY_PATHS = ['/', '/about', '/help', '/sitemap.xml', '/robots.txt'] as const
+let lastDecoyAt = 0
+
+/** 以低概率 + 全局冷却向同 origin 良性路径发一发诱饵请求(fire-and-forget)。见上方注释。 */
+function maybeFireDecoy(url: string, cfg: FetchConfig, ua: string): void {
+  if (Math.random() >= DECOY_PROBABILITY) return
+  const now = Date.now()
+  if (now - lastDecoyAt < DECOY_MIN_INTERVAL_MS) return
+  let origin = ''
+  try { origin = new URL(url).origin } catch { return }
+  if (!origin) return
+  lastDecoyAt = now
+  const path = DECOY_PATHS[Math.floor(Math.random() * DECOY_PATHS.length)]
+  const decoyUrl = origin + path
+  // fire-and-forget: 不 await, 失败静默吞; fetchHttp 内部走 buildHeaders 共享 UA/Cookie/指纹
+  void fetchHttp(decoyUrl, cfg, ua).then(
+    () => {},
+    () => {},
+  )
+}
+
 // ---------- 出口代理池 (dd-a: proxy rotation, 反反爬核心) ----------
 /**
  * 面向 ybswo.com 这类"换出口IP才能过 CF 盾"的站点: FetchConfig.proxyUrl 配置
@@ -2331,6 +2372,11 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
     // 会把盾页当正常内容返回, 上层解析入库产生脏书(obscura 路径已有挑战抛错, 此处是双保险)
     return { html, engine: 'browser', blocked: looksBlocked(html) }
   }
+
+  // ba: 反反爬 — 诱饵请求. 仅 HTTP/auto 引擎(browser/scrapling 已自洽). fire-and-forget,
+  // 不阻塞真实请求; 详见 maybeFireDecoy 注释. 放在 browser 早退之后、token 预取之后:
+  // 诱饵用最终 reqUrl/effCfg/ua(含 token 注入后的配置), 与真实请求共享同一身份指纹组.
+  maybeFireDecoy(reqUrl, effCfg, ua)
 
   // HTTP 尝试(带重试)
   // Cookie 挑战重试(修复 guichuideng.info 场景): 首访 403 响应携带 Set-Cookie
