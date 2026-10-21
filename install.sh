@@ -29,6 +29,8 @@
 #   --no-autofill     等价 AUTO_FILL=0, 不自动导入规则/任务
 #   --update          git pull --ff-only 后走正常安装流程(升级前自动备份 DB)
 #   --status          打印当前运行状态(容器/版本/数据大小) 后退出, 不安装
+#   --info            打印系统信息(版本/提交/DB 与数据大小/Docker 状态/站点·规则·书籍计数)
+#                     比 --status 详细, 比 --doctor 少诊断; 只读后退出, 不安装
 #   --version         打印当前版本(git 短哈希 + 提交日期) 后退出, 不安装(只读, 无副作用)
 #   --backup          手动备份 db + data → db.bak.<ts> 与 data.bak.<ts> (保留最近 5 份) 后退出
 #   --restore         列出 db 备份, 选一份恢复(停容器→安全网备份→覆盖 db→匹配时间戳的 data) 后退出
@@ -78,6 +80,9 @@ DOCTOR_ONLY="${DOCTOR_ONLY:-0}"
 UPGRADE_CONFIG_ONLY="${UPGRADE_CONFIG_ONLY:-0}"
 # ba: VERSION_ONLY: 1=打印当前版本(git 短哈希 + 提交日期)后 exit 0(只读, 不写 install.log)
 VERSION_ONLY="${VERSION_ONLY:-0}"
+# bb: INFO_ONLY: 1=打印系统信息(版本/提交/DB 与数据大小/Docker/数据计数)后 exit 0
+# (只读, 不写 install.log; 比 --status 详细, 比 --doctor 少诊断)
+INFO_ONLY="${INFO_ONLY:-0}"
 case "${1:-}" in
   --help|-h)
     # 打印脚本顶部 doc comment 块(2~54 行, 含子命令与环境变量说明)作为帮助
@@ -95,6 +100,9 @@ case "${1:-}" in
     ;;
   --status)
     STATUS_ONLY=1
+    ;;
+  --info)
+    INFO_ONLY=1
     ;;
   --version)
     VERSION_ONLY=1
@@ -123,9 +131,9 @@ case "${1:-}" in
 esac
 
 # ---------- install.log 轮转(单次保留 current + 1 份, > 1MB 触发) ----------
-# --logs / --reset / --version 等只读/清理子命令不触发轮转(--logs 要读完整 install.log,
-# --reset 即将删 install.log, --version 是纯查询不应写 install.log; 轮转它们会破坏语义)
-if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ -f "install.log" ]; then
+# --logs / --reset / --version / --info 等只读/清理子命令不触发轮转(--logs 要读完整 install.log,
+# --reset 即将删 install.log, --version/--info 是纯查询不应写 install.log; 轮转它们会破坏语义)
+if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ "$INFO_ONLY" = "0" ] && [ -f "install.log" ]; then
   # 跨平台取文件大小字节: Linux 用 stat -c %s, macOS/BSD 用 stat -f %z
   LOG_SIZE=$(stat -c %s install.log 2>/dev/null || stat -f %z install.log 2>/dev/null || echo 0)
   if [ "${LOG_SIZE:-0}" -gt 1048576 ]; then
@@ -134,11 +142,11 @@ if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" 
 fi
 
 # ---------- install.log: 全程会话日志(支持/调试用; .gitignore 已含 *.log) ----------
-# --logs/--reset/--version 不 tee 进 install.log: --logs 要读 install.log 不能边读边写;
-# --reset 要删 install.log 不能边删边写; --version 是纯查询不应创建 install.log;
+# --logs/--reset/--version/--info 不 tee 进 install.log: --logs 要读 install.log 不能边读边写;
+# --reset 要删 install.log 不能边删边写; --version/--info 是纯查询不应创建 install.log;
 # --help 走 sed 早退不经此行无影响
 # --status/--rollback/--update/--uninstall 仍 tee(便于回看; 与既有行为一致)
-if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ]; then
+if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ "$INFO_ONLY" = "0" ]; then
   exec > >(tee -a install.log) 2>&1
 fi
 
@@ -650,6 +658,153 @@ if [ "$STATUS_ONLY" = "1" ]; then
   fi
   info "═══════════════════════════════════════════════"
   ok "状态打印完成 (exit 0)"
+  exit 0
+fi
+
+# ---------- --info: 打印系统信息(版本/提交/DB与数据大小/Docker/数据计数)后退出 ----------
+# bb: 比 --status 详细(增加 Git 分支/容器健康/数据计数 Site·Rule·Book·Chapter·Task),
+# 比 --doctor 少诊断(不做端口/磁盘/内存/版本一致性检查); 只读后退出, 不安装。
+# 纯查询: 不写 install.log(INFO_ONLY 已在 tee/轮转条件中排除), 不启动 Docker 安装流程。
+# 数据计数: 优先用 python3 内置 sqlite3 模块(无 sqlite3 CLI 依赖); DB 不存在/表缺失/
+# 查询失败时该字段显示 N/A, 不阻断整体输出。Site/Rule/Book/Chapter/Task 表名按 prisma
+# schema 对齐(模型名 = 表名, 与 db/client 查询语义一致)
+if [ "$INFO_ONLY" = "1" ]; then
+  # 关闭 on_error trap: --info 是只读子命令, 任何失败都不应触发安装失败排查清单
+  trap - EXIT
+  # heis 版本 + 提交日期 + 分支(与 --version 同口径取版本, 额外补分支名)
+  INFO_VER_S=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+  INFO_VER_DATE=""
+  INFO_BRANCH=""
+  if [ "$INFO_VER_S" != "unknown" ]; then
+    INFO_VER_DATE=$(git -C "$PROJECT_DIR" show -s --format=%ci HEAD 2>/dev/null | head -n1 || echo "")
+    INFO_BRANCH=$(git -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "?")
+  fi
+
+  info "heis 系统信息 (project: ${PROJECT_DIR})"
+  info "═══════════════════════════════════════════════"
+  if [ -n "$INFO_VER_DATE" ]; then
+    info "📦 heis 版本:    ${INFO_VER_S} (${INFO_VER_DATE})"
+  else
+    info "📦 heis 版本:    ${INFO_VER_S}"
+  fi
+  if [ -n "$INFO_BRANCH" ]; then
+    info "📝 Git 分支:     ${INFO_BRANCH} (${INFO_VER_S})"
+  else
+    info "📝 Git 分支:     (非 git 仓库)"
+  fi
+
+  # DB 大小(优先 custom.db 单文件大小, 缺失则回落 db 目录大小, 都缺则提示未初始化)
+  if [ -f "db/custom.db" ]; then
+    info "💾 数据库大小:   $(du -sh db/custom.db 2>/dev/null | awk '{print $1}') (db/custom.db)"
+  elif [ -d "db" ]; then
+    info "💾 数据库目录:   $(du -sh db 2>/dev/null | awk '{print $1}') (无 custom.db)"
+  else
+    info "💾 数据库:       不存在(尚未初始化)"
+  fi
+
+  # 数据目录大小(封面/下载产物)
+  if [ -d "data" ]; then
+    info "📁 数据大小:     $(du -sh data 2>/dev/null | awk '{print $1}') (data/)"
+  else
+    info "📁 数据目录:     不存在(尚无封面/下载产物)"
+  fi
+
+  # Docker 状态(与 --status 同款探测, 单行汇总便于概览)
+  INFO_DOCKER=()
+  INFO_DOCKER_STATUS="未安装"
+  if command -v docker >/dev/null 2>&1; then
+    INFO_DOCKER_VER=$(docker --version 2>/dev/null | head -n1 | sed 's/Docker version //' || echo "unknown")
+    if docker info >/dev/null 2>&1; then
+      INFO_DOCKER=(docker)
+      INFO_DOCKER_STATUS="运行中 (${INFO_DOCKER_VER})"
+    elif [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+      INFO_DOCKER=($SUDO docker)
+      INFO_DOCKER_STATUS="运行中·sudo (${INFO_DOCKER_VER})"
+    else
+      INFO_DOCKER_STATUS="已安装但守护进程未运行 (${INFO_DOCKER_VER})"
+    fi
+  fi
+  info "🐳 Docker:       ${INFO_DOCKER_STATUS}"
+
+  # 容器状态(若有 Docker 守护进程可用)
+  INFO_CONTAINER="(无 ${APP_NAME} 容器)"
+  if [ "${#INFO_DOCKER[@]}" -gt 0 ]; then
+    INFO_C_STATE=$("${INFO_DOCKER[@]}" inspect --format '{{.State.Status}}' "$APP_NAME" 2>/dev/null || echo "")
+    INFO_C_HEALTH=$("${INFO_DOCKER[@]}" inspect --format '{{.State.Health.Status}}' "$APP_NAME" 2>/dev/null || echo "")
+    if [ -n "$INFO_C_STATE" ]; then
+      INFO_CONTAINER="${INFO_C_STATE}"
+      [ -n "$INFO_C_HEALTH" ] && [ "$INFO_C_HEALTH" != "<nil>" ] && INFO_CONTAINER="${INFO_CONTAINER} (${INFO_C_HEALTH})"
+    fi
+  fi
+  info "   容器状态:     ${INFO_CONTAINER}"
+
+  # 数据计数(Site/Rule/Book/Chapter/Task) —— 优先 python3 内置 sqlite3, 失败显示 N/A
+  info ""
+  info "📊 数据统计:"
+  if [ ! -f "db/custom.db" ]; then
+    info "   (数据库文件不存在, 运行 bash install.sh 初始化)"
+  elif ! command -v python3 >/dev/null 2>&1; then
+    info "   (无 python3, 无法读取 SQLite 统计; 安装 python3 后重试)"
+  else
+    # python3 内置 sqlite3 模块查询各表行数; 表缺失/查询失败时该字段返回 N/A
+    # 使用 key=value 行输出格式, shell 侧 grep+cut 解析(避免 JSON 依赖)
+    INFO_STATS=$(python3 - "$PROJECT_DIR" <<'PYEOF' 2>/dev/null
+import os, sqlite3, sys
+db_path = os.path.join(sys.argv[1] if len(sys.argv) > 1 else ".", "db", "custom.db")
+try:
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    def count(table):
+        try:
+            cur.execute(f"SELECT COUNT(*) FROM {table}")
+            return cur.fetchone()[0]
+        except Exception:
+            return "N/A"
+    out = []
+    out.append(f"Site={count('Site')}")
+    out.append(f"Rule={count('Rule')}")
+    out.append(f"Book={count('Book')}")
+    out.append(f"Chapter={count('Chapter')}")
+    out.append(f"Task={count('Task')}")
+    # 运行中任务数(Task.status='running')
+    try:
+        cur.execute("SELECT COUNT(*) FROM Task WHERE status = 'running'")
+        out.append(f"TaskRunning={cur.fetchone()[0]}")
+    except Exception:
+        out.append("TaskRunning=N/A")
+    conn.close()
+    print("\n".join(out))
+except Exception:
+    # DB 损坏/锁占用等: 全部 N/A, 不阻断 shell 侧输出
+    print("Site=N/A")
+    print("Rule=N/A")
+    print("Book=N/A")
+    print("Chapter=N/A")
+    print("Task=N/A")
+    print("TaskRunning=N/A")
+PYEOF
+)
+    INFO_SITE=$(printf '%s\n' "$INFO_STATS" | grep '^Site=' | head -n1 | cut -d= -f2-)
+    INFO_RULE=$(printf '%s\n' "$INFO_STATS" | grep '^Rule=' | head -n1 | cut -d= -f2-)
+    INFO_BOOK=$(printf '%s\n' "$INFO_STATS" | grep '^Book=' | head -n1 | cut -d= -f2-)
+    INFO_CHAPTER=$(printf '%s\n' "$INFO_STATS" | grep '^Chapter=' | head -n1 | cut -d= -f2-)
+    INFO_TASK=$(printf '%s\n' "$INFO_STATS" | grep '^Task=' | head -n1 | cut -d= -f2-)
+    INFO_TASK_RUN=$(printf '%s\n' "$INFO_STATS" | grep '^TaskRunning=' | head -n1 | cut -d= -f2-)
+    # 数字千分位格式化(便于阅读大数字; 非数字 N/A 原样输出)
+    fmt_num() { case "$1" in ''|*[!0-9]*) printf '%s' "$1" ;; *) printf "%'d" "$1" 2>/dev/null || printf '%s' "$1" ;; esac; }
+    info "   采集站点:     $(fmt_num "${INFO_SITE:-N/A}")"
+    info "   采集规则:     $(fmt_num "${INFO_RULE:-N/A}")"
+    info "   书籍数量:     $(fmt_num "${INFO_BOOK:-N/A}")"
+    info "   章节总数:     $(fmt_num "${INFO_CHAPTER:-N/A}")"
+    # bb: 任务总数行带"(运行中: N)"后缀, 拆成两段拼接避开 bash 解析器对
+    # "$(cmd1) (lit $(cmd2))" 形态的误解(嵌套 $() + 字面 () 触发 EOF 寻找匹配 `)` 误报)
+    INFO_TASK_FMT=$(fmt_num "${INFO_TASK:-N/A}")
+    INFO_RUN_FMT=$(fmt_num "${INFO_TASK_RUN:-N/A}")
+    info "   任务总数:     ${INFO_TASK_FMT} (运行中: ${INFO_RUN_FMT})"
+  fi
+
+  info "═══════════════════════════════════════════════"
+  ok "系统信息打印完成 (exit 0)"
   exit 0
 fi
 

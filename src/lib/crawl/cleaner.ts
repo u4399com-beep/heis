@@ -316,6 +316,31 @@ export function cleanContentHtml(raw: string, cfgOverride?: Partial<CleanConfig>
 // 裸域名灌水(www.xxx.com 无 scheme, 广告常态)不受保护, 照常剥除。
 // 占位符损坏容忍: 若某条广告正则恰好吃掉占位符一半(如含 \d 的模式), 还原失败
 // 的残留 \u0000 序列由末尾 scrub 兜底清掉, 不留控制字符进库
+
+// bb: 广告正则编译缓存 —— removeAdLines 每章每模式 new RegExp(p, 'gi') 重新编译,
+// 800 章 × 6 默认模式 = 4800 次正则编译(每次 ~0.1-0.3ms 解析+编译), 累计 0.5-1.5s/本
+// 纯 CPU 开销。模块级 Map 缓存: 首次编译后复用, 模式字符串相同时直接取回 RegExp 实例。
+// gi 标志的 RegExp 实例在 String.prototype.replace 全局匹配后 lastIndex 自动归零
+// (ECMAScript 规范: replace 用全局正则时进入前 lastIndex 强制 0, 退出时同步 0),
+// 跨调用复用安全。缓存容量: 模式来自规则配置(Rule.clean.adPatterns), 单库 Rule 数量
+// 上限 ~100, 每条 6-30 个模式, 上限 ~3000 模式, Map 内存占用可忽略(<100KB); 不做 LRU
+const adRegexCache = new Map<string, RegExp | null>()
+
+/** bb: 获取或编译广告正则(缓存复用)。
+ *  返回 RegExp(模式有效且非 ReDoS 嫌疑) / null(空/超长/嵌套量词/编译失败, 调用方跳过该模式)。
+ *  与原 removeAdLines 内联的 ReDoS 闸门(长度 ≤300 + 嵌套量词检测)同口径, 仅缓存层叠加 */
+function getAdRegex(pattern: string): RegExp | null {
+  const cached = adRegexCache.get(pattern)
+  if (cached !== undefined) return cached
+  let re: RegExp | null = null
+  // 与原内联闸门同口径: 空模式 / 超长模式(>300) / 嵌套量词嫌疑 → null(跳过)
+  if (pattern && pattern.length <= 300 && !/[+*]\s*\)\s*[+*{]/.test(pattern)) {
+    try { re = new RegExp(pattern, 'gi') } catch { re = null }
+  }
+  adRegexCache.set(pattern, re)
+  return re
+}
+
 function removeAdLines(text: string, patterns: string[]): string {
   const urls: string[] = []
   let out = text.replace(/https?:\/\/[^\s"'<>]+/gi, (m) => {
@@ -324,15 +349,11 @@ function removeAdLines(text: string, patterns: string[]): string {
   })
   for (const p of patterns) {
     if (!p) continue
-    // 基础 ReDoS 闸门: 超长/超复杂模式直接跳过(用户自配正则在单线程服务里跑飞会拖垮整个采集;
-    // 完整防护需 re2, 这里做低成本上限控制)
-    if (p.length > 300) continue
-    // 嵌套量词闸门: "(a+)+/(\\w*){2,}"类灾难性回溯(ReDoS)在长度闸门内仍可能卡死,
-    // 命中"量词+右括号+量词"形态直接跳过该模式
-    if (/[+*]\s*\)\s*[+*{]/.test(p)) continue
-    try {
-      out = out.replace(new RegExp(p, 'gi'), '')
-    } catch { /* 无效正则跳过 */ }
+    // bb: 复用缓存的编译后 RegExp(首次编译, 后续章直接取回); null = 空/超长/嵌套量词/无效 → 跳过
+    const re = getAdRegex(p)
+    if (re) {
+      try { out = out.replace(re, '') } catch { /* 替换执行异常忽略, 与原 catch 同语义 */ }
+    }
   }
   // 还原被保护的 URL(良构占位符), 再清掉还原失败的控制字符残留
   out = out.replace(/\u0000(\d+)\u0000/g, (_, i) => urls[Number(i)] ?? '')

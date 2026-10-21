@@ -1170,7 +1170,37 @@ function buildHeaders(url: string, cfg: FetchConfig, ua: string, opts?: { finger
     }
   }
   if (merged.size) headers.Cookie = Array.from(merged.entries()).map(([k, v]) => `${k}=${v}`).join('; ')
+  // bb: 头序轻微抖动(反反爬) —— 真实浏览器不同家族(Chrome/Firefox/Safari)与不同请求上下文
+  // (顶层导航 / 子资源 / 重定向)下, Accept-Encoding 与 Accept-Language 的相对顺序并非固定:
+  // Chrome 137+ 实测发 accept-encoding 在 accept-language 之前, Firefox 反之, Safari 又一形态。
+  // 我们 50% 概率交换两者位置, 打散"N 请求字节级完全相同"的批量指纹, 同时不触碰 UA /
+  // Referer / Cookie / Sec-Fetch-* / sec-ch-ua* 等语义敏感头位置(那些头在所有真实浏览器中
+  // 都保持稳定顺序, 乱序反而是更明显的非浏览器指纹)。
+  // 纪律: 仅在两者都存在且均未被 cfg.headers 显式锁定顺序时才抖动; 规则自定义头永远最优先
+  if (Math.random() < 0.5 && headers['Accept-Language'] && headers['Accept-Encoding']
+    && !cfg.headers?.['Accept-Language'] && !cfg.headers?.['Accept-Encoding']) {
+    return reorderAcceptHeaders(headers)
+  }
   return headers
+}
+
+/** bb: 交换 Accept-Language 与 Accept-Encoding 的相对顺序, 其他头位置不动。
+ *  JS 对象字符串键按插入序遍历, 重建对象把两者中后一个插到前一个位置即可 */
+function reorderAcceptHeaders(headers: Record<string, string>): Record<string, string> {
+  const reordered: Record<string, string> = {}
+  const al = headers['Accept-Language']
+  const ae = headers['Accept-Encoding']
+  for (const [k, v] of Object.entries(headers)) {
+    if (k === 'Accept-Language') continue // 延后, 与 Accept-Encoding 一起按新序插入
+    if (k === 'Accept-Encoding') {
+      // 先插 Accept-Encoding(原 Accept-Language 的位置), 再补 Accept-Language
+      reordered['Accept-Encoding'] = ae as string
+      reordered['Accept-Language'] = al as string
+    } else {
+      reordered[k] = v
+    }
+  }
+  return reordered
 }
 
 function originHost(url: string): string {

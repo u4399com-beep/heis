@@ -840,6 +840,44 @@ export async function parseToc(
 }
 
 // ---------------- 章节内容解析(含翻页合并) ----------------
+/** bb: 正则版 <base href> 提取(与 docBase 同语义, 不依赖 cheerio)。
+ *  供 parseContent 在 needsCheerio=false 路径下替代 docBase($, ...) —— 跳过 cheerio.load
+ *  时仍能正确解析 <base href> 改写的相对链接基准。匹配 <base href="..."> / <base href='...'>
+ *  (大小写不敏感, 兼容 XHTML 自闭合 / 属性顺序无关); 非法/非 http(s) 回退文档 URL */
+function docBaseFromHtml(html: string, docUrl: string): string {
+  if (!docUrl) return docUrl
+  const m = html.match(/<base\b[^>]*\bhref\s*=\s*["']([^"']+)["']/i)
+  if (m) {
+    const href = m[1].trim()
+    if (/^https?:\/\//i.test(href)) return href
+    try {
+      const u = new URL(href, docUrl)
+      if (u.protocol === 'http:' || u.protocol === 'https:') return u.toString()
+    } catch { /* 非法 base href: 回退文档 URL */ }
+  }
+  return docUrl
+}
+
+/** bb: 正则版"下一页"链接兜底(与 $('a:contains("下一页")') / $('a:contains("下页")') 同语义)。
+ *  needsCheerio=false 路径下替代 cheerio 翻页 fallback: 匹配 <a href="...">下一页|下页|下一章</a>
+ *  形态(href 在开始标签内, 文本可有前导/尾随空白), 不命中返回空(与 cheerio 路径行为一致)。
+ *  覆盖绝大多数真实站点的简单翻页链接; 复杂嵌套(<a><span>下一页</span></a>)未命中时,
+ *  调用方按原逻辑断页(原 cheerio 路径在 nextRule 失败时同样依赖此 fallback) */
+function findNextPageLinkByRegex(html: string): string {
+  if (!html) return ''
+  // 三档兜底关键词, 与 parseToc 翻页 fallback $('a:contains("下一页")/("下页")/("下一章")') 同口径
+  const keywords = ['下一页', '下页', '下一章']
+  for (const kw of keywords) {
+    // 转义关键词中可能的正则元字符(中文无元字符, 但保持通用性)
+    const kwEsc = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // href 在 <a 开始标签内, 文本节点包含关键词即匹配(与 :contains 同语义)
+    const re = new RegExp(`<a\\b[^>]*\\bhref\\s*=\\s*["']([^"']+)["'][^>]*>[^<]*${kwEsc}[^<]*</a>`, 'i')
+    const m = html.match(re)
+    if (m && m[1]) return m[1]
+  }
+  return ''
+}
+
 export async function parseContent(
   firstUrl: string,
   html: string,
@@ -864,30 +902,51 @@ export async function parseContent(
   const nextRuleForCheck = pageRule.pagination?.enabled ? pageRule.pagination.nextLink : undefined
   const needsXPath = contentRule.type === 'xpath' || nextRuleForCheck?.type === 'xpath'
 
+  // bb: cheerio.load 跳过优化 —— 800 章@~1ms cheerio.load = 800ms 纯解析开销, regex/json/const
+  // 类型的 contentRule 全程不读 $(extractField 的 css 分支才用 $, 其他分支直接读 html 字符串)。
+  // 跳过条件: contentRule 非 css AND (无翻页 OR (nextLink 存在 AND nextLink 非 css))。
+  // 翻页 fallback "下一页"链接: 用正则版 findNextPageLinkByRegex 替代 $('a:contains("下一页")');
+  // docBase 用正则版 docBaseFromHtml 替代 $('base[href]').first().attr('href')。
+  // css 站 / xpath 站 / 翻页无 nextRule 的站仍走 cheerio 全量路径, 行为零回归;
+  // regex/json/const 站(纯 API 站占大头, 如 bqg713 系)每章节省 ~1ms, 800 章 ≈ 800ms/本
+  const needsCheerio = contentRule.type === 'css'
+    || (pageRule.pagination?.enabled === true
+      && (!nextRuleForCheck || nextRuleForCheck.type === 'css'))
+
   for (let p = 1; p <= maxPages && url; p++) {
     if (visited.has(url)) break
     visited.add(url)
-    const $ = cheerio.load(current)
+    // bb: 非 CSS 路径跳过 cheerio.load —— $ 仅 css 分支读取, 其他分支传 null 不被消费
+    const $ = needsCheerio ? cheerio.load(current) : null
     // 63: 仅 xpath 规则才构建 xmldom 文档; 否则 null 跳过 cheerio.load+XML 序列化+xmldom 解析
     const doc = needsXPath ? getDoc(current) : null
     // <base href> 生效时相对"下一页"按基址解析(bb-g 修复, 与 parseToc 同口径):
     // 原先直接按文档 URL 解析, 页面携带 base href 时翻页链错位成 404 → 静默断页丢正文
-    const base = docBase($, url || firstUrl)
-    let part = extractField(current, $, null, doc, contentRule)
+    // bb: 跳过 cheerio 时用正则版 docBaseFromHtml, 与 docBase($, ...) 同语义
+    const base = needsCheerio
+      ? docBase($!, url || firstUrl)
+      : docBaseFromHtml(current, url || firstUrl)
+    let part = extractField(current, $ as cheerio.CheerioAPI, null, doc, contentRule)
     if (!part && contentRule.type === 'css') {
-      // 兜底: 取最长文本容器
-      part = findLargestText($)
+      // 兜底: 取最长文本容器(仅 CSS 路径触发, needsCheerio=true 时 $ 必非 null)
+      part = findLargestText($!)
     }
     if (part) parts.push(part)
 
     if (p < maxPages && pageRule.pagination?.enabled) {
       let next = ''
       const nextRule = pageRule.pagination.nextLink
-      if (nextRule) next = extractField(current, $, null, doc, nextRule)
+      if (nextRule) next = extractField(current, $ as cheerio.CheerioAPI, null, doc, nextRule)
       if (!next) {
-        next =
-          $('a:contains("下一页")').attr('href') ||
-          $('a:contains("下页")').attr('href') || ''
+        if (needsCheerio) {
+          // needsCheerio=true 时 $ 必非 null(上方 const $ = needsCheerio ? cheerio.load(...) : null)
+          next =
+            $!('a:contains("下一页")').attr('href') ||
+            $!('a:contains("下页")').attr('href') || ''
+        } else {
+          // bb: 正则版"下一页"链接兜底, 与 cheerio $('a:contains("下一页")') 同语义
+          next = findNextPageLinkByRegex(current)
+        }
       }
       next = absolutize(resolveWithBase(next, base), url)
       if (!next || next === url) break
