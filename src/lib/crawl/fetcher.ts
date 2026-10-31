@@ -1155,9 +1155,19 @@ function buildHeaders(url: string, cfg: FetchConfig, ua: string, opts?: { finger
     }
   }
   Object.assign(headers, cfg.headers)
-  if (chainReferer) headers.Referer = chainReferer
-  else if (explicitReferer) headers.Referer = explicitReferer
-  else if (cfg.referer !== false && origin) headers.Referer = origin
+  // bc: Referer 头按 strict-origin-when-cross-origin(Chrome 默认)策略裁剪 ——
+  // 同源发完整 URL, 跨源发 origin-only, HTTPS→HTTP 降级不发。原实现 chainReferer/
+  // explicitReferer 一律发完整 URL, 跨源请求暴露完整路径是真实浏览器不会出现的指纹矛盾。
+  // 优先级: chainReferer(refererChain 注入的来源页) > explicitReferer(逐跳重定向前一跳 URL)
+  // > origin(目标站自身 origin, 默认档); cfg.headers.Referer 已由上方 Object.assign 合并,
+  // 此处仅当未显式配置时按策略注入(规则自定义 Referer 永远最优先, 不被裁剪)。
+  if (!cfg.headers?.Referer && !cfg.headers?.referer) {
+    const rawReferer = chainReferer || explicitReferer || (cfg.referer !== false ? origin : '')
+    if (rawReferer) {
+      const policyReferer = applyReferrerPolicy(rawReferer, url)
+      if (policyReferer) headers.Referer = policyReferer
+    }
+  }
   // Cookie 合并去重: 同名键以罐中值(服务端最新 Set-Cookie)为准, 避免拼出 "a=1; a=9" 重复 Cookie 头
   const merged = new Map<string, string>()
   // 27-A: 传完整 url 给 cookieJar.get 启用 path 过滤(CookieJar 新实现按 path 前缀过滤);
@@ -1205,6 +1215,39 @@ function reorderAcceptHeaders(headers: Record<string, string>): Record<string, s
 
 function originHost(url: string): string {
   try { return new URL(url).origin } catch { return '' }
+}
+
+// ---------- bc: Referrer policy 模拟 (strict-origin-when-cross-origin) ----------
+/**
+ * bc: Chrome 默认 Referrer policy = strict-origin-when-cross-origin 的精确模拟。
+ * 原实现: chainReferer / explicitReferer / origin 三档一律发完整 URL(chainReferer/explicitReferer)
+ * 或纯 origin(默认档), 但真实浏览器按 referrer policy 裁剪:
+ *  - 同源(scheme+host+port 完全一致): 发完整 URL(含 path/query)
+ *  - 跨源: 仅发 origin(scheme+host+port, 不含 path/query)——防止跨站泄漏用户浏览路径
+ *  - HTTPS→HTTP 降级: 不发 Referer(浏览器安全策略, 防 HTTPS 站 Referer 泄漏到 HTTP 明文)
+ * 原实现的指纹矛盾: 跨源请求发完整 URL(chainReferer=目录页完整 URL, 目标=章节页跨子域/跨域)
+ * 是真实浏览器不会出现的行为(WAF 可据此判定非浏览器)。本函数按策略裁剪, 行为对齐 Chrome。
+ * 注: 同源判定用 origin 严格相等(scheme+host+port), 与 secFetchSite 的 same-origin 口径一致;
+ * 跨源但同注册域(如 a.example.com→b.example.com)按 strict-origin-when-cross-origin 仍只发 origin
+ * (Chrome 该策略下不区分 same-site/cross-site, 跨源一律 origin-only)。
+ * 解析失败/空输入: 返回 ''(安全侧倒, 不发比发错更安全)。
+ */
+function applyReferrerPolicy(refererUrl: string, targetUrl: string): string {
+  if (!refererUrl) return ''
+  let refUrl: URL
+  let tgtUrl: URL
+  try {
+    refUrl = new URL(refererUrl)
+    tgtUrl = new URL(targetUrl)
+  } catch {
+    return ''
+  }
+  // HTTPS → HTTP 降级: 不发 Referer(浏览器安全策略)
+  if (refUrl.protocol === 'https:' && tgtUrl.protocol === 'http:') return ''
+  // 同源(scheme + host + port 完全一致): 发完整 URL
+  if (refUrl.origin === tgtUrl.origin) return refererUrl
+  // 跨源: 仅发 origin(不含 path/query/fragment)
+  return refUrl.origin
 }
 
 // ---------- ba: 反反爬 — 诱饵请求(decoy) ----------
@@ -2605,10 +2648,12 @@ export async function fetchBinary(
         return null
       }
       const headers = { ...baseHeaders }
-      // 第二跳起把前一跳 URL 作 Referer(真实浏览器口径)
+      // 第二跳起把前一跳 URL 作 Referer(真实浏览器口径); bc: 按 strict-origin-when-cross-origin
+      // 策略裁剪——跨源跳仅发 origin, HTTPS→HTTP 降级不发(与 buildHeaders 同款策略, 对齐 Chrome)
       if (prevHopUrl) {
-        headers.Referer = prevHopUrl
-        // Sec-Fetch-Site 跟随 Referer 关系重新推导
+        const policyReferer = applyReferrerPolicy(prevHopUrl, hopUrl)
+        if (policyReferer) headers.Referer = policyReferer
+        // Sec-Fetch-Site 跟随 Referer 关系重新推导(用原始 prevHopUrl 推导, 不受裁剪影响)
         if (headers['Sec-Fetch-Site']) headers['Sec-Fetch-Site'] = secFetchSite(prevHopUrl, hopUrl)
       }
       const init: RequestInit & { proxy?: string } = { headers, signal: controller.signal, redirect: 'manual' }

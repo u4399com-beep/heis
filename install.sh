@@ -28,6 +28,8 @@
 #   --no-rebuild      仅 docker compose up -d, 不带 --build(配合已构建好的镜像)
 #   --no-autofill     等价 AUTO_FILL=0, 不自动导入规则/任务
 #   --update          git pull --ff-only 后走正常安装流程(升级前自动备份 DB)
+#   --health          快速健康检查(容器运行 + HTTP 200 from :3000 + DB 文件存在)
+#                     返回 0=健康, 1=不健康; 比 --doctor 简单(只 pass/fail, 无诊断细节)
 #   --status          打印当前运行状态(容器/版本/数据大小) 后退出, 不安装
 #   --info            打印系统信息(版本/提交/DB 与数据大小/Docker 状态/站点·规则·书籍计数)
 #                     比 --status 详细, 比 --doctor 少诊断; 只读后退出, 不安装
@@ -83,10 +85,13 @@ VERSION_ONLY="${VERSION_ONLY:-0}"
 # bb: INFO_ONLY: 1=打印系统信息(版本/提交/DB 与数据大小/Docker/数据计数)后 exit 0
 # (只读, 不写 install.log; 比 --status 详细, 比 --doctor 少诊断)
 INFO_ONLY="${INFO_ONLY:-0}"
+# bc: HEALTH_ONLY: 1=快速健康检查(容器运行 + HTTP 200 from :3000 + DB 文件存在)
+# 返回 0=健康, 1=不健康; 比 --doctor 简单(只 pass/fail, 无诊断细节), 适合 cron/监控脚本调用
+HEALTH_ONLY="${HEALTH_ONLY:-0}"
 case "${1:-}" in
   --help|-h)
-    # 打印脚本顶部 doc comment 块(2~54 行, 含子命令与环境变量说明)作为帮助
-    sed -n '2,57p' "$0"
+    # 打印脚本顶部 doc comment 块(2~59 行, 含子命令与环境变量说明)作为帮助
+    sed -n '2,59p' "$0"
     exit 0
     ;;
   --no-rebuild)
@@ -103,6 +108,9 @@ case "${1:-}" in
     ;;
   --info)
     INFO_ONLY=1
+    ;;
+  --health)
+    HEALTH_ONLY=1
     ;;
   --version)
     VERSION_ONLY=1
@@ -130,10 +138,11 @@ case "${1:-}" in
     ;;
 esac
 
-# ---------- install.log 轮转(单次保留 current + 1 份, > 1MB 触发) ----------
-# --logs / --reset / --version / --info 等只读/清理子命令不触发轮转(--logs 要读完整 install.log,
-# --reset 即将删 install.log, --version/--info 是纯查询不应写 install.log; 轮转它们会破坏语义)
-if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ "$INFO_ONLY" = "0" ] && [ -f "install.log" ]; then
+# ---------- install.log 轮转(单次保留 current + 1 份, > 1 MB 触发) ----------
+# --logs / --reset / --version / --info / --health 等只读/清理子命令不触发轮转
+# (--logs 要读完整 install.log, --reset 即将删 install.log, --version/--info/--health 是
+# 纯查询不应写 install.log; 轮转它们会破坏语义)
+if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ "$INFO_ONLY" = "0" ] && [ "$HEALTH_ONLY" = "0" ] && [ -f "install.log" ]; then
   # 跨平台取文件大小字节: Linux 用 stat -c %s, macOS/BSD 用 stat -f %z
   LOG_SIZE=$(stat -c %s install.log 2>/dev/null || stat -f %z install.log 2>/dev/null || echo 0)
   if [ "${LOG_SIZE:-0}" -gt 1048576 ]; then
@@ -142,11 +151,11 @@ if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" 
 fi
 
 # ---------- install.log: 全程会话日志(支持/调试用; .gitignore 已含 *.log) ----------
-# --logs/--reset/--version/--info 不 tee 进 install.log: --logs 要读 install.log 不能边读边写;
-# --reset 要删 install.log 不能边删边写; --version/--info 是纯查询不应创建 install.log;
-# --help 走 sed 早退不经此行无影响
+# --logs/--reset/--version/--info/--health 不 tee 进 install.log: --logs 要读 install.log 不能
+# 边读边写; --reset 要删 install.log 不能边删边写; --version/--info/--health 是纯查询不应
+# 创建 install.log; --help 走 sed 早退不经此行无影响
 # --status/--rollback/--update/--uninstall 仍 tee(便于回看; 与既有行为一致)
-if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ "$INFO_ONLY" = "0" ]; then
+if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ "$INFO_ONLY" = "0" ] && [ "$HEALTH_ONLY" = "0" ]; then
   exec > >(tee -a install.log) 2>&1
 fi
 
@@ -966,6 +975,79 @@ if [ "$DOCTOR_ONLY" = "1" ]; then
     exit 1
   fi
   exit 0
+fi
+
+# ---------- --health: 快速健康检查(容器运行 + HTTP 200 from :3000 + DB 文件存在) 后退出 ----------
+# bc: 比 --doctor 简单(3 项 pass/fail, 无诊断细节), 适合 cron/监控脚本调用。
+# 退出码: 0=全部通过(健康), 1=任一失败(不健康)。不写 install.log(HEALTH_ONLY 已在 tee/轮转
+# 条件中排除), 不启动 Docker 安装流程。HTTP 检查用 curl(优先)或 wget 兜底, 都不可用时该项
+# 标记失败但不阻断其余项检查; 超时 5s 防止慢响应拖住 cron。
+if [ "$HEALTH_ONLY" = "1" ]; then
+  # 关闭 on_error trap: --health 是只读检查, 任何失败都不应触发安装失败排查清单
+  trap - EXIT
+  HEALTH_OK=1  # 1=不健康(默认), 全部通过才置 0
+
+  # 1. 容器运行检查(Docker 不可用则该项失败)
+  HEALTH_CONTAINER="未运行"
+  HEALTH_DOCKER=()
+  if command -v docker >/dev/null 2>&1; then
+    if docker info >/dev/null 2>&1; then
+      HEALTH_DOCKER=(docker)
+    elif [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+      HEALTH_DOCKER=($SUDO docker)
+    fi
+  fi
+  if [ "${#HEALTH_DOCKER[@]}" -gt 0 ]; then
+    HEALTH_C_STATE=$("${HEALTH_DOCKER[@]}" inspect --format '{{.State.Status}}' "$APP_NAME" 2>/dev/null || echo "")
+    if [ "$HEALTH_C_STATE" = "running" ]; then
+      HEALTH_CONTAINER="运行中"
+    fi
+  fi
+
+  # 2. HTTP 200 from :3000(curl 优先, wget 兜底, 都不可用则该项失败)
+  HEALTH_HTTP="失败"
+  HEALTH_HTTP_CODE=""
+  if command -v curl >/dev/null 2>&1; then
+    HEALTH_HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://localhost:${HOST_PORT}/" 2>/dev/null || echo "000")
+  elif command -v wget >/dev/null 2>&1; then
+    # wget 兜底: -S 拿状态行, 提取 HTTP 码; --timeout=5 含连接+读取
+    HEALTH_HTTP_CODE=$(wget -S -q -O /dev/null --timeout=5 "http://localhost:${HOST_PORT}/" 2>&1 | grep -oE 'HTTP/[0-9.]+ [0-9]+' | tail -n1 | grep -oE '[0-9]+$' || echo "000")
+  fi
+  if [ "$HEALTH_HTTP_CODE" = "200" ]; then
+    HEALTH_HTTP="OK (HTTP 200)"
+  elif [ -n "$HEALTH_HTTP_CODE" ] && [ "$HEALTH_HTTP_CODE" != "000" ]; then
+    HEALTH_HTTP="失败 (HTTP ${HEALTH_HTTP_CODE})"
+  else
+    HEALTH_HTTP="失败 (无 curl/wget 或连接超时)"
+  fi
+
+  # 3. DB 文件存在检查
+  HEALTH_DB="不存在"
+  if [ -f "db/custom.db" ]; then
+    HEALTH_DB="存在 ($(du -sh db/custom.db 2>/dev/null | awk '{print $1}'))"
+  fi
+
+  # 汇总判定: 容器运行 + HTTP 200 + DB 文件存在, 三项全过才健康
+  if [ "$HEALTH_CONTAINER" = "运行中" ] && [ "$HEALTH_HTTP_CODE" = "200" ] && [ -f "db/custom.db" ]; then
+    HEALTH_OK=0
+  fi
+
+  info "heis 健康检查 (project: ${PROJECT_DIR}, port: ${HOST_PORT})"
+  info "═══════════════════════════════════════════════"
+  if [ "$HEALTH_OK" -eq 0 ]; then
+    info "[✓] 容器:   ${HEALTH_CONTAINER}"
+    info "[✓] HTTP:   ${HEALTH_HTTP}"
+    info "[✓] 数据库: ${HEALTH_DB}"
+    info "═══════════════════════════════════════════════"
+    ok "健康检查通过 (exit 0)"
+  else
+    info "[✗] 容器:   ${HEALTH_CONTAINER}"
+    info "[✗] HTTP:   ${HEALTH_HTTP}"
+    info "[✗] 数据库: ${HEALTH_DB}"
+    info "═══════════════════════════════════════════════"
+    err "健康检查未通过 (exit 1)"
+  fi
+  exit "$HEALTH_OK"
 fi
 
 # ---------- --upgrade-config: 配置迁移检查, 必要时修复 后退出 ----------

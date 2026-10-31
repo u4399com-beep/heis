@@ -1161,6 +1161,27 @@ export class TaskRunner {
     let batchSeq = 0
     let lastLoggedThread = -1
     let lastLoggedInterval = -1
+    // bc: 内容哈希去重 — 部分源站对未授权/不存在章节返回相同占位正文(如"本章未开放"),
+    // 同一本书多个章节返回字节级完全相同内容(实锤: 番茄/七猫部分章节 VIP 锁返回同一 HTML
+    // 壳页)。本书范围内跟踪 cleaned 内容的 FNV-1a 32 位哈希 → 出现次数 Map; 同一哈希出现
+    // ≥3 次时视为占位正文, 跳过 DB 写入(章节保持 fetched=false, 下次增量重试; 阈值 3 避免
+    // 误杀相似但合法的章节如"作者的话")。
+    // FNV-1a: 快于 crypto SHA(无同步开销/无依赖), 32 位空间对单本书(≤万章)冲突率可忽略;
+    // 仅对 cleaned 长度 ≥ 200 的内容启用(短内容 hash 碰撞概率高 + 合法短章不该被误杀)。
+    const CONTENT_HASH_DEDUP_THRESHOLD = 3
+    const CONTENT_HASH_MIN_LEN = 200
+    const contentHashCounts = new Map<string, number>()
+    let placeholderSkipped = 0
+    let lastPlaceholderLogAt = 0
+    /** bc: FNV-1a 32 位哈希(快, 无依赖, 单本书范围内冲突率可忽略) */
+    const fnv1aHash32 = (s: string): string => {
+      let h = 0x811c9dc5
+      for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i)
+        h = Math.imul(h, 0x01000193)
+      }
+      return (h >>> 0).toString(16)
+    }
     // 59-A: 批量 DB 写 buffer —— 收集本批所有章节正文写入, Promise.all 结束后用 $transaction
     // 批量 flush(单次 fsync 替代逐章 fsync, SQLite delete 模式下采集耗时大幅降低).
     // 每批 while 循环迭代末尾清空, 生命周期严格与本批对齐.
@@ -1181,34 +1202,47 @@ export class TaskRunner {
     const WRITE_FLUSH_THRESHOLD = 24
     // ba: 提取 flush 为闭包 —— while 内条件调用 + 循环外末次 drain 共用同一逻辑.
     // 捕获 pendingUpdates/pendingCreates(done/consecutiveErrs/speedupLevel 等 let 变量
-    // 按引用, 闭包内 ++/=0 直接反映到外层). buildUpdateData/p2025 降级/统计回填/加速累计
+    // 按引用, 闭包内 ++/=0 直接反映到外层). rawUpdate/p2025 降级/统计回填/加速累计
     // 全部内聚于此, 与原 59-A 内联块逐行等价(零行为回归, 仅调用时机由"每批"变"阈值/失败/末批").
     const flushPending = async (): Promise<void> => {
       if (pendingUpdates.length === 0 && pendingCreates.length === 0) return
-      const buildUpdateData = (w: PendingWrite): {
-        content: string | null; filePath: string | null; storage: string; wordCount: number; fetched: boolean
-      } => w.storage === 'txt'
-        ? { content: null, filePath: w.rel, storage: 'txt', wordCount: w.plainLen, fetched: true }
-        : { content: w.cleaned, filePath: null, storage: 'db', wordCount: w.plainLen, fetched: true }
+      // bc: 单条参数化 UPDATE SQL 构造(供阶段1 事务批量 + 降级逐条复用)。
+      // 改用 $executeRaw 替代 db.chapter.update 的原因:
+      //  ① Prisma update() 在 SQLite 下 UPDATE 后额外 SELECT 回读更新行(我们不消费返回值,
+      //     SELECT 白跑), 800 章 × ~0.1ms SELECT ≈ 80ms 纯浪费; raw SQL 跳过此回读。
+      //  ② Prisma runtime 每次update() 走模型校验 + SQL 生成 ~0.1-0.2ms, 800 章 ≈ 80-160ms;
+      //     raw SQL SQL 字符串恒定, SQLite prepared statement 缓存命中, 仅参数绑定开销。
+      //  ③ updatedAt 必须显式写入(@updatedAt 注解只在 Prisma update() 路径自动触发, raw SQL
+      //     不拦截); 缺省会让 @@index([updatedAt]) 消费的查询(如"最近更新章节")拿到旧时间戳。
+      //  ④ Prisma tagged template 自动参数化(无注入风险); null/Date/number/string 均正确绑定。
+      // P2025 等价: $executeRaw 返回受影响行数(0=行不存在, 等价 Prisma P2025)→ 降级 create。
+      const now = new Date()
+      const rawUpdate = (w: PendingWrite) => {
+        const content = w.storage === 'txt' ? null : w.cleaned
+        const filePath = w.storage === 'txt' ? w.rel : null
+        return db.$executeRaw`UPDATE "Chapter" SET "content" = ${content}, "filePath" = ${filePath}, "storage" = ${w.storage}, "wordCount" = ${w.plainLen}, "fetched" = ${1}, "updatedAt" = ${now} WHERE "id" = ${w.chId}`
+      }
 
       // 阶段1: 批量 update(happy path: 单事务单 fsync)
       const p2025Fallens: PendingWrite[] = []
       if (pendingUpdates.length > 0) {
         try {
-          await db.$transaction(
-            pendingUpdates.map((w) =>
-              db.chapter.update({ where: { id: w.chId }, data: buildUpdateData(w) })
-            )
-          )
-        } catch {
-          // 事务失败(大概率 P2025 某章被并发删除致整体回滚) → 降级逐条 update
-          const results = await Promise.allSettled(
-            pendingUpdates.map((w) =>
-              db.chapter.update({ where: { id: w.chId }, data: buildUpdateData(w) })
-            )
-          )
+          const results = await db.$transaction(pendingUpdates.map((w) => rawUpdate(w)))
+          // $executeRaw 返回受影响行数(number); 0 = 行不存在(P2025 等价)→ 降级 create
           pendingUpdates.forEach((w, i) => {
-            if (results[i].status === 'rejected') p2025Fallens.push(w)
+            const r = results[i]
+            if (typeof r !== 'number' || r === 0) p2025Fallens.push(w)
+          })
+        } catch {
+          // 事务失败(大概率 P2025 某章被并发删除致整体回滚) → 降级逐条 raw update
+          const results = await Promise.allSettled(pendingUpdates.map((w) => rawUpdate(w)))
+          pendingUpdates.forEach((w, i) => {
+            const r = results[i]
+            if (r.status === 'rejected') {
+              p2025Fallens.push(w)
+            } else if (r.value === 0) {
+              p2025Fallens.push(w)
+            }
           })
         }
       }
@@ -1230,14 +1264,15 @@ export class TaskRunner {
               wordCount: w.plainLen, fetched: true,
             },
           })
-        } catch (e: any) {
+        } catch (e: unknown) {
           // zz-d: create 失败(P2025 书被删/真 DB 故障)必须计 error + 连败熔断推进
           createFailures++
           stats.errors++
           consecutiveErrs++
           // 66: create 失败属源站故障的下游表现 → 加速档归零
           resetAdaptiveSpeedup()
-          await this.log(taskId, 'error', `章节创建失败 ${w.q.title}: ${e?.message?.slice(0, 100)}`)
+          const createErrMsg = e instanceof Error ? e.message : String(e)
+          await this.log(taskId, 'error', `章节创建失败 ${w.q.title}: ${createErrMsg.slice(0, 100)}`)
         }
       }
 
@@ -1408,6 +1443,28 @@ export class TaskRunner {
             }
             const chId0 = q.chId || idMap.get(q.url)
             let rel: string | null = null
+            // bc: 内容哈希去重检测 —— 在 txt 落盘/DB push 之前检查, 命中即跳过本章全部写入
+            // (txt 文件也不落盘, DB 不 push, 章节保持 fetched=false)。仅在 cleaned 长度 ≥
+            // CONTENT_HASH_MIN_LEN 时启用: 短内容(如空章/极短章)hash 碰撞概率高且合法短章
+            // 不该被误杀。同一本书内同一 hash 出现 ≥3 次判定为占位正文(阈值 3: 1-2 次巧合
+            // 可能, ≥3 次几乎必然是站点占位壳)。跳过的章节计入 done(进度条前进) +
+            // placeholderSkipped(统计), 不计入 errors/不触发熔断(占位非源站故障)。
+            if (cleaned.length >= CONTENT_HASH_MIN_LEN) {
+              const hash = fnv1aHash32(cleaned)
+              const count = (contentHashCounts.get(hash) || 0) + 1
+              contentHashCounts.set(hash, count)
+              if (count >= CONTENT_HASH_DEDUP_THRESHOLD) {
+                placeholderSkipped++
+                done++
+                progress.contentDone = done
+                // 节流日志: 首次跳过 + 此后每 10 次打一条, 避免刷屏
+                if (placeholderSkipped === 1 || placeholderSkipped - lastPlaceholderLogAt >= 10) {
+                  await this.log(taskId, 'warn', `bc: 疑似占位正文跳过 (内容哈希 ${hash} 在本书已出现 ${count} 次): ${q.title.slice(0, 60)}; 章节保持未采集, 下次增量重试`)
+                  lastPlaceholderLogAt = placeholderSkipped
+                }
+                return
+              }
+            }
             // 59-A: 批量 DB 写优化 —— 正文内容不再逐章 update, 而是收集到 pendingWrites
             // 在 Promise.all 结束后用 $transaction 批量 flush(SQLite delete 模式下每独立
             // write 都触发 journal+fsync, 800 章=800 次 fsync; 事务批量化降至每批 1 次 fsync).
@@ -1501,7 +1558,9 @@ export class TaskRunner {
     // 修前停止一册未采完的书仍会(1)误记"《书》完成"(2)发下拉词引擎网络请求(最长8s, 拖住
     // 停止收尾)(3)booksDone 虚增(书未采完)(4)旧进度回写; 漂移时同理且全部归新循环所有
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
-    await this.log(taskId, 'success', `《${bookName}》完成: ${done}章正文已采集 (共${tocItems.length}章)`)
+    // bc: 完成日志附占位跳过计数(若 >0), 便于管理员判断"实际入库章节数 < 目录章节数"的根因
+    const phNote = placeholderSkipped > 0 ? ` (占位跳过${placeholderSkipped}章, 下次增量重试)` : ''
+    await this.log(taskId, 'success', `《${bookName}》完成: ${done}章正文已采集 (共${tocItems.length}章)${phNote}`)
 
     // ---------- 6. 搜索引擎下拉关键词 ----------
     // ab-b 注(设计如此): 下拉词走外部搜索引擎(suggest.ts 直连), 不经 gateFetch、不传 minGapMs
