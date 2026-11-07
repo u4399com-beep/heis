@@ -110,8 +110,8 @@ IMPORT_RULES_ONLY="${IMPORT_RULES_ONLY:-0}"
 IMPORT_RULES_FILE="${IMPORT_RULES_FILE:-}"
 case "${1:-}" in
   --help|-h)
-    # 打印脚本顶部 doc comment 块(2~62 行, 含子命令与环境变量说明)作为帮助
-    sed -n '2,62p' "$0"
+    # 打印脚本顶部 doc comment 块(2~73 行, 含子命令/环境变量/退出码说明)作为帮助
+    sed -n '2,73p' "$0"
     exit 0
     ;;
   --no-rebuild)

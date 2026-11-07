@@ -2337,8 +2337,25 @@ export interface FetchResult {
 /**
  * 统一抓取入口: 未配置 mirrorDomains 时单 host 直通 fetchPageOnce(与历史行为逐字节一致);
  * 配置后按镜像组失败驱动切换(dd-b, 语义见镜像段注释)
+ *
+ * 请求合并(3a 效率优化): 同一 URL 的并发请求共享同一 in-flight Promise —— 两个并行任务
+ * 目标同一章节 URL 时(如 autoRefresh 与手动任务重叠), 第二个调用直接 await 第一个的
+ * Promise 而非重复发请求。合并键仅 URL(不同 engine/proxy 的结果仍是"该 URL 的页面",
+ * browser 版本更准确, 合并到 browser 结果反而是提升); Map 入口在 Promise 定局后 finally
+ * 清除, 无 TTL 泄漏。hostGate 槽位仍各自独立获取/释放(语义不变, 合并仅省 HTTP 请求本身)。
  */
+const inflightFetches = new Map<string, Promise<FetchResult>>()
 export async function fetchPage(url: string, cfgOverride?: Partial<FetchConfig>): Promise<FetchResult> {
+  // 请求合并: 同 URL 已有 in-flight 请求时直接 await 共享 Promise(省重复 HTTP 请求)
+  const existing = inflightFetches.get(url)
+  if (existing) return existing
+  const p = fetchPageInner(url, cfgOverride).finally(() => inflightFetches.delete(url))
+  inflightFetches.set(url, p)
+  return p
+}
+
+/** fetchPage 真实逻辑(合并层之下) */
+async function fetchPageInner(url: string, cfgOverride?: Partial<FetchConfig>): Promise<FetchResult> {
   // an 轮: 接线 proxy-config — FOREIGN_PROXY_URL/PROXY_URL 环境变量自动注入
   // (仅当 cfgOverride 无 proxyUrl 时填充, 尊重规则自身的代理配置优先级)
   const cfg: FetchConfig = { ...DEFAULT_FETCH_CONFIG, ...applyProxyToConfig(cfgOverride ?? {}) as Partial<FetchConfig> }

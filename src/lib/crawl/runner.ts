@@ -1269,31 +1269,50 @@ export class TaskRunner {
       }
 
       // 阶段2: 创建新章(无 chId 的 + P2025 降级的)
+      // 效率优化: 批量 createMany 替代逐章 create(与书首建章 L1086 同模式)。SQLite 每独立
+      // write 触发 journal+fsync, 逐章 create 在 flush 积累 ~24 章时 = 24 次 fsync; createMany
+      // 单事务单 fsync。批量失败(P2025 某章 idx 冲突/真 DB 故障)降级回逐章 create 兜底,
+      // 失败章计入 createFailures 走原 zz-d 语义(error+连败+加速归零), 行为与原实现逐章一致。
       const allCreates: PendingWrite[] = [
         ...pendingCreates.map((c) => ({ ...c, chId: '' })),
         ...p2025Fallens,
       ]
       let createFailures = 0
-      for (const w of allCreates) {
+      if (allCreates.length > 0) {
         try {
-          await db.chapter.create({
-            data: {
+          await db.chapter.createMany({
+            data: allCreates.map((w) => ({
               bookId, idx: w.q.idx, title: w.q.title, url: w.q.url, volume: w.q.volume,
               content: w.storage === 'txt' ? null : w.cleaned,
               filePath: w.rel,
               storage: w.storage,
               wordCount: w.plainLen, fetched: true,
-            },
+            })),
           })
-        } catch (e: unknown) {
-          // zz-d: create 失败(P2025 书被删/真 DB 故障)必须计 error + 连败熔断推进
-          createFailures++
-          stats.errors++
-          consecutiveErrs++
-          // 66: create 失败属源站故障的下游表现 → 加速档归零
-          resetAdaptiveSpeedup()
-          const createErrMsg = e instanceof Error ? e.message : String(e)
-          await this.log(taskId, 'error', `章节创建失败 ${w.q.title}: ${createErrMsg.slice(0, 100)}`)
+        } catch {
+          // 批量失败(大概率某章 idx 撞 @@unique([bookId, idx]) 或 P2025 书被删) → 降级逐章 create
+          for (const w of allCreates) {
+            try {
+              await db.chapter.create({
+                data: {
+                  bookId, idx: w.q.idx, title: w.q.title, url: w.q.url, volume: w.q.volume,
+                  content: w.storage === 'txt' ? null : w.cleaned,
+                  filePath: w.rel,
+                  storage: w.storage,
+                  wordCount: w.plainLen, fetched: true,
+                },
+              })
+            } catch (e: unknown) {
+              // zz-d: create 失败(P2025 书被删/真 DB 故障)必须计 error + 连败熔断推进
+              createFailures++
+              stats.errors++
+              consecutiveErrs++
+              // 66: create 失败属源站故障的下游表现 → 加速档归零
+              resetAdaptiveSpeedup()
+              const createErrMsg = e instanceof Error ? e.message : String(e)
+              await this.log(taskId, 'error', `章节创建失败 ${w.q.title}: ${createErrMsg.slice(0, 100)}`)
+            }
+          }
         }
       }
 
@@ -1327,28 +1346,34 @@ export class TaskRunner {
       if (rt.stopped || rt.epoch !== myEpoch) break
 
       // 在线调参即时生效: 每批次实时读任务行(原来用书首快照, 大部头中途调线程/间隔要等下一本书才生效)
+      // 效率优化: DB 读降频至每 3 批一次(原每批一次, 800 章@batchSize=12 ≈ 67 次 DB roundtrip
+      // 纯为在线调参; 调参是低频操作, 3 批延迟 ≈ 12-36s 可接受)。status 守卫(stopped/paused)
+      // 是 rt.stopped/rt.epoch 主控路径的备份安全网(recoverOnBoot/直改 DB 场景), 3 批延迟不影响
+      // 正常 UI 控制路径(controlInner 直接改 rt)。非读批用书首快照 nextThreads/nextInterval 兜底。
       let threads = nextThreads()
       let baseInterval = nextInterval()
-      try {
-        const live = await db.task.findUnique({
-          where: { id: taskId },
-          select: { threadMin: true, threadMax: true, intervalMin: true, intervalMax: true, status: true },
-        })
-        if (live) {
-          // DB 状态守卫: 外部把任务改 paused/stopped(recoverOnBoot/管理操作)时, 内存循环同步停下,
-          // 防止"内存运行中/DB已暂停"的僵尸状态各自为政
-          if (live.status === 'stopped') { rt.stopped = true; rt.paused = false; break }
-          if (live.status === 'paused') {
-            if (!rt.paused) {
-              rt.paused = true
-              await this.log(taskId, 'warn', '检测到任务状态为暂停, 批次循环挂起(点击继续可恢复)')
+      if (batchSeq === 0 || batchSeq % 3 === 0) {
+        try {
+          const live = await db.task.findUnique({
+            where: { id: taskId },
+            select: { threadMin: true, threadMax: true, intervalMin: true, intervalMax: true, status: true },
+          })
+          if (live) {
+            // DB 状态守卫: 外部把任务改 paused/stopped(recoverOnBoot/管理操作)时, 内存循环同步停下,
+            // 防止"内存运行中/DB已暂停"的僵尸状态各自为政
+            if (live.status === 'stopped') { rt.stopped = true; rt.paused = false; break }
+            if (live.status === 'paused') {
+              if (!rt.paused) {
+                rt.paused = true
+                await this.log(taskId, 'warn', '检测到任务状态为暂停, 批次循环挂起(点击继续可恢复)')
+              }
+              continue
             }
-            continue
+            threads = randInt(clampMin(live.threadMin, live.threadMax), live.threadMax)
+            baseInterval = randInt(clampMin(live.intervalMin, live.intervalMax), live.intervalMax)
           }
-          threads = randInt(clampMin(live.threadMin, live.threadMax), live.threadMax)
-          baseInterval = randInt(clampMin(live.intervalMin, live.intervalMax), live.intervalMax)
-        }
-      } catch { /* 读取失败沿用书首快照 */ }
+        } catch { /* 读取失败沿用书首快照 */ }
+      }
       // 61: 自适应退避(反反爬) —— 连续章节失败时自动放大 minGapMs, 防止硬敲被限流/被拦
       // 站点触发 IP 封禁。连续失败 <3 不退避(正常抖动); ≥3 开始退避, 每多 2 次翻一档,
       // 上限 8x(1000ms→8000ms)。任意成功章在批末重置 consecutiveErrs=0(下方既有逻辑),
@@ -1372,7 +1397,13 @@ export class TaskRunner {
       // 12 章@1s 间隔 ≈ 11s 安全; 间隔 2s 时 4 倍=12 章 ≈ 22s 仍安全, 间隔 3s+ 时自动收回到
       // threads(不放大)避免触 30s 超时。原行为(批次=threads)在 minGapMs 已限速前提下吞吐不变,
       // 此优化纯粹消除批次间空闲间隙 + 减少 while 循环迭代次数(267 次→67 次)降低调度开销
-      const batchSize = interval >= 3000 ? threads : Math.max(threads, threads * 4)
+      // 硬上限 24: 低间隔(加速档 3, interval≈600ms)时 4 倍预取 = threads×4 可达 24+, 但吞吐
+      // 仍由 minGapMs 把控(1/interval), 多余深度只增队列内存与 flush 粒度无吞吐收益。钳 24
+      // 兼顾预取收益(填满 hostGate 等待队列)与内存边界(每章 ~5KB cleaned + DB pending 行)
+      const batchSize = Math.min(
+        interval >= 3000 ? threads : Math.max(threads, threads * 4),
+        24,
+      )
       const batch = queue.splice(0, batchSize)
       progress.lastThread = threads
       progress.lastInterval = interval
@@ -1415,6 +1446,12 @@ export class TaskRunner {
             // 换代 AbortError、hostGate 槽满 HostGateTimeout)非源站拦截直接外抛不重试,
             // 重试无意义且拖累停止响应。二次仍败 → 抛首次错误走外层 catch 按原口径分类
             // (isFetchTimeout/AbortError/HostGateTimeout/else 计 error/熔断/豁免)
+            //
+            // 效率优化(浏览器重试闸门): 原实现任意失败(除 Abort/HostGateTimeout)都触发浏览器
+            // 重试, 但瞬态错误(超时/429/5xx/网络抖动)浏览器帮不上忙, 每次白等 2-6s。800 章
+            // 5xx 风暴 = 100-300s 纯浏览器空转。改为仅对挑战信号(403/412/503 + "拦截/挑战"
+            // 消息)重试浏览器, 瞬态错误直接外抛走外层 catch 的退避/熔断路径。预估省 50-90%
+            // 浏览器重试调用, 兼顾反反爬能力(真正的挑战壳仍由浏览器突破)。
             let pageRes: FetchResult
             try {
               pageRes = await this.gateFetch(taskId, q.url, fetchCfg, { minGapMs: interval })
@@ -1425,6 +1462,31 @@ export class TaskRunner {
             } catch (firstErr: any) {
               if (firstErr?.name === 'AbortError' || firstErr?.code === 'ABORT_ERR') throw firstErr
               if (firstErr?.name === 'HostGateTimeout') throw firstErr
+              // 浏览器重试闸门: 仅对挑战壳类失败重试浏览器(浏览器渲染 2-6s/次, 瞬态错误重试纯浪费)。
+              // 命中以下任一视为挑战信号 → 值得浏览器重试:
+              //   - HTTP 403/412/503(典型 WAF/CF 挑战状态码)
+              //   - 错误消息含"拦截"/"挑战"/"blocked"/"challenge"(含上方显式抛出的拦截错误 + fetcher
+              //     内部"内容疑似被拦截"break 路径 + "浏览器渲染均失败"——后者意味着 auto 链内部已
+              //     试过浏览器, 但长 waitMs 重试可能突破瞬时浏览器启动失败)
+              // 命中以下任一视为瞬态信号 → 跳过浏览器重试(浏览器帮不上忙, 只拖慢采集):
+              //   - isFetchTimeout(源站超时: 浏览器同样会超时)
+              //   - HTTP 429(限流: 浏览器同样被限, 且 hostGate 已触发 30s 冷却)
+              //   - HTTP 500/502/504(源站故障: 浏览器无能为力)
+              //   - 网络层错误(无 status, 非 timeout): 浏览器 TLS 不同偶尔能过, 但收益低且实测
+              //     多数是 DNS/连接重置 → 保守跳过, 让外层 catch 计 error 走熔断/退避
+              const firstStatus = firstErr?.status || 0
+              const firstMsg = String(firstErr?.message || '')
+              const isChallenge =
+                firstStatus === 403 || firstStatus === 412 || firstStatus === 503
+                || /拦截|挑战|blocked|challenge/i.test(firstMsg)
+              const isTransient =
+                firstErr?.isFetchTimeout
+                || firstStatus === 429
+                || firstStatus === 500 || firstStatus === 502 || firstStatus === 504
+              if (!isChallenge || isTransient) {
+                // 瞬态错误或非挑战信号: 跳过浏览器重试, 直接外抛走外层 catch 分类
+                throw firstErr
+              }
               // 单次 browser 引擎重试: waitMs 提升到至少 2500ms 给挑战页注入充足时间
               try {
                 pageRes = await this.gateFetch(
@@ -1432,8 +1494,10 @@ export class TaskRunner {
                   { ...fetchCfg, engine: 'browser', waitMs: Math.max(fetchCfg.waitMs || 0, 2500) },
                   { minGapMs: interval },
                 )
-                if (pageRes.blocked && parseJsonBody(pageRes.html) === undefined) {
-                  throw new Error('章节页疑似被拦截(验证码/JS挑战)')
+                // 浏览器响应恒为 HTML(非 JSON API), parseJsonBody 必返回 undefined —— 跳过该
+                // 探测直接判 blocked, 省 一次 JSON.parse 开销
+                if (pageRes.blocked) {
+                  throw new Error('章节页浏览器渲染后仍疑似被拦截(验证码/JS挑战)')
                 }
               } catch (secondErr: any) {
                 if (secondErr?.name === 'AbortError' || secondErr?.code === 'ABORT_ERR') throw secondErr

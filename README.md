@@ -33,24 +33,45 @@
 git clone https://github.com/u4399com-beep/heis.git novel-system && cd novel-system
 bash install.sh
 
+# 远程一键(无需 git clone, 管道执行):
+curl -fsSL https://raw.githubusercontent.com/u4399com-beep/heis/main/install.sh \
+  | REPO_URL=https://github.com/u4399com-beep/heis.git bash
+
 # 常用命令:
 #   bash install.sh                  # 一键安装
 #   bash install.sh --no-rebuild     # 仅 up -d, 不带 --build(配合已构建好的镜像)
 #   bash install.sh --no-autofill    # 不自动填充
-#   bash install.sh --update         # 拉取最新并升级
-#   bash install.sh --status         # 查看运行状态
+#   bash install.sh --update         # 拉取最新并升级(升级前自动备份 DB)
+#   bash install.sh --status         # 查看运行状态(容器/版本/数据大小)
+#   bash install.sh --info           # 详细系统信息(含站点·规则·书籍计数)
 #   bash install.sh --version        # 查看版本(git 短哈希 + 提交日期)
+#   bash install.sh --health         # 快速健康检查(返回 0=健康, 1=不健康; 适合 cron/监控)
 #   bash install.sh --doctor         # 健康诊断 (13 项检查)
 #   bash install.sh --upgrade-config # 配置迁移检查
 #   bash install.sh --logs           # 查看日志
 #   bash install.sh --backup         # 手动备份 db + data
 #   bash install.sh --restore        # 从备份恢复
 #   bash install.sh --rollback       # 回滚到上一版本 (等价 --restore 选最近备份)
+#   bash install.sh --export-rules [filename]  # 导出全部规则为 JSON(不传文件名则输出到 stdout)
+#   bash install.sh --import-rules <filename>  # 导入 legado 书源 JSON
 #   bash install.sh --reset          # 恢复出厂设置
 #   bash install.sh --uninstall      # 卸载
 #   bash install.sh --help           # 完整帮助
 # 装完访问: http://localhost:3000/ (后台)  ·  http://localhost:3000/?view=home (前台)
 ```
+
+**常用环境变量**（`bash install.sh` 前设置）：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `AUTO_FILL` | `1` | `1`=装完自动导入 7 个站点规则并开跑；`0`=不自动填充 |
+| `AUTO_FILL_RULES` | `fanqie,qimao,deqixs,80ge,jhssd,ttkan,bqg713` | 自动填充的规则键名（逗号分隔） |
+| `HOST_PORT` | `3000` | 宿主机暴露端口 |
+| `REPO_URL` | (内置) | 自定义仓库地址（远程一键安装或私有 fork 时用） |
+| `INSTALL_DIR` | `./novel-system` | 远程安装时的克隆目标目录 |
+| `USE_CN_MIRROR` | `1` | `1`=国内网络优化（Docker 镜像加速 + 构建依赖换国内源）；`0`=关闭 |
+| `NO_BACKUP` | `0` | `1`=升级时跳过自动 DB 备份 |
+| `WAIT_TIMEOUT` | `300` | 等待容器健康检查的超时秒数 |
 
 脚本会自动：检测 Docker（缺失时询问并自动安装；国内网络自动切换阿里云/清华/中科大镜像站）→ 配置 Docker Hub 拉取加速器与构建期依赖源加速（可关），基础镜像直指国内可达镜像站并构建前预拉兜底（失败自动换站重试，官方名经加速器拉取兜底）→ 预检端口 → `docker compose up -d --build` → 等健康检查通过（最长 5 分钟）→ 打印访问地址。重复执行安全（幂等），数据不受影响。无需预装 git：脚本检测到缺失会自动补装（apt/dnf/yum），git 不可用时自动改走 GitHub 压缩包下载兜底（详见 [DEPLOY.md](./DEPLOY.md) FAQ 第 14 条）；系统缺 gpg 时自动补装或走免 gpg 的 `.asc` 密钥方式（详见 [DEPLOY.md](./DEPLOY.md) FAQ 第 15 条）。国内部署全链路说明见 [DEPLOY.md](./DEPLOY.md) FAQ 第 11 条。部署完成后，还可在管理后台「采集规则」页对每条规则一键「极限校准」——对着模拟源站的三档封禁策略实测安全并发与速率，推荐参数（同站并发上限等）一键写回规则（用法见 [DEPLOY.md](./DEPLOY.md) 第六节）。
 
