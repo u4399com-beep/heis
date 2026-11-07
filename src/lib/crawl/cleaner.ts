@@ -361,8 +361,16 @@ function removeAdLines(text: string, patterns: string[]): string {
   return out
 }
 
-/** 清洗纯文本字段(简介/标题等) */
-export function cleanTextField(raw: string | undefined | null, maxLength?: number): string {
+/** 清洗纯文本字段(书名/作者/分类/章节标题/简介等)。
+ *  adPatterns(可选): 传入规则的 clean.adPatterns 时对文本跑广告正则清洗 ——
+ *  与 cleanContentHtml 同口径的 removeAdLines(含 URL 保护), 使规则清洗范围覆盖
+ *  所有采集获取到的文本字段, 不止章节正文。未传时仅做剥壳/实体解码/控制字符剥离/
+ *  繁转简/空白规整(旧行为, 向后兼容) */
+export function cleanTextField(
+  raw: string | undefined | null,
+  maxLength?: number,
+  adPatterns?: string[],
+): string {
   if (!raw) return ''
   let v = String(raw).replace(/<[^>]+>/g, '')
   // 实体单遍解码(含 nbsp/apos/数字实体): 旧 replace 链 &amp; 规则最前, "&amp;lt;"
@@ -374,6 +382,12 @@ export function cleanTextField(raw: string | undefined | null, maxLength?: numbe
   v = v.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
   // 繁体→简体(检测未命中原样返回)
   v = t2sText(v)
+  // 广告正则清洗(规则 clean.adPatterns 传入时启用) —— 紧跟 t2s 之后, 使后续空白规整
+  // 能抹平正则替换留下的多余空隙; removeAdLines 内部对 https?:// URL 做占位保护,
+  // 短文本字段(书名/作者)无 URL 时为无操作零开销
+  if (adPatterns && adPatterns.length) {
+    v = removeAdLines(v, adPatterns)
+  }
   v = v
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
@@ -385,8 +399,14 @@ export function cleanTextField(raw: string | undefined | null, maxLength?: numbe
   return v
 }
 
-/** 清洗多行简介 */
-export function cleanIntro(raw: string | undefined | null, maxLength = 2000): string {
+/** 清洗多行简介。
+ *  adPatterns(可选): 传入规则的 clean.adPatterns 时替代默认广告正则 —— 使规则清洗范围
+ *  覆盖简介字段(与 cleanContentHtml / cleanTextField 同口径)。未传时回退默认正则(旧行为) */
+export function cleanIntro(
+  raw: string | undefined | null,
+  maxLength = 2000,
+  adPatterns?: string[],
+): string {
   if (!raw) return ''
   let v = String(raw).replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/(p|div)>/gi, '\n')
   v = v.replace(/<[^>]+>/g, '')
@@ -394,7 +414,7 @@ export function cleanIntro(raw: string | undefined | null, maxLength = 2000): st
   // 控制字符剥离(qq-e): 与 cleanTextField 同口径(\t\n\r 保留, 供下方按行切段)
   v = v.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
   v = t2sText(v)
-  v = removeAdLines(v, DEFAULT_CLEAN_CONFIG.adPatterns)
+  v = removeAdLines(v, adPatterns && adPatterns.length ? adPatterns : DEFAULT_CLEAN_CONFIG.adPatterns)
   v = v
     .split('\n')
     .map((l) => l.trim())
@@ -404,10 +424,17 @@ export function cleanIntro(raw: string | undefined | null, maxLength = 2000): st
   return v
 }
 
-/** 清洗章节标题(去书名号残留/网站后缀) */
-export function cleanChapterTitle(raw: string | undefined | null, bookName?: string): string {
+/** 清洗章节标题(去书名号残留/网站后缀)。
+ *  adPatterns(可选): 传入规则的 clean.adPatterns 时透传给 cleanTextField, 使规则广告
+ *  正则清洗覆盖章节标题字段(与正文/书名/简介同口径)。未传时仅做默认剥壳/实体解码/
+ *  繁转简(旧行为) */
+export function cleanChapterTitle(
+  raw: string | undefined | null,
+  bookName?: string,
+  adPatterns?: string[],
+): string {
   if (!raw) return ''
-  let t = cleanTextField(raw)
+  let t = cleanTextField(raw, undefined, adPatterns)
   if (bookName) {
     t = t.replace(new RegExp(`^${escapeReg(bookName)}\\s*`, 'g'), '')
   }

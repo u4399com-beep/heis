@@ -9,6 +9,16 @@
 // - 书籍页 og:novel:* meta 全套 + .listmain dd>a 目录(全量单页, ~876 章)
 // - 正文 #content.showtxt, GBK, <br> 分段, 有隐藏内容提示和广告尾部
 // - 下一章 = a:contains(下一章)@href, 无章内分页
+//
+// ================= 数据清洗范围 =================
+// clean.adPatterns 适用于【所有采集获取到的数据】, 不止章节正文:
+//   - 列表页字段: 书名/作者/分类/最新章节/简介
+//   - 书籍页字段: 书名/作者/分类/简介/最新章节/完结状态
+//   - 目录字段: 章节标题/分卷名
+//   - 正文字段: 章节内容(HTML 清洗 + 广告正则)
+//   - 收尾字段: latestChapter(最新章节, 走 cleanChapterTitle + adPatterns)
+// runner.ts 透传 rule.clean.adPatterns 至 cleanTextField/cleanIntro/cleanChapterTitle
+// 全部文本出口, 与 cleanContentHtml(正文)同口径, 站点尾巴/广告词在各字段统一剥除。
 // ============================================================
 export {}
 
@@ -106,7 +116,8 @@ async function main() {
         'blqiuge.cc GBK 编码直连 SSR 笔趣阁系站点。列表=分类页 /xuanhuanxiaoshuo/ .novelslist2 li(.s1 分类/.s2 a 书名+href/.s3 a 最新章/.s4 作者) 无分页全量 ~90 本 / ' +
         '书籍页 og:novel:* meta 全套(book_name/author/category/image/description/status/latest_chapter_name) / ' +
         '目录 .listmain dd>a 全量单页(实测 876 章) / ' +
-        '正文 #content.showtxt <br> 分段, 有隐藏内容提示和广告尾部, cleaner 剥 script+广告正则。',
+        '正文 #content.showtxt <br> 分段, 有隐藏内容提示和广告尾部, cleaner 剥 script+广告正则。' +
+        '【数据清洗范围=所有采集数据】clean.adPatterns 透传至全部文本出口(书名/作者/分类/简介/章节标题/分卷名/最新章节), 与正文同口径剥站点尾巴与广告词。',
       enabled: true,
       config: ruleConfig,
     }),

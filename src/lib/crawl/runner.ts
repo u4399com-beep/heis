@@ -739,14 +739,18 @@ export class TaskRunner {
     }
     await this.log(taskId, 'info', `书籍页: ${bookUrl} (引擎:${bookRes.engine}, ${bookRes.html.length}字节)`)
     const parsed = parseBook(bookRes.html, bookUrl, rule.book)
+    // 数据清洗范围: 所有采集获取到的数据 —— rule.clean.adPatterns 透传至全部文本字段
+    // (书名/作者/分类/简介/章节标题/最新章节), 与章节正文(cleanContentHtml)同口径, 不止
+    // 正文走广告正则。listFields(列表页预提字段)同样透传, detail 端点空数据兜底链零回归
+    const adPats = rule.clean?.adPatterns
     // ll-c2: 字段兑底链 detail解析 → 列表页字段(detail端点空数据时不丢书名) → URL片段 → 未知
-    const bookName = cleanTextField(parsed.name, 120) || cleanTextField(listFields?.name, 120)
+    const bookName = cleanTextField(parsed.name, 120, adPats) || cleanTextField(listFields?.name, 120, adPats)
       || new URL(bookUrl).pathname.slice(1, 30) || '未知书名'
-    const intro = cleanIntro(parsed.intro) || cleanIntro(listFields?.intro || '')
-    const author = cleanTextField(parsed.author, 60) || cleanTextField(listFields?.author, 60) || '佚名'
+    const intro = cleanIntro(parsed.intro, 2000, adPats) || cleanIntro(listFields?.intro || '', 2000, adPats)
+    const author = cleanTextField(parsed.author, 60, adPats) || cleanTextField(listFields?.author, 60, adPats) || '佚名'
 
     // 智能分类
-    let categoryName: string | null = cleanTextField(parsed.category, 30) || cleanTextField(listFields?.category, 30) || null
+    let categoryName: string | null = cleanTextField(parsed.category, 30, adPats) || cleanTextField(listFields?.category, 30, adPats) || null
     if (taskCfg.smartCategory) {
       const sm = await smartCategory(bookName, intro, categoryName || undefined)
       if (sm.category) {
@@ -1010,9 +1014,11 @@ export class TaskRunner {
     const volumeBackfill: { id: string; volume: string }[] = []
     for (let i = 0; i < tocItems.length; i++) {
       const item = tocItems[i]
-      const title = cleanChapterTitle(item.title, bookName)
+      const title = cleanChapterTitle(item.title, bookName, adPats)
       const url = item.url
-      const volume = (item.volume || '').trim().slice(0, 120) // kk-a: 分卷名随章落库
+      // kk-a: 分卷名随章落库 —— 同样走 cleanTextField + 规则 adPatterns(数据清洗范围:
+      // 所有采集获取到的数据, 分卷名亦为采集字段, 可能夹带站点尾巴/广告词)
+      const volume = cleanTextField(item.volume, 120, adPats)
       const old = url ? existUrlMap.get(url) : existTitleMap.get(title)
       if (isFull || !old) {
         // 全量: 全部重建 / 增量: 只采不存在的
@@ -1561,11 +1567,19 @@ export class TaskRunner {
 
     // 更新书籍统计(停止/漂移同样执行: wordCount/latestChapter 反映已采实况, 对恢复采集有益)
     const agg = await db.chapter.aggregate({ where: { bookId, fetched: true }, _sum: { wordCount: true }, _count: true })
+    // 数据清洗范围: 最新章节字段同样走 cleanChapterTitle + 规则 adPatterns(与章节表
+    // Chapter.title 入库同口径), 不再裸存 tocItems 原始标题(可能残留站点尾巴/广告词)。
+    // cleanChapterTitle 对空标题返回"未命名章节", 此处还原为空串保持 latestChapter 语义
+    const lastTocTitle = tocItems[tocItems.length - 1]?.title
+    const lastChapterCleaned = lastTocTitle ? cleanChapterTitle(lastTocTitle, bookName, adPats) : ''
+    const latestChapter = lastChapterCleaned && lastChapterCleaned !== '未命名章节'
+      ? lastChapterCleaned.slice(0, 100)
+      : ''
     await db.book.update({
       where: { id: bookId },
       data: {
         wordCount: agg._sum.wordCount || 0,
-        latestChapter: tocItems[tocItems.length - 1]?.title?.slice(0, 100) || '',
+        latestChapter,
       },
     }).catch(() => {})
 
