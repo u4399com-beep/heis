@@ -44,6 +44,18 @@
 #   --upgrade-config  配置迁移检查: 校验 .env/.heis-installed-version/DB schema, 必要时修复 后退出
 #   --reset           恢复出厂设置: 停容器→删 db/data/备份/install.log/版本标记
 #                     (代码与配置不动, 确认后才执行) 后退出
+#   --export-rules    导出全部规则为 JSON 后退出, 不安装
+#                     用法: bash install.sh --export-rules [filename]
+#                     不传 filename → JSON 输出到 stdout(便于管道: ... | jq .)
+#                     传 filename   → 写入指定文件(覆盖)
+#                     数据源: GET /api/admin/rules?full=1 (heis 原生格式, 含 config 字段)
+#                     仅本机服务可达时使用(dev/prod 容器均暴露 :3000)
+#   --import-rules    从 JSON 文件导入规则(经 legado 转换器)后退出, 不安装
+#                     用法: bash install.sh --import-rules <filename>
+#                     filename: legado 书源 JSON 文件路径(数组或单对象, yckceo 等格式)
+#                     调用: POST /api/admin/rules/import-legado {json: <文件内容>}
+#                     注: --export-rules 输出是 heis 原生格式, --import-rules 输入是 legado
+#                     格式, 二者非对称(heis 规则含非 legado 可表达的字段); 互导会丢字段。
 #
 # 可配置环境变量:
 #   USE_CN_MIRROR          空=自动探测; 1=强制国内镜像; 0=禁用(全走海外官方源)
@@ -88,10 +100,18 @@ INFO_ONLY="${INFO_ONLY:-0}"
 # bc: HEALTH_ONLY: 1=快速健康检查(容器运行 + HTTP 200 from :3000 + DB 文件存在)
 # 返回 0=健康, 1=不健康; 比 --doctor 简单(只 pass/fail, 无诊断细节), 适合 cron/监控脚本调用
 HEALTH_ONLY="${HEALTH_ONLY:-0}"
+# bd: EXPORT_RULES_ONLY: 1=导出全部规则为 JSON 后 exit 0(只读 API, 不写 install.log, 不安装)
+# 用法: bash install.sh --export-rules [filename]; 不传 filename 输出到 stdout
+EXPORT_RULES_ONLY="${EXPORT_RULES_ONLY:-0}"
+EXPORT_RULES_FILE="${EXPORT_RULES_FILE:-}"
+# bd: IMPORT_RULES_ONLY: 1=从 JSON 文件导入规则后 exit 0(写 API, 不写 install.log, 不安装)
+# 用法: bash install.sh --import-rules <filename>; 文件需 legado 书源 JSON 格式
+IMPORT_RULES_ONLY="${IMPORT_RULES_ONLY:-0}"
+IMPORT_RULES_FILE="${IMPORT_RULES_FILE:-}"
 case "${1:-}" in
   --help|-h)
-    # 打印脚本顶部 doc comment 块(2~59 行, 含子命令与环境变量说明)作为帮助
-    sed -n '2,59p' "$0"
+    # 打印脚本顶部 doc comment 块(2~62 行, 含子命令与环境变量说明)作为帮助
+    sed -n '2,62p' "$0"
     exit 0
     ;;
   --no-rebuild)
@@ -136,13 +156,21 @@ case "${1:-}" in
   --reset)
     RESET_ONLY=1
     ;;
+  --export-rules)
+    EXPORT_RULES_ONLY=1
+    EXPORT_RULES_FILE="${2:-}"
+    ;;
+  --import-rules)
+    IMPORT_RULES_ONLY=1
+    IMPORT_RULES_FILE="${2:-}"
+    ;;
 esac
 
 # ---------- install.log 轮转(单次保留 current + 1 份, > 1 MB 触发) ----------
-# --logs / --reset / --version / --info / --health 等只读/清理子命令不触发轮转
-# (--logs 要读完整 install.log, --reset 即将删 install.log, --version/--info/--health 是
-# 纯查询不应写 install.log; 轮转它们会破坏语义)
-if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ "$INFO_ONLY" = "0" ] && [ "$HEALTH_ONLY" = "0" ] && [ -f "install.log" ]; then
+# --logs / --reset / --version / --info / --health / --export-rules / --import-rules 等只读/清理
+# 子命令不触发轮转 (--logs 要读完整 install.log, --reset 即将删 install.log, --version/--info
+# /--health/--export-rules/--import-rules 是纯查询/单次 API 调用不应写 install.log; 轮转它们会破坏语义)
+if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ "$INFO_ONLY" = "0" ] && [ "$HEALTH_ONLY" = "0" ] && [ "$EXPORT_RULES_ONLY" = "0" ] && [ "$IMPORT_RULES_ONLY" = "0" ] && [ -f "install.log" ]; then
   # 跨平台取文件大小字节: Linux 用 stat -c %s, macOS/BSD 用 stat -f %z
   LOG_SIZE=$(stat -c %s install.log 2>/dev/null || stat -f %z install.log 2>/dev/null || echo 0)
   if [ "${LOG_SIZE:-0}" -gt 1048576 ]; then
@@ -151,11 +179,12 @@ if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" 
 fi
 
 # ---------- install.log: 全程会话日志(支持/调试用; .gitignore 已含 *.log) ----------
-# --logs/--reset/--version/--info/--health 不 tee 进 install.log: --logs 要读 install.log 不能
-# 边读边写; --reset 要删 install.log 不能边删边写; --version/--info/--health 是纯查询不应
-# 创建 install.log; --help 走 sed 早退不经此行无影响
+# --logs/--reset/--version/--info/--health/--export-rules/--import-rules 不 tee 进 install.log:
+# --logs 要读 install.log 不能边读边写; --reset 要删 install.log 不能边删边写;
+# --version/--info/--health 是纯查询不应创建 install.log; --export-rules 要写 stdout 不能边写
+# 边 tee; --import-rules 是单次 API 调用无需会话日志; --help 走 sed 早退不经此行无影响
 # --status/--rollback/--update/--uninstall 仍 tee(便于回看; 与既有行为一致)
-if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ "$INFO_ONLY" = "0" ] && [ "$HEALTH_ONLY" = "0" ]; then
+if [ "$LOGS_ONLY" = "0" ] && [ "$RESET_ONLY" = "0" ] && [ "$VERSION_ONLY" = "0" ] && [ "$INFO_ONLY" = "0" ] && [ "$HEALTH_ONLY" = "0" ] && [ "$EXPORT_RULES_ONLY" = "0" ] && [ "$IMPORT_RULES_ONLY" = "0" ]; then
   exec > >(tee -a install.log) 2>&1
 fi
 
@@ -239,6 +268,15 @@ info() { printf '%s\n' "${C_B}[信息]${C_0} $*"; }
 ok()   { printf '%s\n' "${C_G}[完成]${C_0} $*"; }
 warn() { printf '%s\n' "${C_Y}[注意]${C_0} $*"; }
 err()  { printf '%s\n' "${C_R}[错误]${C_0} $*" >&2; }
+
+# bd: --export-rules 不传 filename 时, info/ok/warn 改走 stderr, 让 stdout 只剩纯 JSON
+# (便于管道消费: bash install.sh --export-rules | jq . ; 早期 INTERACTIVE warn 与
+# PROJECT_DIR info 也会经此重定向走 stderr, stdout 严格只剩 JSON 数组)
+if [ "$EXPORT_RULES_ONLY" = "1" ] && [ -z "$EXPORT_RULES_FILE" ]; then
+  info() { printf '%s\n' "${C_B}[信息]${C_0} $*" >&2; }
+  ok()   { printf '%s\n' "${C_G}[完成]${C_0} $*" >&2; }
+  warn() { printf '%s\n' "${C_Y}[注意]${C_0} $*" >&2; }
+fi
 
 # 失败兜底: 零基础用户也能拿着清单去排查
 # trap on_error EXIT 模式: 任何退出(含显式 exit 1)均触发, 内部以 $? 区分成败
@@ -1048,6 +1086,170 @@ if [ "$HEALTH_ONLY" = "1" ]; then
     err "健康检查未通过 (exit 1)"
   fi
   exit "$HEALTH_OK"
+fi
+
+# ---------- --export-rules: 导出全部规则为 JSON 后退出 (bd) ----------
+# 用法: bash install.sh --export-rules [filename]
+#   - 不传 filename: JSON 输出到 stdout(便于管道: bash install.sh --export-rules | jq .)
+#   - 传 filename:   写入指定文件(覆盖; 不存在则创建)
+# 数据源: GET /api/admin/rules?full=1 → {ok:true, data: Rule[]}
+# Rule 字段: id/name/description/enabled/config(JSON string)/createdAt/updatedAt
+# 仅本机服务可达时使用(dev/prod 容器均暴露 :3000); 服务未运行时清晰报错并退出 1。
+# 与 --import-rules 非对称: export 输出 heis 原生格式(含 fetchMode/refererChain/scraplingBridgeUrl
+# 等非 legado 字段), import 走 legado→heis 转换器; 互导非 round-trip, 设计如此。
+# 临时文件用 $$ (PID) 后缀防并发碰撞; trap - EXIT 关闭 on_error 避免误触安装排查清单。
+if [ "$EXPORT_RULES_ONLY" = "1" ]; then
+  trap - EXIT
+  # 不传 filename 时: info/ok/warn 已在脚本早期统一改走 stderr(见上方函数重定向),
+  # stdout 严格只剩 JSON(便于管道消费: bash install.sh --export-rules | jq .)
+  info "heis 规则导出 (project: ${PROJECT_DIR}, port: ${HOST_PORT})"
+  if ! command -v curl >/dev/null 2>&1; then
+    err "需要 curl(用于调用 heis API); 请安装后重试"
+    exit 1
+  fi
+  EXPORT_TMP="/tmp/heis-export-rules.$$"
+  EXPORT_HTTP_CODE=$(curl -s -o "$EXPORT_TMP" -w '%{http_code}' --max-time 30 \
+    "http://localhost:${HOST_PORT}/api/admin/rules?full=1" 2>/dev/null || echo "000")
+  if [ "$EXPORT_HTTP_CODE" != "200" ]; then
+    err "获取规则失败: HTTP ${EXPORT_HTTP_CODE}"
+    err "请确认 heis 服务正在运行(http://localhost:${HOST_PORT}/ 可达)"
+    rm -f "$EXPORT_TMP" 2>/dev/null
+    exit 1
+  fi
+  EXPORT_BODY=$(cat "$EXPORT_TMP" 2>/dev/null || echo "")
+  rm -f "$EXPORT_TMP" 2>/dev/null
+  if [ -z "$EXPORT_BODY" ]; then
+    err "API 返回空响应"
+    exit 1
+  fi
+  # 提取 data 字段并美化输出(python3 优先; 缺失则原样输出 envelope)
+  EXPORT_DATA="$EXPORT_BODY"
+  EXPORT_COUNT="?"
+  if command -v python3 >/dev/null 2>&1; then
+    EXPORT_DATA=$(printf '%s' "$EXPORT_BODY" | python3 -c '
+import json, sys
+try:
+    o = json.load(sys.stdin)
+    d = o.get("data") if isinstance(o, dict) else o
+    print(json.dumps(d, ensure_ascii=False, indent=2))
+except Exception:
+    sys.stdout.write(sys.stdin.read())
+' 2>/dev/null || printf '%s' "$EXPORT_BODY")
+    EXPORT_COUNT=$(printf '%s' "$EXPORT_DATA" | python3 -c '
+import json, sys
+try:
+    a = json.load(sys.stdin)
+    print(len(a) if isinstance(a, list) else 0)
+except Exception:
+    print(0)
+' 2>/dev/null || echo "?")
+  fi
+  if [ -n "$EXPORT_RULES_FILE" ]; then
+    printf '%s\n' "$EXPORT_DATA" > "$EXPORT_RULES_FILE"
+    ok "已导出 ${EXPORT_COUNT} 条规则 → ${EXPORT_RULES_FILE}"
+  else
+    # 不传 filename: 纯 JSON 输出到 stdout, info/ok 提示已改走 stderr 不污染
+    printf '%s\n' "$EXPORT_DATA"
+  fi
+  exit 0
+fi
+
+# ---------- --import-rules: 从 JSON 文件导入规则(经 legado 转换器)后退出 (bd) ----------
+# 用法: bash install.sh --import-rules <filename>
+#   filename: legado 书源 JSON 文件路径(数组或单对象, yckceo 等格式)
+# 数据流向: 读文件 → POST /api/admin/rules/import-legado {json: <内容>} → 转换 → 入库
+# 与 --export-rules 非对称: import 走 legado→heis 转换器, 不消费 --export-rules 输出。
+# 文件大小限 10MB(与 API 端 str(json, 10_000_000) 上限对齐); 超限提示拆分。
+# JSON body 构造用 python3(优先)或 jq, 避免 shell 引号/转义难题; 两者都无则清晰报错。
+# 响应解析: {ok:true, data:{imported:N, skipped:M, total:K, errors:[...]}}; 解析失败原样回显。
+if [ "$IMPORT_RULES_ONLY" = "1" ]; then
+  trap - EXIT
+  info "heis 规则导入 (project: ${PROJECT_DIR}, port: ${HOST_PORT})"
+  if [ -z "$IMPORT_RULES_FILE" ]; then
+    err "用法: bash install.sh --import-rules <filename>"
+    err "  filename: legado 书源 JSON 文件路径(数组或单对象)"
+    exit 1
+  fi
+  if [ ! -f "$IMPORT_RULES_FILE" ]; then
+    err "文件不存在: ${IMPORT_RULES_FILE}"
+    exit 1
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    err "需要 curl(用于调用 heis API); 请安装后重试"
+    exit 1
+  fi
+  # 文件大小校验(跨平台: Linux stat -c %s, macOS stat -f %z)
+  IMPORT_FILE_SIZE=$(stat -c %s "$IMPORT_RULES_FILE" 2>/dev/null || stat -f %z "$IMPORT_RULES_FILE" 2>/dev/null || echo 0)
+  if [ "$IMPORT_FILE_SIZE" -gt 10485760 ]; then
+    err "文件过大(${IMPORT_FILE_SIZE} 字节, 上限 10MB); 请拆分后分批导入"
+    exit 1
+  fi
+  IMPORT_BODY=$(cat "$IMPORT_RULES_FILE" 2>/dev/null || echo "")
+  if [ -z "$IMPORT_BODY" ]; then
+    err "文件内容为空: ${IMPORT_RULES_FILE}"
+    exit 1
+  fi
+  info "导入文件: ${IMPORT_RULES_FILE} (${IMPORT_FILE_SIZE} 字节)"
+  info "正在调用 heis API (/api/admin/rules/import-legado)..."
+  # 构造 JSON body: {"json": "<文件内容>"} — 文件内容需 JSON 字符串转义
+  IMPORT_REQ=""
+  if command -v python3 >/dev/null 2>&1; then
+    IMPORT_REQ=$(printf '%s' "$IMPORT_BODY" | python3 -c '
+import json, sys
+print(json.dumps({"json": sys.stdin.read()}, ensure_ascii=False))
+' 2>/dev/null || echo "")
+  elif command -v jq >/dev/null 2>&1; then
+    IMPORT_REQ=$(printf '%s' "$IMPORT_BODY" | jq -Rs '{json: .}' 2>/dev/null || echo "")
+  else
+    err "需要 python3 或 jq(用于 JSON 转义); 请安装后重试"
+    exit 1
+  fi
+  if [ -z "$IMPORT_REQ" ]; then
+    err "构造请求体失败(JSON 转义); 请检查文件内容是否合法"
+    exit 1
+  fi
+  IMPORT_TMP="/tmp/heis-import-rules.$$"
+  IMPORT_HTTP_CODE=$(printf '%s' "$IMPORT_REQ" | curl -s -o "$IMPORT_TMP" -w '%{http_code}' \
+    --max-time 120 \
+    -H 'Content-Type: application/json' \
+    -X POST \
+    --data-binary @- \
+    "http://localhost:${HOST_PORT}/api/admin/rules/import-legado" 2>/dev/null || echo "000")
+  IMPORT_RESP=$(cat "$IMPORT_TMP" 2>/dev/null || echo "")
+  rm -f "$IMPORT_TMP" 2>/dev/null
+  if [ "$IMPORT_HTTP_CODE" != "200" ]; then
+    err "导入失败: HTTP ${IMPORT_HTTP_CODE}"
+    err "请确认 heis 服务正在运行(http://localhost:${HOST_PORT}/ 可达)"
+    [ -n "$IMPORT_RESP" ] && err "响应: $(printf '%s' "$IMPORT_RESP" | head -c 500)"
+    exit 1
+  fi
+  info "═══════════════════════════════════════════════"
+  if command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$IMPORT_RESP" | python3 -c '
+import json, sys
+try:
+    o = json.load(sys.stdin)
+    d = o.get("data") if isinstance(o, dict) else None
+    if isinstance(d, dict):
+        print("  导入成功: {} 条".format(d.get("imported", 0)))
+        print("  跳过:     {} 条".format(d.get("skipped", 0)))
+        print("  总数:     {} 条".format(d.get("total", 0)))
+        errs = d.get("errors") or []
+        if errs:
+            print("  错误明细(最多 20 条):")
+            for e in errs:
+                print("    - " + str(e))
+    else:
+        print("  响应: " + json.dumps(o, ensure_ascii=False)[:500])
+except Exception as ex:
+    print("  解析响应失败: " + str(ex))
+' 2>/dev/null || info "  响应: $(printf '%s' "$IMPORT_RESP" | head -c 500)"
+  else
+    info "  响应: $(printf '%s' "$IMPORT_RESP" | head -c 500)"
+  fi
+  info "═══════════════════════════════════════════════"
+  ok "规则导入完成"
+  exit 0
 fi
 
 # ---------- --upgrade-config: 配置迁移检查, 必要时修复 后退出 ----------

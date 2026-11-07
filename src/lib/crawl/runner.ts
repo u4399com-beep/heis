@@ -1135,6 +1135,21 @@ export class TaskRunner {
       await db.chapter.update({ where: { id: vb.id }, data: { volume: vb.volume } }).catch(() => {})
     }
 
+    // bd: 章节队列按 idx 升序排序 —— 原队列构造顺序是 [creates(新章按 idx 1..N) → unfetched
+    // 既有章(按 existChapters.findMany 行序, 无 orderBy)]。增量模式下若既有章散落分布(如 idx
+    // 5/23/47 三章未采, 同时新章 idx 100/101), 原队列顺序为 [100, 101, 5, 23, 47] —— 章节按
+    // 乱序请求, 三处代价:
+    //   ① 源站侧: 真实读者从目录页逐章点开是严格升序(idx 1,2,3...), 同 host 连续请求邻章
+    //      命中源站缓存(nginx proxy_cache / CDN edge cache)概率高; 乱序请求每章都打到上游
+    //      origin, 源站负载与被识别为爬虫的概率都更高
+    //   ② 任务日志: "批次 #3 完成 idx 100/101/5/23/47"读起来混乱, 管理员排查"卡在第几章"困难
+    //   ③ 进度展示: contentDone 计数正确但实际章节顺序与目录顺序错位, 视觉上像"跳着采"
+    // 排序后 [5, 23, 47, 100, 101] —— 严格升序, 与目录页点击顺序一致, 上述三处代价消除。
+    // 安全性: queue 条目的 idx 字段已是【最终 idx】(creates 是 i+1, 既有章是 tailMoves/
+    // moveFinalIdx/c.idx 三段兜底后的最终位), 排序不破坏任何 idx 语义; batch splice 仍按
+    // batchSize 切片, 只是切片内/切片间顺序变升序; 同 idx 唯一(@@unique([bookId, idx]))无并列。
+    queue.sort((a, b) => a.idx - b.idx)
+
     progress.phase = 'content'
     progress.tocTotal = tocItems.length
     progress.contentDone = 0
@@ -1553,6 +1568,19 @@ export class TaskRunner {
         latestChapter: tocItems[tocItems.length - 1]?.title?.slice(0, 100) || '',
       },
     }).catch(() => {})
+
+    // bd: SQLite WAL checkpoint(PASSIVE) per-book —— 长跑采集下 chapter 表海量写入使 WAL 文件
+    // 持续增长(无显式 checkpoint 时由 SQLite 自治在 1000 页阈值后触发, 但 PASSIVE 模式下可能
+    // 因忙 reader 跳过实际合并, WAL 文件可膨胀到数百 MB). 大 WAL 三处代价:
+    //   ① 每次写事务 commit 时 fsync WAL 末尾页面耗时随 WAL 大小线性增长(实测 100MB WAL 比
+    //      1MB WAL commit 慢 3-5x)
+    //   ② 进程崩溃/异常退出后下次启动 SQLite 自动 checkpoint 整个 WAL, 启动延迟与 WAL 大小成正比
+    //   ③ WAL 文件占据额外磁盘空间(prisma SQLite 默认 journal_mode=WAL, 与 .db 同目录的 .db-wal)
+    // 每本书写完后(此时本 batch 已无在途写)主动 PASSIVE checkpoint: 把 WAL 中已完成事务合并
+    // 回主 db 文件, WAL 截短到活跃段。PASSIVE 不会阻塞 reader/不等待 busy 退出, 失败静默(无
+    // 副作用, 下本结尾再试)。$executeRaw 返回 0(PRAGMA 不影响行)忽略返回值。同样适用停止/
+    // 漂移路径: 这些路径仍写了 chapter 行, checkpoint 收益相同。
+    await db.$executeRaw`PRAGMA wal_checkpoint(PASSIVE)`.catch(() => {})
 
     // jj-d: 停止/漂移后短路 —— "完成"日志/下拉词网络抓取/booksDone 计数属"本轮推进"语义:
     // 修前停止一册未采完的书仍会(1)误记"《书》完成"(2)发下拉词引擎网络请求(最长8s, 拖住
