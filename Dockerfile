@@ -81,6 +81,15 @@ RUN if [ -n "$NPM_REGISTRY" ]; then \
       && bun node_modules/prisma/build/index.js generate; \
     fi
 
+# translate-service 依赖安装(独立 package.json, @xenova/transformers ~50MB)
+# NPM_REGISTRY 条件式与主 install 同口径; --frozen-lockfile 保证可复现
+RUN cd mini-services/translate-service \
+ && if [ -n "$NPM_REGISTRY" ]; then \
+      bun install --frozen-lockfile --registry "$NPM_REGISTRY"; \
+    else \
+      bun install --frozen-lockfile; \
+    fi
+
 # ---------- 阶段 2: 运行 ----------
 FROM ${NODE_IMAGE} AS runner
 
@@ -124,6 +133,9 @@ COPY --from=builder /app/mini-services/fetch-relay ./mini-services/fetch-relay
 COPY --from=builder /app/mini-services/qimao-proxy ./mini-services/qimao-proxy
 COPY --from=builder /app/mini-services/deqixs-proxy ./mini-services/deqixs-proxy
 COPY --from=builder /app/mini-services/xjp-proxy ./mini-services/xjp-proxy
+# translate-service(3016): 本地翻译服务(OPUS-MT), 可选启动(ENABLE_TRANSLATE=1);
+# @xenova/transformers 依赖在 builder 阶段已 bun install, node_modules 随目录拷入
+COPY --from=builder /app/mini-services/translate-service ./mini-services/translate-service
 # 自动填充引导脚本 + 规则/任务清单(entrypoint 后台拉起, 脚本内部轮询等 server 健康)
 COPY docker/autofill.mjs docker/autofill-rules.json ./docker/
 

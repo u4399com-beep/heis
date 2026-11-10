@@ -114,6 +114,43 @@ export function t2sHtml(html: string): string {
   return parts.join('')
 }
 
+// ---------- 简体→繁体(反向转换, 供前台阅读"繁体"语言切换用) ----------
+// 与 t2s 共享同一 OpenCC 实例(convBack: cn→t 已在 ensureT2S 内构建), 无需独立转换器。
+// s2t 方向无"差异字触发检测"的等价物(简体文本中任何字都可能需转繁体变体), 故无条件
+// 转换 —— 但 OpenCC cn→t 词典对已无繁体变体的字是恒等映射, 简体纯 ASCII/无变体段落
+// 转换后逐字不变, 实测开销极低(纯 CJK 文本 ~0.3ms/KB)。
+// 挂 globalThis 防 HMR 重复构建, 键名独立防 t2s 升级时误删
+const globalForS2T = globalThis as unknown as { __novelS2T_v1?: ((s: string) => string) | null }
+
+/** 惰性获取 cn→t 转换器(复用 ensureT2S 的 convBack, 不独立构建) */
+function ensureS2T(): ((s: string) => string) | null {
+  if (globalForS2T.__novelS2T_v1 !== undefined) return globalForS2T.__novelS2T_v1
+  const st = ensureT2S()
+  globalForS2T.__novelS2T_v1 = st ? st.convBack ?? null : null
+  return globalForS2T.__novelS2T_v1
+}
+
+/** 简体→繁体(纯文本); 无条件转换(OpenCC 对无变体字恒等映射); 空值安全 */
+export function s2tText(text: string | undefined | null): string {
+  if (!text) return ''
+  const conv = ensureS2T()
+  if (!conv) return text
+  return conv(text)
+}
+
+/** HTML 简体→繁体: 仅转换标签外文本段(与 t2sHtml 同口径, 标签/属性名不动)。
+ *  供前台阅读"繁体"语言切换按章即时转换; 检测到 OpenCC 不可用时原样返回 */
+export function s2tHtml(html: string | undefined | null): string {
+  if (!html) return ''
+  const conv = ensureS2T()
+  if (!conv) return html
+  const parts = html.split(T2S_TAG_SPLIT)
+  for (let i = 0; i < parts.length; i += 2) {
+    if (parts[i]) parts[i] = conv(parts[i])
+  }
+  return parts.join('')
+}
+
 // ---------- 实体单遍解码(防双重解码) ----------
 /** 白名单实体一次扫描解码, 不回扫替换产物: 逐条 .replace 链会"链式再解码" —— 源文
  *  &amp;lt; 先被 &amp; 规则还原成 "&lt;", 又被后续 &lt; 规则二次还原成 <, 源站刻意

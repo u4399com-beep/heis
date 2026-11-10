@@ -1,8 +1,10 @@
 // 前台章节内容(阅读页)
+// 支持 ?lang= 参数: zh-CN(默认简体) | zh-TW(繁体, OpenCC 即时转换) | en(英文, 查翻译缓存)
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
 import { readChapterTxt } from '@/lib/crawl/storage'
 import { withGuard, str, validateCuid } from '../../_lib/http'
+import { toTraditionalText, toTraditionalHtml, getChapterTranslation, LANG_ZH_TW, LANG_EN } from '@/lib/translate'
 
 export async function GET(req: Request) {
   return withGuard(async () => {
@@ -11,6 +13,7 @@ export async function GET(req: Request) {
     if (!id) return fail('缺少id')
     // 早退拒绝非 cuid 格式, 避免对随机串探测流量做 DB findUnique
     if (!validateCuid(id)) return fail('invalid id', 400)
+    const lang = str(url.searchParams.get('lang'), 16).trim() || 'zh-CN'
 
     const ch = await db.chapter.findUnique({
       where: { id },
@@ -35,6 +38,22 @@ export async function GET(req: Request) {
       }
     }
 
+    // 繁体即时转换(OpenCC, 标签外文本简→繁, 零延迟不入库)
+    let chapterTitle = ch.title
+    let bookName = ch.book.name
+    if (lang === LANG_ZH_TW) {
+      content = toTraditionalHtml(content)
+      chapterTitle = toTraditionalText(chapterTitle)
+      bookName = toTraditionalText(bookName)
+    } else if (lang === LANG_EN) {
+      // 英文: 查翻译缓存, 未翻译时返回原简体内容(前端引导用户先触发批量翻译)
+      const tr = await getChapterTranslation(ch.bookId, ch.id)
+      if (tr.content) {
+        content = tr.content
+        chapterTitle = tr.title || chapterTitle
+      }
+    }
+
     const [prev, next] = await Promise.all([
       db.chapter.findFirst({ where: { bookId: ch.bookId, idx: { lt: ch.idx } }, orderBy: { idx: 'desc' }, select: { id: true, title: true } }),
       db.chapter.findFirst({ where: { bookId: ch.bookId, idx: { gt: ch.idx } }, orderBy: { idx: 'asc' }, select: { id: true, title: true } }),
@@ -44,14 +63,15 @@ export async function GET(req: Request) {
       chapter: {
         id: ch.id,
         idx: ch.idx,
-        title: ch.title,
+        title: chapterTitle,
         content,
         wordCount: ch.wordCount,
         storage: ch.storage,
       },
-      book: ch.book,
+      book: { ...ch.book, name: bookName },
       prev,
       next,
+      lang,
     })
   })
 }

@@ -84,6 +84,7 @@ fi
 #    得奇3014 三参数签名/新键盘3015 var c 解密), 与开发模式同 localhost 语义, 引擎降级链兜底;
 #    fetch-relay(3011) 为引擎 bun TLS 指纹中继出路。
 #    scrapling-bridge(3012) 是 Python 可选增强, 不在默认镜像(见 DEPLOY.md 第五节)。
+#    translate-service(3016) 为本地翻译服务(OPUS-MT, 英文翻译用), 可选启动(ENABLE_TRANSLATE=1)。
 #    每个代理: 后台启动(日志进 $LOG_DIR) → 最多等 20s 端口就绪;
 #    失败仅 [警告] 不中断 —— 代理挂了绝不能挡主服务启动。
 #    ★ 端口必须逐个显式覆盖: 代理源码读 env.PORT, 继承全局 PORT=3000 会撞主服务。
@@ -127,6 +128,13 @@ start_proxy fetch-relay  fetch-relay  3011
 start_proxy qimao-proxy  qimao-proxy  3013
 start_proxy deqixs-proxy deqixs-proxy 3014
 start_proxy xjp-proxy    xjp-proxy    3015
+
+# translate-service(3016) 可选: 仅 ENABLE_TRANSLATE=1 时启动(OPUS-MT 模型 ~50MB 首次下载)
+if [ "${ENABLE_TRANSLATE:-0}" = "1" ]; then
+  start_proxy translate-service translate-service 3016
+else
+  echo "[代理] translate-service 未启用 (ENABLE_TRANSLATE≠1); 繁体即时转换不受影响, 英文翻译需启用"
+fi
 
 # 4) 自动填充引导(ss-a + 19-B 一次性 marker):
 #    后台拉起, 脚本自身轮询等 server 健康(最多 180s)后经管理 API 幂等导入规则/建

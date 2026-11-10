@@ -77,9 +77,11 @@ export function fetchBook(id: string, tocPage = 1, tocSize = 100): Promise<BookD
   return get<BookDetailData>(`/api/public/book?${sp.toString()}`)
 }
 
-/** 章节正文 + 上一章/下一章 */
-export function fetchChapter(id: string): Promise<ChapterData> {
-  return get<ChapterData>(`/api/public/chapter?id=${encodeURIComponent(id)}`)
+/** 章节正文 + 上一章/下一章。lang: zh-CN(默认) | zh-TW(繁体) | en(英文) */
+export function fetchChapter(id: string, lang?: string): Promise<ChapterData> {
+  const sp = new URLSearchParams({ id })
+  if (lang && lang !== 'zh-CN') sp.set('lang', lang)
+  return get<ChapterData>(`/api/public/chapter?${sp.toString()}`)
 }
 
 /** 全站搜索 */

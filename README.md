@@ -72,6 +72,35 @@ curl -fsSL https://raw.githubusercontent.com/u4399com-beep/heis/main/install.sh 
 | `USE_CN_MIRROR` | `1` | `1`=国内网络优化（Docker 镜像加速 + 构建依赖换国内源）；`0`=关闭 |
 | `NO_BACKUP` | `0` | `1`=升级时跳过自动 DB 备份 |
 | `WAIT_TIMEOUT` | `300` | 等待容器健康检查的超时秒数 |
+| `ENABLE_TRANSLATE` | `0` | `1`=启动本地翻译服务（OPUS-MT，英文翻译）；`0`=不启动。**繁体即时转换不需此服务** |
+
+## 多语种翻译（繁体 / 英文 / 可扩展）
+
+阅读器支持三种语言切换（右上角语言胶囊按钮）：
+
+| 语言 | 方式 | 延迟 | 是否需要翻译服务 |
+| --- | --- | --- | --- |
+| **简体中文** (默认) | 原文直出 | 即时 | 否 |
+| **繁體中文** | OpenCC 简→繁即时转换 | 即时(~0.3ms/KB) | 否 |
+| **English** | OPUS-MT 本地翻译 + DB 缓存 | 首次翻译 10-30s/章，缓存后即时 | **是** |
+
+- **繁体**：基于 OpenCC 即时转换，零延迟、不入库，适合港台读者无缝切换。
+- **英文**：基于 `@xenova/transformers` + OPUS-MT ONNX 模型的本地 CPU 翻译（无需 GPU/外部 API）。首次翻译时自动从 HuggingFace 下载模型（~50MB，缓存于 `data/models/`）。翻译结果持久化到数据库，后续读取即时返回。
+- **扩展语种**：在 `mini-services/translate-service/index.ts` 的 `MODEL_MAP` 增加语对条目（如 `ja-en`、`ko-en`）即可，无需改编排逻辑。
+
+启用英文翻译：
+
+```bash
+# Docker 部署: 加 ENABLE_TRANSLATE=1 启动翻译服务
+ENABLE_TRANSLATE=1 bash install.sh
+# 或已部署后修改:
+ENABLE_TRANSLATE=1 docker compose up -d
+
+# 本地开发: 单独启动翻译服务
+cd mini-services/translate-service && bun run dev
+# 然后在后台「书籍管理」页对书籍触发批量翻译, 或调 API:
+# POST /api/admin/translate/book/{bookId}
+```
 
 脚本会自动：检测 Docker（缺失时询问并自动安装；国内网络自动切换阿里云/清华/中科大镜像站）→ 配置 Docker Hub 拉取加速器与构建期依赖源加速（可关），基础镜像直指国内可达镜像站并构建前预拉兜底（失败自动换站重试，官方名经加速器拉取兜底）→ 预检端口 → `docker compose up -d --build` → 等健康检查通过（最长 5 分钟）→ 打印访问地址。重复执行安全（幂等），数据不受影响。无需预装 git：脚本检测到缺失会自动补装（apt/dnf/yum），git 不可用时自动改走 GitHub 压缩包下载兜底（详见 [DEPLOY.md](./DEPLOY.md) FAQ 第 14 条）；系统缺 gpg 时自动补装或走免 gpg 的 `.asc` 密钥方式（详见 [DEPLOY.md](./DEPLOY.md) FAQ 第 15 条）。国内部署全链路说明见 [DEPLOY.md](./DEPLOY.md) FAQ 第 11 条。部署完成后，还可在管理后台「采集规则」页对每条规则一键「极限校准」——对着模拟源站的三档封禁策略实测安全并发与速率，推荐参数（同站并发上限等）一键写回规则（用法见 [DEPLOY.md](./DEPLOY.md) 第六节）。
 

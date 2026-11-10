@@ -39,6 +39,10 @@ services:
       # 参与自动填充的站点 key 清单(逗号分隔; 默认不含 pili —— 霹雳书屋依赖
       # scrapling 桥, 属可选增强, 需要 --profile stealthy 场景, 见 DEPLOY.md 第五节)
       - AUTO_FILL_RULES=${AUTO_FILL_RULES:-fanqie,qimao,deqixs,80ge,jhssd,ttkan,bqg713}
+      # ── 翻译服务(可选): ENABLE_TRANSLATE=1 启动 translate-service(端口3016) ──
+      # 繁体(zh-TW)即时 OpenCC 转换不需此服务; 英文(en)翻译需启动后才可批量翻译
+      # 启动后首次翻译时自动从 HuggingFace 下载 OPUS-MT 模型(~50MB, 缓存在 data/models/)
+      - ENABLE_TRANSLATE=${ENABLE_TRANSLATE:-0}
     volumes:
       # SQLite 数据库 —— 备份 = 停服后整体拷贝 ./db 目录
       - ./db:/app/db

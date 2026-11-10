@@ -233,3 +233,30 @@ model FriendLink {
 
   @@index([enabled, sortOrder])
 }
+
+// ==================== 翻译缓存 ====================
+// 多语种翻译缓存: 繁体(zh-TW)即时 OpenCC 转换不入库(按章 s2tHtml 即可);
+// 英文(en)等真实 MT 结果入库缓存(翻译耗时长, 必须持久化)。
+// chapterId 为空串表示书籍级翻译(name/intro/keywords), 非空表示章节级(title/content)。
+// 不建外键关联(bookId/chapterId 仅字符串引用): 翻译是派生数据, 书籍/章节删除时
+// 由应用层清理本表对应行, 不依赖级联删(避免采集删章时连带丢翻译的语义歧义)。
+model Translation {
+  id        String   @id @default(cuid())
+  bookId    String
+  chapterId String   @default("") // 空=书籍级(name/intro), 非空=章节级(title/content)
+  field     String   // name | intro | keywords | title | content
+  lang      String   // en | ja | ko | fr | ... (zh-TW 不入库, OpenCC 即时转)
+  content   String
+  // pending(翻译中) | completed | failed
+  status    String   @default("completed")
+  error     String   @default("") // status=failed 时的错误信息
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // 同一章节+字段+语种仅一条(空 chapterId 不冲突, 因书籍级翻译 field 固定 name/intro)
+  @@unique([bookId, chapterId, field, lang])
+  // 前台"获取本书 EN 翻译列表"按 bookId+lang 查
+  @@index([bookId, lang])
+  // 前台"获取某章 EN 翻译"按 chapterId+lang 查
+  @@index([chapterId, lang])
+}

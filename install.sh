@@ -68,6 +68,8 @@
 #   REBUILD                1=带 --build(默认); 0=仅 up -d(等价 --no-rebuild)
 #   NO_BACKUP              1=跳过升级前自动 DB 备份(默认备份 db/ 保留最近 3 份)
 #   AUTO_FILL / AUTO_FILL_RULES / HOST_PORT / WAIT_TIMEOUT / REPO_URL / INSTALL_DIR
+#   ENABLE_TRANSLATE       1=启动本地翻译服务(端口3016, OPUS-MT 英文翻译); 0=不启动(默认)
+#                          繁体即时转换不需此服务; 英文翻译需先启用再在后台触发批量翻译
 #
 # 退出码: 0 成功; 非 0 失败(会打印中文排查清单)
 # ============================================================
@@ -110,8 +112,8 @@ IMPORT_RULES_ONLY="${IMPORT_RULES_ONLY:-0}"
 IMPORT_RULES_FILE="${IMPORT_RULES_FILE:-}"
 case "${1:-}" in
   --help|-h)
-    # 打印脚本顶部 doc comment 块(2~73 行, 含子命令/环境变量/退出码说明)作为帮助
-    sed -n '2,73p' "$0"
+    # 打印脚本顶部 doc comment 块(2~75 行, 含子命令/环境变量/退出码说明)作为帮助
+    sed -n '2,75p' "$0"
     exit 0
     ;;
   --no-rebuild)

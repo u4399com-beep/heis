@@ -22,7 +22,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Clock } from 'lucide-react'
+import { Clock, Languages } from 'lucide-react'
 import { fetchChapter } from './data'
 import type { ChapterData } from './types'
 import { usePublic } from './ctx'
@@ -40,6 +40,7 @@ import { Switch } from '@/components/ui/switch'
 const READER_FONT_KEY = 'public_reader_fontSize'
 const READER_NIGHT_KEY = 'public_reader_night'
 const READER_PREFS_KEY = 'heis:read:prefs'
+const READER_LANG_KEY = 'heis:read:lang'
 const AUTO_NIGHT_KEY = 'heis:auto-night'
 const AUTO_NIGHT_INTERVAL_MS = 5 * 60 * 1000 // 5 分钟复查一次, 长会话跨过 19:00 自动切换
 const bookmarkKey = (bookId: string) => `heis:bookmark:${bookId}`
@@ -259,6 +260,11 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
   // 字号/夜间模式持久化到 localStorage（SSR 侧返回默认值，前台视图均为客户端渲染，无 hydration 冲突）
   const [fontSize, setFontSize] = useState(readStoredFontSize)
   const [night, setNight] = useState(readStoredNight)
+  // 语言切换 (简/繁/EN): 繁体即时 OpenCC 转换, EN 查翻译缓存
+  const [lang, setLang] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'zh-CN'
+    return window.localStorage.getItem(READER_LANG_KEY) || 'zh-CN'
+  })
   // 行高/阅读宽度用户偏好持久化 (Task 8-B); 同款 SSR-safe localStorage 模式
   const [readPrefs, setReadPrefs] = useState<ReadPrefs>(readStoredPrefs)
   // 自动夜间模式按时切换配置 (Task 18-A): localStorage `heis:auto-night`
@@ -295,7 +301,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
   useEffect(() => {
     if (!chapterId) return
     let alive = true
-    fetchChapter(chapterId)
+    fetchChapter(chapterId, lang)
       .then((d) => {
         if (!alive) return
         setData(d)
@@ -309,7 +315,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     return () => {
       alive = false
     }
-  }, [chapterId])
+  }, [chapterId, lang])
 
   // 书签保存(纯外部写入, 无 setState): data 变化即把当前章节写回 localStorage, 下次进同书可续读
   useEffect(() => {
@@ -392,6 +398,15 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
       /* 隐私模式等场景忽略 */
     }
   }, [night])
+
+  // 语言偏好持久化(简/繁/EN)
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(READER_LANG_KEY, lang)
+    } catch {
+      /* 隐私模式等场景忽略 */
+    }
+  }, [lang])
 
   // 行高/阅读宽度偏好持久化 (Task 8-B + 13-A: readPrefs 现可包含 fontSize 预设镜像,
   // 与独立的 READER_FONT_KEY 双写以保持旧前端读取路径不破坏)
@@ -699,6 +714,80 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     </div>
   ) : null
 
+  // 语言切换 pill (简/繁/EN): 右上角浮节点, 紧邻自动夜间按钮左侧。
+  // 繁体(zh-TW): OpenCC 即时转换, 零延迟; 英文(en): 查翻译缓存, 未翻译时显示提示。
+  const LANG_OPTIONS = [
+    { code: 'zh-CN', label: '简' },
+    { code: 'zh-TW', label: '繁' },
+    { code: 'en', label: 'EN' },
+  ]
+  const langPill = data ? (
+    <div
+      className="fixed right-14 top-2 z-[55] sm:right-20"
+      role="group"
+      aria-label="阅读语言切换"
+    >
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="inline-flex h-9 min-w-[3.25rem] items-center gap-1 rounded-full px-3 text-xs font-medium shadow-lg backdrop-blur transition-transform hover:scale-105"
+            style={{
+              background: v.surfaceAlt,
+              color: lang !== 'zh-CN' ? v.primary : v.textMuted,
+              border: `1px solid ${lang !== 'zh-CN' ? v.primary : v.border}`,
+              borderRadius: v.radius,
+            }}
+            aria-label={`阅读语言: ${LANG_OPTIONS.find((o) => o.code === lang)?.label || '简'}${lang !== 'zh-CN' ? ' (已切换)' : ''}`}
+            aria-haspopup="dialog"
+          >
+            <Languages className="h-3.5 w-3.5" aria-hidden />
+            <span>{LANG_OPTIONS.find((o) => o.code === lang)?.label || '简'}</span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          sideOffset={6}
+          className="w-48 p-3"
+          style={{ background: v.surface, color: v.text, borderColor: v.border, borderRadius: v.radius }}
+        >
+          <div className="mb-2">
+            <span className="text-sm font-medium">阅读语言</span>
+            <p className="mt-0.5 text-[11px]" style={{ color: v.textMuted }}>
+              繁体即时转换 · 英文需先翻译
+            </p>
+          </div>
+          <div className="flex gap-1.5">
+            {LANG_OPTIONS.map((opt) => {
+              const active = lang === opt.code
+              return (
+                <button
+                  key={opt.code}
+                  type="button"
+                  onClick={() => setLang(opt.code)}
+                  aria-pressed={active}
+                  className="inline-flex h-8 flex-1 items-center justify-center rounded-md text-xs font-medium transition-colors"
+                  style={
+                    active
+                      ? { background: v.primary, color: v.primaryText, borderRadius: v.radius }
+                      : { border: `1px solid ${v.border}`, color: v.text, borderRadius: v.radius }
+                  }
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+          {lang === 'en' && (
+            <p className="mt-3 text-[11px] leading-relaxed" style={{ color: v.textMuted }}>
+              英文翻译由本地翻译服务提供。如内容仍为简体, 请在后台「书籍管理」触发批量翻译。
+            </p>
+          )}
+        </PopoverContent>
+      </Popover>
+    </div>
+  ) : null
+
   // 阅读时长小角标 (Task 23-A 新功能): 右下角浮节点, 仅当累计 > 0 时显示。
   // 位置避开 autoNightPill(右上)与 resumeNotice(顶部居中), 放右下 z 较低, 不遮挡阅读内容。
   // 与 autoNightPill 同款 backdrop-blur + surfaceAlt 背景, 视觉一致。
@@ -722,6 +811,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
         {resumeNotice}
         {presetsBar}
         {autoNightPill}
+        {langPill}
         {readTimeBadge}
         <ReadImmersive key={`ri-${chapterId || ''}`} {...shared} />
       </>
@@ -732,6 +822,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
         {resumeNotice}
         {presetsBar}
         {autoNightPill}
+        {langPill}
         {readTimeBadge}
         <ReadPaginated key={`rp-${chapterId || ''}`} {...shared} />
       </>
@@ -742,6 +833,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
         {resumeNotice}
         {presetsBar}
         {autoNightPill}
+        {langPill}
         {readTimeBadge}
         <ReadPili key={`rpl-${chapterId || ''}`} {...shared} />
       </>
@@ -751,6 +843,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
       {resumeNotice}
       {presetsBar}
       {autoNightPill}
+      {langPill}
       {readTimeBadge}
       <ReadClassic key={`rc-${chapterId || ''}`} {...shared} />
     </>
