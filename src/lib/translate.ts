@@ -168,7 +168,60 @@ export async function translateBookField(
   return translated
 }
 
-// ---------- 批量翻译(管理员触发) ----------
+// ---------- 后台自动翻译(采集收尾时 fire-and-forget) ----------
+// 进程内单例队列: 同时只翻译一本书(CPU MT 单核跑, 并发多书互相抢资源反而更慢)。
+// 后续书籍入队后排队等待; 当前书翻译完毕后自动取下一本。
+const translateQueue: string[] = []
+let isTranslating = false
+
+/** 后台自动翻译一本书: 采集收尾时由 runner 调用。
+ *  - fire-and-forget: 不阻塞采集循环, 翻译在后台逐章进行
+ *  - 队列锁: 同时只翻译一本书, 多书自动排队(防 CPU 过载)
+ *  - 翻译服务不可用时静默跳过(不报错, 不阻塞)
+ *  - 断点续译: 已完成的章节自动跳过(增量采集时只译新增章)
+ *  返回 true=已入队(或已在队列中), false=翻译服务不可用已跳过 */
+export async function autoTranslateBook(bookId: string, bookName?: string): Promise<boolean> {
+  // 翻译服务不可用 → 静默跳过(不阻塞采集)
+  const svc = await checkTranslateService()
+  if (!svc.ok) return false
+
+  // 已在队列中或正在翻译 → 不重复入队
+  if (translateQueue.includes(bookId) || isTranslating && translateQueue[0] === bookId) return true
+
+  translateQueue.push(bookId)
+  console.log(`[translate] 入队: ${bookName || bookId} (队列${translateQueue.length})`)
+
+  // 触发队列处理(如未在跑)
+  if (!isTranslating) {
+    void processTranslateQueue()
+  }
+  return true
+}
+
+/** 队列处理器: 逐本翻译, 完成一本取下一本 */
+async function processTranslateQueue(): Promise<void> {
+  if (isTranslating) return
+  isTranslating = true
+  while (translateQueue.length > 0) {
+    const bookId = translateQueue[0]
+    try {
+      const book = await db.book.findUnique({
+        where: { id: bookId },
+        select: { name: true },
+      }).catch(() => null)
+      console.log(`[translate] 开始翻译: ${book?.name || bookId}`)
+      const result = await batchTranslateBook(bookId)
+      console.log(`[translate] 完成: ${book?.name || bookId} 总${result.total} 译${result.translated} 跳${result.skipped} 败${result.failed}`)
+    } catch (e: any) {
+      console.error(`[translate] 失败 ${bookId}:`, e?.message || e)
+    } finally {
+      translateQueue.shift()
+    }
+  }
+  isTranslating = false
+}
+
+// ---------- 批量翻译(管理员手动触发 / 自动翻译队列内部调用) ----------
 /** 批量翻译一本书的全部章节为英文。
  *  逐章翻译(避免并发压垮 CPU MT), 每章完成后立即入库, 支持断点续译(已完成的跳过)。
  *  返回 { total, translated, skipped, failed } */

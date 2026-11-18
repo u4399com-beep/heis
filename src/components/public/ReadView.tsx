@@ -780,7 +780,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
           </div>
           {lang === 'en' && (
             <p className="mt-3 text-[11px] leading-relaxed" style={{ color: v.textMuted }}>
-              英文翻译由本地翻译服务提供。如内容仍为简体, 请在后台「书籍管理」触发批量翻译。
+              英文翻译在后台采集时自动进行。如内容仍为简体, 说明翻译正在排队或翻译服务未启用(ENABLE_TRANSLATE=1)。
             </p>
           )}
         </PopoverContent>

@@ -39,18 +39,21 @@ export async function GET(req: Request) {
     }
 
     // 繁体即时转换(OpenCC, 标签外文本简→繁, 零延迟不入库)
+    // 英文: 只读翻译缓存(后台采集时自动翻译入队), 不在前台按需翻译(太慢);
+    //   缓存命中 → 返回英文; 未命中 → 返回原简体 + translated=false(前端提示"等待后台翻译")
     let chapterTitle = ch.title
     let bookName = ch.book.name
+    let translated = false
     if (lang === LANG_ZH_TW) {
       content = toTraditionalHtml(content)
       chapterTitle = toTraditionalText(chapterTitle)
       bookName = toTraditionalText(bookName)
     } else if (lang === LANG_EN) {
-      // 英文: 查翻译缓存, 未翻译时返回原简体内容(前端引导用户先触发批量翻译)
       const tr = await getChapterTranslation(ch.bookId, ch.id)
       if (tr.content) {
         content = tr.content
         chapterTitle = tr.title || chapterTitle
+        translated = true
       }
     }
 
@@ -72,6 +75,7 @@ export async function GET(req: Request) {
       prev,
       next,
       lang,
+      translated,
     })
   })
 }

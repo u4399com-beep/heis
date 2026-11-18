@@ -16,6 +16,7 @@ import { reorderToc } from './sorter'
 import { saveChapterTxt, saveCoverWebp, deleteBookTxt, ensureDirs } from './storage'
 import { smartCategory, smartCompleteDetect } from './smart'
 import { fetchSuggestKeywords, mergeSuggestWords } from './suggest'
+import { autoTranslateBook } from '@/lib/translate'
 
 type ControlAction = 'start' | 'pause' | 'stop'
 
@@ -1691,6 +1692,12 @@ export class TaskRunner {
         await this.log(taskId, 'warn', `下拉关键词失败: ${e?.message?.slice(0, 80)}`)
       }
     }
+
+    // ---------- 7. 后台自动翻译(采集收尾 fire-and-forget) ----------
+    // 翻译服务可用时(ENABLE_TRANSLATE=1 且 translate-service 已启动), 自动把本书入翻译队列。
+    // 队列内部逐本串行翻译(CPU MT 单核跑), 不阻塞采集循环; 断点续译: 已译章节自动跳过。
+    // 翻译服务不可用时静默跳过(零开销, 不报错); 繁体即时转换不受影响(OpenCC 进程内)。
+    void autoTranslateBook(bookId, bookName)
 
     progress.booksDone++
     await this.saveProgress(taskId, progress, stats)

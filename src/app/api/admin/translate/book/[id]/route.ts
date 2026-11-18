@@ -1,13 +1,10 @@
-// 管理员翻译触发: 批量翻译一本书的全部章节为英文
-// POST /api/admin/translate/book/[id] → 异步启动翻译任务, 立即返回任务信息
+// 管理员翻译触发: 手动把一本书加入翻译队列(与采集收尾的自动翻译共用同一队列)
+// POST /api/admin/translate/book/[id] → 入队, 立即返回
 // GET  /api/admin/translate/book/[id] → 查询翻译进度
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
 import { withGuard, validateCuid } from '../../../../_lib/http'
-import { batchTranslateBook, checkTranslateService, LANG_EN } from '@/lib/translate'
-
-// 进程内单例: 防止同一本书并发批量翻译
-const runningBooks = new Set<string>()
+import { autoTranslateBook, checkTranslateService, LANG_EN } from '@/lib/translate'
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return withGuard(async () => {
@@ -41,7 +38,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       translated: translatedCount,
       pending: pendingCount,
       failed: failedCount,
-      isRunning: runningBooks.has(id),
       serviceAvailable: serviceStatus.ok,
       serviceError: serviceStatus.error,
     })
@@ -59,46 +55,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     })
     if (!book) return fail('书籍不存在', 404)
 
-    // 检查翻译服务是否可用
-    const svc = await checkTranslateService()
-    if (!svc.ok) {
-      return fail(`翻译服务不可用: ${svc.error || 'unknown'}。请启动 translate-service (cd mini-services/translate-service && bun run dev)`, 503)
+    // 入翻译队列(内部检查服务可用性 + 防重复入队)
+    const queued = await autoTranslateBook(id, book.name)
+    if (!queued) {
+      return fail('翻译服务不可用。请启动 translate-service (cd mini-services/translate-service && bun run dev) 或设 ENABLE_TRANSLATE=1', 503)
     }
-
-    // 防并发: 同一本书已在翻译中
-    if (runningBooks.has(id)) {
-      return fail('该书正在翻译中, 请勿重复触发', 409)
-    }
-
-    // 异步启动批量翻译(不阻塞响应)
-    runningBooks.add(id)
-    const startedAt = Date.now()
-
-    // fire-and-forget: 批量翻译在后台跑, 进度通过 GET 查询
-    batchTranslateBook(id, {
-      onProgress: (done, total) => {
-        // 可选: 进度日志(每 10 章打一条)
-        if (done % 10 === 0 || done === total) {
-          console.log(`[translate] ${book.name} 翻译进度: ${done}/${total}`)
-        }
-      },
-    })
-      .then((result) => {
-        const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1)
-        console.log(`[translate] ${book.name} 翻译完成: 总${result.total} 译${result.translated} 跳${result.skipped} 败${result.failed} (${elapsed}s)`)
-      })
-      .catch((e) => {
-        console.error(`[translate] ${book.name} 翻译失败:`, e?.message || e)
-      })
-      .finally(() => {
-        runningBooks.delete(id)
-      })
 
     return ok({
       bookId: id,
       bookName: book.name,
-      message: '翻译任务已启动, 请通过 GET 查询进度',
-      startedAt: new Date(startedAt).toISOString(),
+      message: '已加入翻译队列(逐本串行翻译), 请通过 GET 查询进度',
+      startedAt: new Date().toISOString(),
     })
   })
 }
