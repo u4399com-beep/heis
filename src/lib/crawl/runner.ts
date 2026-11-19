@@ -83,14 +83,16 @@ const RATE_LIMIT_HINT_RE = /429|rate[ _-]?limit|too many requests/i
  *  现有 61 退避链只在【失败】时把 interval 放大(backoffMultiplier>1), 站点健康时
  *  interval 恒等于用户配的 baseInterval 不放松 —— 800 章@2000ms 配置 = 1600s 下限,
  *  即便站点其实能扛 1000ms 节奏也不松手。本层补"加速"侧: 自连续无错章节累计到阈值
- *  起逐档下调 effective interval(0.85→0.7→0.6 三档), 任意失败立即归零回原始节奏。
+ *  起逐档下调 effective interval(0.8→0.6→0.45 三档), 任意失败立即归零回原始节奏。
  *  安全设计: ① 只在 consecutiveErrs=0 时累计(successCount>0 已隐含) ② 失败立即归零
- *  与 61 退避链形成"慢加急退"对偶(站点抖动一秒即回基线) ③ 下限钳 500ms 防异常加速
+ *  与 61 退避链形成"慢加急退"对偶(站点抖动一秒即回基线) ③ 下限钳 300ms 防异常加速
  *  ④ 不改 baseInterval(在线调参/DB 配置语义不变), 仅乘入 effective interval
- *  ⑤ 不影响 batchSize 推导(基于 effective interval, 降到 <3000 时 4x 预取自动启用) */
-const SPEEDUP_SUCCESS_THRESHOLD = 50
-const SPEEDUP_FLOOR_MS = 500
-const SPEEDUP_MULTIPLIERS = [1.0, 0.85, 0.7, 0.6] as const
+ *  ⑤ 不影响 batchSize 推导(基于 effective interval, 降到 <3000 时 4x 预取自动启用)
+ *  调参(效率优化轮): 阈值 50→25(更快探测到站点健康), 档位 [0.85,0.7,0.6]→[0.8,0.6,0.45]
+ *  (更激进降速; 0.45 档在 1000ms 基线 = 450ms 间隔, 仍高于多数源站 WAF 容忍下限) */
+const SPEEDUP_SUCCESS_THRESHOLD = 25
+const SPEEDUP_FLOOR_MS = 300
+const SPEEDUP_MULTIPLIERS = [1.0, 0.8, 0.6, 0.45] as const
 
 // ---------- 智能调度 off-peak (Task 18-A) ----------
 // Task 13-A 在 TaskDialog 加了「仅夜间运行 (23:00-07:00)」UI 开关, 持久化到 task.fetchConfig
