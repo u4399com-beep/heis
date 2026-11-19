@@ -322,14 +322,22 @@ export function cleanContentHtml(raw: string, cfgOverride?: Partial<CleanConfig>
   let out = $(`#__clean_root`).html() || ''
   // 3. 广告正则清洗
   out = removeAdLines(out, cfg.adPatterns)
-  // 4. 规范化
+  // 4. 规范化 — 所有 <br> 统一转段落分隔(blqiuge/tianyabooks 等源站用 <br> 分段)
   if (cfg.normalize) {
+    // 先补全 <p> 包裹: 若内容无 <p> 但有 <br>, 整体包 <p>…</p>
+    if (/<br\s*\/?\s*>/i.test(out) && !/<p\b/i.test(out)) {
+      out = '<p>' + out + '</p>'
+    }
+    // 所有 <br>(单/双)统一转 </p><p>(段落分隔)
     out = out
-      .replace(/<\s*br\s*\/?\s*>\s*<\s*br\s*\/?\s*>/gi, '</p><p>')
-      // 修复: 空段落清理由 <p></p> 扩展到 <p>空白/&nbsp;/纯<br></p>, 消除广告行删除后残留的空壳段落
-      .replace(/<p>(?:\s|&nbsp;|<br\s*\/?\s*>)*<\/p>/gi, '')
+      .replace(/<\s*br\s*\/?\s*>/gi, '</p><p>')
+      // 空段落清理(连续 </p><p></p><p> 等)
+      .replace(/<p>(?:\s|&nbsp;|<\/p>|<p>)*<\/p>/gi, '')
       .replace(/<p>\s+/g, '<p>')
       .replace(/\s+<\/p>/g, '</p>')
+      // 修复: 开头/结尾的空 </p>/<p> 残片
+      .replace(/^<\/p>/i, '')
+      .replace(/<p>$/i, '')
   }
   // 5. 若无任何p标签, 按换行重建段落
   if (!/<(p|br)\b/i.test(out)) {
@@ -394,6 +402,19 @@ function removeAdLines(text: string, patterns: string[]): string {
   }
   // 还原被保护的 URL(良构占位符), 再清掉还原失败的控制字符残留
   out = out.replace(/\u0000(\d+)\u0000/g, (_, i) => urls[Number(i)] ?? '')
+  // URL 保护后的二次清理: URL 还原后, 若 URL 本身含广告域名(如 blqiuge.cc/book/xxx.html),
+  // 上面被保护期间广告正则无法匹配 → 此处按 patterns 再扫一遍还原后的全文, 清掉残留 URL 广告。
+  // 仅对含域名的 patterns 生效(含 "." 的模式), 避免纯文本 patterns 误伤正文。
+  for (const p of patterns) {
+    if (!p || !/\./.test(p)) continue // 仅含域名的模式(带.)才二次扫描 URL
+    const re = getAdRegex(p)
+    if (re) {
+      try { out = out.replace(re, '') } catch { /* */ }
+    }
+  }
+  // 尾部残片清理: 广告正则吃掉域名后可能残留 "https:///book/123/456.html" / "：。" / "m." 等碎片
+  // → 清掉只含 URL 残片/标点/单个字母的空段落
+  out = out.replace(/<p>\s*(?:https?:\/\/?|\/[\w\/]+\.(?:html?|php|asp|jsp)|\/book\/\d+\/\d+\.html|\/\d+\.html|[：。、,.！!？?；;\s]|m\.)*\s*<\/p>/gi, '')
   out = out.replace(/\u0000\d*/g, '')
   return out
 }

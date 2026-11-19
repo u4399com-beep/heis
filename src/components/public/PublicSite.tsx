@@ -254,7 +254,7 @@ export default function PublicSite({
   const renderView = () => {
     switch (view.view) {
       case 'book':
-        return <BookView key={`book-${view.bookId || ''}-${site.id}`} bookId={view.bookId} tocPage={view.page || 1} />
+        return <BookView key={`book-${view.bookId || ''}-${site.id}`} bookId={view.bookId} />
       case 'read':
         return <ReadView key={`read-${view.chapterId || ''}`} chapterId={view.chapterId} />
       case 'search':

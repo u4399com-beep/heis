@@ -273,13 +273,18 @@ export class TaskRunner {
       const g = globalForRunner as unknown as { __novelRecoveredAt?: number }
       if (g.__novelRecoveredAt) return // 本进程已执行过(防 HMR 重触发误伤)
       g.__novelRecoveredAt = Date.now()
+      // HMR 防误伤: 仅回收「最近 60 秒无更新」的 running 任务。
+      // 活跃任务的 saveProgress 每 5 批(~10-30s)更新 updatedAt, 60s 内有更新 = 在跑;
+      // HMR 重建单例后 recoverOnBoot 重跑时, 活跃任务 updatedAt 仍在 60s 内 → 不误暂停。
+      // 真正的僵尸(进程挂了 > 60s 才重启) updatedAt 远超 60s → 正确回收。
+      const staleThreshold = new Date(Date.now() - 60_000)
       const stale = await db.task.findMany({
-        where: { status: 'running', updatedAt: { lt: new Date(this.createdAt - 10_000) } },
+        where: { status: 'running', updatedAt: { lt: staleThreshold } },
         take: 100,
       })
       for (const t of stale) {
-        await db.task.update({ where: { id: t.id }, data: { status: 'paused' } })
-        await this.log(t.id, 'warn', '服务重启, 任务自动转入暂停状态, 可点击继续恢复采集')
+        await db.task.update({ where: { id: t.id }, data: { status: 'stopped' } })
+        await this.log(t.id, 'warn', '服务重启, 任务已复位为停止, 可点击启动恢复采集')
       }
       // jj-e: 重启后恢复 autoRefresh 任务的定时刷新(进程内 timer 随进程消失; 终态任务重新排定)
       // Task 18-A: select 加上 fetchConfig 字段, 透传给 scheduleAutoRefresh 以消费 off-peak 配置

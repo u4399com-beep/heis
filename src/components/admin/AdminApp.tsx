@@ -71,6 +71,13 @@ export default function AdminApp({ onPreviewSite }: { onPreviewSite?: (themeId?:
   const [section, setSection] = useState<SectionKey>('dashboard')
   const [downloadPreselect, setDownloadPreselect] = useState<string | null>(null)
 
+  // 默认前台预览跳转: 未传入 onPreviewSite 时用 window.location 跳 /?view=home
+  // (page.tsx 是 server component 无法传函数, 此处客户端兜底)
+  const previewSite = onPreviewSite || ((themeId?: string) => {
+    const url = themeId ? `/?view=home&theme=${encodeURIComponent(themeId)}` : '/?view=home'
+    window.open(url, '_blank')
+  })
+
   // 后台启用深色主题 (卸载时还原)
   useEffect(() => {
     document.documentElement.classList.add('dark')
@@ -97,7 +104,7 @@ export default function AdminApp({ onPreviewSite }: { onPreviewSite?: (themeId?:
       case 'links':
         return <LinksSection />
       case 'themes':
-        return <ThemesSection onPreviewSite={onPreviewSite} />
+        return <ThemesSection onPreviewSite={previewSite} />
       case 'downloads':
         return <DownloadsSection preselectBookId={downloadPreselect} onConsumedPreselect={() => setDownloadPreselect(null)} />
       case 'settings':
@@ -128,7 +135,7 @@ export default function AdminApp({ onPreviewSite }: { onPreviewSite?: (themeId?:
             size="sm"
             variant="outline"
             className="h-8 gap-1.5 border-zinc-700 bg-zinc-900 text-xs text-zinc-300 hover:bg-zinc-800"
-            onClick={() => onPreviewSite?.()}
+            onClick={() => previewSite()}
           >
             <ExternalLink className="h-3.5 w-3.5" />
             前台预览

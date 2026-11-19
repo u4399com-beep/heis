@@ -14,14 +14,8 @@ import { CategoryShowcase } from './CategoryShowcase'
 // 默认主题 aurora → shelf: 首屏保证, 保持静态 import; 其余 6 布局按需分包(ab-d 懒加载试点)
 // —— 布局仅在本组件内引用且站点/主题经客户端 fetch 获知, SSR 首屏只会命中 shelf,
 //    非默认布局只会在数据到达后的客户端渲染分支中触发 chunk 拉取, 无首屏闪烁/CLS 回归面
-import { HomeShelf } from './layouts/HomeShelf'
+import { HomeJiuxiao } from './layouts/HomeJiuxiao'
 import { Pagination } from './Pagination'
-const HomeList = dynamic(() => import('./layouts/HomeList').then((m) => m.HomeList))
-const HomeGrid = dynamic(() => import('./layouts/HomeGrid').then((m) => m.HomeGrid))
-const HomeMinimal = dynamic(() => import('./layouts/HomeMinimal').then((m) => m.HomeMinimal))
-const HomeMagazine = dynamic(() => import('./layouts/HomeMagazine').then((m) => m.HomeMagazine))
-const HomeTheater = dynamic(() => import('./layouts/HomeTheater').then((m) => m.HomeTheater))
-const HomePili = dynamic(() => import('./layouts/HomePili').then((m) => m.HomePili))
 import type { BookItem } from './types'
 
 interface FetchState {
@@ -161,15 +155,7 @@ export function HomeView({ page, cat }: { page: number; cat?: string }) {
       ) : !loading && !books.length ? (
         <EmptyState text="本页暂无书籍" hint="换个分类或翻页看看" />
       ) : (
-        <>
-          {theme.layout === 'shelf' && <HomeShelf books={books} loading={loading} />}
-          {theme.layout === 'list' && <HomeList books={books} loading={loading} />}
-          {theme.layout === 'grid' && <HomeGrid books={books} loading={loading} />}
-          {theme.layout === 'minimal' && <HomeMinimal books={books} loading={loading} />}
-          {theme.layout === 'magazine' && <HomeMagazine books={books} loading={loading} />}
-          {theme.layout === 'theater' && <HomeTheater books={books} loading={loading} />}
-          {theme.layout === 'pili' && <HomePili books={books} loading={loading} />}
-        </>
+        <HomeJiuxiao books={books} loading={loading} />
       )}
 
       {/* 分页: 全主题去分页取消后, 总数 > 单页大小时渲染分页控件, 支持翻到第 49 本及之后 */}

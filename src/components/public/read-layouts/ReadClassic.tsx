@@ -39,24 +39,36 @@ export function ReadClassic({ data, loading, fontSize, night, onFontSize, onTogg
   const ch = data?.chapter
   const bk = data?.book
 
-  // 夜间调色（与旧版语义一致：暗主题更沉, 浅主题切深底）
-  const panelBg = night
-    ? theme.dark
-      ? 'rgba(0,0,0,0.45)'
-      : '#15171c'
-    : v.surface
-  const textColor = night ? '#c9cdd4' : v.text
-  const titleColor = night ? '#e6e9ee' : v.text
-  const metaColor = night ? '#8b929e' : v.textMuted
-  const lineColor = night ? 'rgba(255,255,255,0.08)' : withAlpha(v.border, 0.8)
-  const decoColor = night ? (theme.dark ? v.accent : '#5a6470') : theme.id === 'paper' || theme.id === 'scrolls' ? v.accent : v.primary
+  // jiuxiaozw.com reader 配色实测:
+  //   reader-paper: #e7d2ae (暖纸面), reader-ink: #352a18 (暖棕墨)
+  //   reader-panel: #faf3e5 (暖白面板), border: #c7b18d (暖边框)
+  //   container bg: #d9c6a6 (暖底色, frame 外层)
+  const readerPaper = night ? '#1a1a1a' : '#e7d2ae'
+  const readerInk = night ? '#a0a0a0' : '#352a18'
+  const readerPanel = night ? '#252525' : '#faf3e5'
+  const readerBorder = night ? 'rgba(255,255,255,0.08)' : '#c7b18d'
+  const containerBg = night ? '#121212' : '#d9c6a6'
+
+  const panelBg = night ? '#1a1a1a' : readerPaper
+  const textColor = night ? '#c9cdd4' : readerInk
+  const titleColor = night ? '#e6e9ee' : readerInk
+  const metaColor = night ? '#8b929e' : '#836533'
+  const lineColor = readerBorder
+  const decoColor = night ? v.accent : '#836533'
 
   const fontPx = actualFontPx(fontSize, read)
 
   const navBtn = 'inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 px-4 text-sm font-medium transition-opacity hover:opacity-75 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none sm:px-5'
 
   return (
-    <div className="read-layout-classic mx-auto w-full max-w-3xl px-3 py-5 sm:px-6 sm:py-8">
+    <div
+      className="read-layout-classic mx-auto w-full px-3 py-5 sm:px-6 sm:py-8"
+      style={{
+        background: containerBg,
+        minHeight: '100vh',
+        fontFamily: '"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Microsoft YaHei",sans-serif',
+      }}
+    >
       {/* 阅读进度条 */}
       <div className="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5" aria-hidden>
         <div
@@ -157,14 +169,15 @@ export function ReadClassic({ data, loading, fontSize, night, onFontSize, onTogg
         </div>
       </div>
 
-      {/* 纸面正文面板 */}
+      {/* 纸面正文面板 — jiuxiaozw.com reader-frame 风格 */}
       <article
-        className="px-4 py-7 sm:px-10 sm:py-10"
+        className="mx-auto px-4 py-7 sm:px-10 sm:py-10"
         style={{
           background: panelBg,
-          border: `1px solid ${night ? 'transparent' : v.border}`,
+          border: `1px solid ${readerBorder}`,
           borderRadius: v.radius,
-          boxShadow: night || v.cardShadow === 'none' ? undefined : v.cardShadow,
+          maxWidth: `${effMeasure}px`,
+          boxShadow: night ? undefined : '0 0 20px rgba(0,0,0,0.06)',
           ...textureStyle(read.texture, read.texture === 'paper' && !night),
         }}
         aria-label="章节正文"
