@@ -273,11 +273,11 @@ export class TaskRunner {
       const g = globalForRunner as unknown as { __novelRecoveredAt?: number }
       if (g.__novelRecoveredAt) return // 本进程已执行过(防 HMR 重触发误伤)
       g.__novelRecoveredAt = Date.now()
-      // HMR 防误伤: 仅回收「最近 60 秒无更新」的 running 任务。
-      // 活跃任务的 saveProgress 每 5 批(~10-30s)更新 updatedAt, 60s 内有更新 = 在跑;
-      // HMR 重建单例后 recoverOnBoot 重跑时, 活跃任务 updatedAt 仍在 60s 内 → 不误暂停。
-      // 真正的僵尸(进程挂了 > 60s 才重启) updatedAt 远超 60s → 正确回收。
-      const staleThreshold = new Date(Date.now() - 60_000)
+      // HMR 防误伤: 仅回收「最近 5 分钟无更新」的 running 任务。
+      // 活跃任务每批次(~4-12s)更新 updatedAt; 5 分钟内有更新 = 在跑;
+      // HMR/进程重启后 recoverOnBoot 重跑时, 活跃任务 updatedAt 在 5 分钟内 → 不误停。
+      // 真正的僵尸(进程挂了 > 5 分钟才重启) updatedAt 远超 5 分钟 → 正确回收。
+      const staleThreshold = new Date(Date.now() - 5 * 60_000)
       const stale = await db.task.findMany({
         where: { status: 'running', updatedAt: { lt: staleThreshold } },
         take: 100,
@@ -1343,10 +1343,9 @@ export class TaskRunner {
       // 清空 buffer(下批/末次复用)
       pendingUpdates.length = 0
       pendingCreates.length = 0
-      // 66: 批末保存进度改为 batchSeq % 5 === 0(原 done % 10 频率不稳定)
-      if (done > 0 && (done >= progress.contentTotal || batchSeq % 5 === 0)) {
-        await this.saveProgress(taskId, progress, stats)
-      }
+      // 每批次保存进度(刷新 updatedAt, 防 recoverOnBoot 误判为僵尸)
+      // 原 done>0 门控导致 flush 前 done=0 不保存, updatedAt 停留在启动时刻, HMR 后被误回收
+      await this.saveProgress(taskId, progress, stats)
     }
     while (queue.length > 0) {
       if (rt.stopped || rt.epoch !== myEpoch) break
