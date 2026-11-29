@@ -79,6 +79,21 @@ else
   fi
 fi
 
+# 2.5) 默认种子数据(开箱即用): 空库时写入默认站点(jiuxiao主题) + blqiuge规则 + 演示书籍 + 采集任务
+#      幂等: seed.ts 内部按 siteCount/ruleCount/bookCount/taskCount 守卫, 已有数据时跳过
+SEED_MARKER="$DB_DIR/.seed-done"
+if [ ! -f "$SEED_MARKER" ]; then
+  echo "[种子] 首次启动, 写入默认演示数据..."
+  if bun run scripts/seed.ts 2>/dev/null || node scripts/seed.js 2>/dev/null; then
+    touch "$SEED_MARKER"
+    echo "[种子] 完成: 默认站点 + 规则 + 演示书籍 + 采集任务"
+  else
+    echo "[种子] [警告] 种子脚本执行失败, 不影响主服务启动"
+  fi
+else
+  echo "[种子] 已执行过(db/.seed-done), 跳过"
+fi
+
 # 3) 同容器共置采集代理(ss-a):
 #    规则 config 内写死 127.0.0.1:<port>(笔趣阁3010 token签发/七猫3013 双签+AES/
 #    得奇3014 三参数签名/新键盘3015 var c 解密), 与开发模式同 localhost 语义, 引擎降级链兜底;
