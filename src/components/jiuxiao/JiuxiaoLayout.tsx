@@ -1,10 +1,10 @@
 // ============================================================
 // 九霄中文网 1:1 复刻 — 主布局壳
-// JiuxiaoHeader + 内容区(按 view 分发) + JiuxiaoFooter
-// 跳出原有 themes.ts / PublicSite 主题体系, 独立渲染
-// 使用 usePublic().navigate 导航, 与 PublicSite 视图状态系统兼容
+// 使用 jiuxiaozw.com 的实际 CSS + 精确 class 名
 // ============================================================
 'use client'
+
+import './jiuxiao-vars.css'
 
 import { JiuxiaoHeader } from './JiuxiaoHeader'
 import { JiuxiaoFooter } from './JiuxiaoFooter'
@@ -15,7 +15,6 @@ import { JiuxiaoCategory } from './JiuxiaoCategory'
 import { fetchBooks } from '../public/data'
 import type { BookItem } from '../public/types'
 import { usePublic } from '../public/ctx'
-import { JX } from './tokens'
 import { useEffect, useState } from 'react'
 
 export interface JiuxiaoViewParams {
@@ -28,7 +27,6 @@ export interface JiuxiaoViewParams {
   page?: number
 }
 
-/** 首页数据容器 */
 function HomeContainer() {
   const { site } = usePublic()
   const [books, setBooks] = useState<BookItem[]>([])
@@ -46,16 +44,12 @@ function HomeContainer() {
 }
 
 export function JiuxiaoLayout({ view }: { view: JiuxiaoViewParams }) {
-  // 阅读页不渲染 header/footer (全屏阅读体验)
   const isReadView = view.view === 'read'
 
   return (
-    <div
-      className="flex min-h-screen flex-col"
-      style={{ background: JX.bg, fontFamily: JX.bodyFont, color: JX.text }}
-    >
+    <div className="flex min-h-screen flex-col" style={{ background: 'var(--home-background)', color: 'var(--home-text)' }}>
       {!isReadView && <JiuxiaoHeader />}
-      <main className="flex-1">
+      <main className="w-full flex-1">
         {view.view === 'home' && <HomeContainer />}
         {view.view === 'book' && <JiuxiaoBook bookId={view.bookId} />}
         {view.view === 'read' && <JiuxiaoRead chapterId={view.chapterId} />}

@@ -1,8 +1,18 @@
-# 小说管理系统（Next.js 16 + Prisma/SQLite）
+# 九霄书城 — 小说采集与阅读系统（Next.js 16 + Prisma/SQLite）
 
-规则驱动的小说采集与发布系统：管理端配置站点规则与采集任务，引擎按规则抓取（多引擎降级链）、清洗、落库；前台站群（书城/书籍详情/阅读页/搜索）直接消费库内数据。
+规则驱动的小说采集与发布系统：管理端配置站点规则与采集任务，引擎按规则抓取（多引擎降级链）、清洗、落库；前台 1:1 复刻九霄中文网（jiuxiaozw.com）主题，含书城/书籍详情/阅读页/搜索/分类，直接消费库内数据。
 
 > 生产/服务器部署（Docker 一键安装）请看 **[DEPLOY.md](./DEPLOY.md)**；本文覆盖功能总览、快速开始、本地开发与项目结构。
+
+## 页面预览
+
+| 前台首页 | 书籍详情页 |
+|:---:|:---:|
+| ![首页](./doc-screenshots/home.png) | ![书籍详情](./doc-screenshots/book.png) |
+
+| 阅读页（暖纸纹） | 管理后台 |
+|:---:|:---:|
+| ![阅读页](./doc-screenshots/read.png) | ![管理后台](./doc-screenshots/admin.png) |
 
 ## 功能特性
 
@@ -11,7 +21,7 @@
 - **多引擎降级链**：native HTTP（curl 链）→ 代理池轮换 → 中继桥（3011）→ Scrapling 桥（3012，static/stealthy/playwright）→ Obscura 本地 chromium 反检测渲染，按站点防护级别自动降级。
 - **站级签名/解密代理**：对 token/签名/AES 类站点以外置 mini-service 承载（见下表），引擎 `tokenUrl` 钩子对接。
 - **管理端**：站点规则 CRUD + 在线测试、任务（单书/批量/实时采集/定时增量 autoRefresh）、书籍/章节管理、TXT 下载、统计看板。
-- **前台**：多主题站群（主题注册表驱动，如 pili 霹雳书屋仿站）、阅读页、搜索、sitemap、伪静态链接。
+- **前台**：九霄中文网（jiuxiaozw.com）1:1 复刻主题，直接导入源站真实 CSS（171KB/1700+ 规则），使用原始 class 名（mh-banner/mh-list-band/mh-shortcuts/book-hero/reader-frame 等），配色/字体/圆角/阴影/布局完全对齐。含首页（Hero 轮播 + 最近更新 + 书单 band + 分类书库）、书籍详情（封面+评分+简介+目录+最新章节）、阅读页（暖纸纹理 #e7d2ae + 暖棕墨 #352a18 + 22px/1.6 排版）、分类/搜索页。
 
 ## 技术栈
 
