@@ -16,16 +16,9 @@ import { getTheme } from '@/lib/crawl/themes'
 import { fetchSites } from './data'
 import { parseView, PublicProvider, viewToUrl, type PublicCtxValue, type ViewParams } from './ctx'
 import { useSiteSEO, withAlpha } from './seo'
-import { SiteHeader } from './SiteHeader'
-import { SiteFooter } from './SiteFooter'
-import { HomeView } from './HomeView'
-import { BookView } from './BookView'
-import { ReadView } from './ReadView'
-import { SearchView } from './SearchView'
-import { KeywordView } from './KeywordView'
-import { CategoryView } from './CategoryView'
 import { Sk } from './bits'
 import { ThemeAccentPicker, isValidHex, ACCENT_STORAGE_KEY } from './ThemeAccentPicker'
+import { JiuxiaoLayout } from '@/components/jiuxiao/JiuxiaoLayout'
 import type { SiteInfo } from './types'
 
 export type { ViewParams, PublicView } from './ctx'
@@ -251,37 +244,10 @@ export default function PublicSite({
 
   const v = theme.vars
 
-  const renderView = () => {
-    switch (view.view) {
-      case 'book':
-        return <BookView key={`book-${view.bookId || ''}-${site.id}`} bookId={view.bookId} />
-      case 'read':
-        return <ReadView key={`read-${view.chapterId || ''}`} chapterId={view.chapterId} />
-      case 'search':
-        return <SearchView key={`search-${site.id}`} q={view.q} />
-      case 'keyword':
-        return <KeywordView key={`kw-${view.tag || ''}`} tag={view.tag} />
-      case 'category':
-        return <CategoryView key={`cat-${view.cat || ''}-${site.id}`} cat={view.cat} page={view.page || 1} />
-      default:
-        return <HomeView key={`home-${site.id}-${view.cat || ''}`} page={view.page || 1} cat={view.cat} />
-    }
-  }
-
   return (
     <PublicProvider value={ctxValue}>
-      <div
-        className="flex min-h-screen w-full flex-col"
-        style={{
-          background: v.bg,
-          color: v.text,
-          fontFamily: v.fontFamily,
-          minHeight: '100vh',
-        }}
-      >
-        <SiteHeader />
-        <main className="w-full flex-1">{renderView()}</main>
-        <SiteFooter />
+      <div className="relative">
+      <JiuxiaoLayout view={view} />
 
         {embedMode && (
           <button
