@@ -167,13 +167,30 @@ function CategoryGrid({ books }: { books: BookItem[] }) {
 export function JiuxiaoHome({ books, loading }: { books: BookItem[]; loading: boolean }) {
   if (loading || !books.length) return <Skeleton />
 
+  // 分配: Hero 1 本, 最近更新 3 本, 其余全部分给书单 band
+  // 书单 band 按 category 分组(无分类的按顺序分配), 每 band 至少 1 本
   const hero = books.slice(0, 1)
-  const recent = books.slice(1, 9)
-  const rest = books.slice(9)
-  const bandSize = Math.max(4, Math.ceil(rest.length / JX.bands.length))
+  const recent = books.slice(1, 4) // 减少到 3 本, 给 band 留更多
+  const rest = books.slice(4)
+
+  // 按 category 分组分配到 band
+  const byCat = new Map<string, BookItem[]>()
+  for (const b of rest) {
+    const cat = b.category || '未分类'
+    if (!byCat.has(cat)) byCat.set(cat, [])
+    byCat.get(cat)!.push(b)
+  }
+  const catBooks = Array.from(byCat.values()).flat()
+
+  // 将 rest 按轮询分配到各 band, 确保每 band 至少有 1 本
+  const bandBooks: BookItem[][] = JX.bands.map(() => [])
+  catBooks.forEach((b, i) => {
+    bandBooks[i % JX.bands.length].push(b)
+  })
+
   const bands = JX.bands.map((def, i) => ({
     ...def,
-    books: rest.slice(i * bandSize, (i + 1) * bandSize),
+    books: bandBooks[i],
   })).filter((b) => b.books.length > 0)
 
   return (
