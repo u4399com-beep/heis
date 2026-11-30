@@ -78,7 +78,7 @@ function CatalogSheet({
           </button>
         </header>
         <div className="book-catalog-body">
-          <div className="book-catalog-scroll-area" data-ready={loading ? 'false' : 'true'}>
+          <div className="book-catalog-scroll-area" data-ready={loading ? 'false' : 'true'} style={{ overflowY: 'auto', maxHeight: '70vh', WebkitOverflowScrolling: 'touch' }}>
             <div className="book-catalog-list">
               {chapters.map((c) => (
                 <a
@@ -198,6 +198,10 @@ export function JiuxiaoBook({ bookId }: { bookId?: string }) {
   const latest = detail.latestChapters || []
   const newest = latest[0]
   const scrollList = latest.slice(1, 14)
+  // 開始閱讀: 进入第一章 (detail.chapters 是 idx asc, chapters[0] 即第 1 章)
+  // 旧实现误用 newest (最后一章), 与源站「开始阅读」语义不符 — 已修正
+  const firstChapter = detail.chapters[0]
+  const startChapter = firstChapter || newest
   const rating = bookRating(b.id)
   const views = bookViews(b.id)
   const favs = bookFavs(b.id)
@@ -300,7 +304,7 @@ export function JiuxiaoBook({ bookId }: { bookId?: string }) {
                   <a
                     className="book-read-now"
                     href="/"
-                    onClick={(e) => { e.preventDefault(); if (newest) readHref(newest.id)() }}
+                    onClick={(e) => { e.preventDefault(); if (startChapter) readHref(startChapter.id)() }}
                   >
                     <BookOpen size={18} strokeWidth={2} aria-hidden />
                     <span>開始閱讀</span>
@@ -496,7 +500,7 @@ export function JiuxiaoBook({ bookId }: { bookId?: string }) {
             <a
               className="read-now flex-[1.2] flex items-center justify-center rounded-full text-sm font-bold text-white"
               href="/"
-              onClick={(e) => { e.preventDefault(); if (newest) readHref(newest.id)() }}
+              onClick={(e) => { e.preventDefault(); if (startChapter) readHref(startChapter.id)() }}
             >
               <BookOpen size={16} aria-hidden />
               <span>立即閱讀</span>

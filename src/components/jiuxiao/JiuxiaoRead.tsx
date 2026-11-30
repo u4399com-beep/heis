@@ -89,7 +89,7 @@ function CatalogSheet({
           </button>
         </header>
         <div className="book-catalog-body">
-          <div className="book-catalog-scroll-area" data-ready={loading ? 'false' : 'true'}>
+          <div className="book-catalog-scroll-area" data-ready={loading ? 'false' : 'true'} style={{ overflowY: 'auto', maxHeight: '70vh', WebkitOverflowScrolling: 'touch' }}>
             <div className="book-catalog-list">
               {chapters.map((c) => (
                 <a
@@ -313,8 +313,8 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
             <button className="reader-menu-access" aria-expanded="false" onClick={openCatalog}>
               阅读菜单
             </button>
-            <div className="reader-page-window" tabIndex={0} aria-label="上下滚动阅读">
-              <div className="reader-scroll-window" ref={scrollRef} onScroll={onScroll}>
+            <div className="reader-page-window" tabIndex={0} aria-label="上下滚动阅读" style={{ overflow: 'visible', height: 'auto', maxHeight: 'none' }}>
+              <div className="reader-scroll-window" ref={scrollRef} onScroll={onScroll} style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 120px)', WebkitOverflowScrolling: 'touch' }}>
                 <div className="reader-scroll-chapter">
                   <div className="reader-text-window" style={{ overflow: 'visible' }}>
                     <div

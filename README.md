@@ -24,9 +24,12 @@
 - **站级签名/解密代理**：对 token/签名/AES 类站点以外置 mini-service 承载（见下表），引擎 `tokenUrl` 钩子对接。
 - **管理端**：站点规则 CRUD + 在线测试、任务（单书/批量/实时采集/定时增量 autoRefresh）、书籍/章节管理、TXT 下载、统计看板。
 - **前台**：九霄中文网（jiuxiaozw.com）1:1 复刻主题。直接加载从源站抓取的**全量真实 CSS**（`public/jiuxiao.css`，合并源站全部 21 个 CSS chunk，含 `dn-*` 桌面双导航 / `mh-*` 移动端 / `rl-*` 桌面首页 / `book-*` 详情 / `reader-*` 阅读器全部原始 class 名），结构与 DOM 层级逐页对照源站重建。桌面端：sticky 主导航 + 栏目导航（分类下拉）、今日推薦 rl-hero、6 种书单 band 布局循环（cards/feature/column/carousel/shelf/quad × 6 暖色调）、更多書單合集；移动端：轮播 banner、找書入口、band 流、底部标签栏；书籍页：深色 hero 背景 + 数据栏 + 最新章節侧栏 + 目录弹窗；阅读页：暖纸纹理（reader-paper-v2.webp）+ 滚动模式 + 右侧工具栏 + 移动底栏。**前后台模版完全分离**：jiuxiao.css 仅在前台视图挂载期间动态注入，切回后台立即移除，管理端样式零污染。含日/夜模式切换（.dark + localStorage）。
-  - **目录弹窗全量加载**：点击「查看全部目錄」一次性并发拉取全部章节（首页拿 tocTotal → 批量并发剩余分页 → 去重按 idx 排序），万章书秒级展开，旧版级联 effect 单页失败即卡死的缺陷已修。
+  - **目录弹窗全量加载**：点击「查看全部目錄」一次性并发拉取全部章节（首页拿 tocTotal → 批量并发剩余分页 → 去重按 idx 排序），万章书秒级展开，旧版级联 effect 单页失败即卡死的缺陷已修；目录滚动区 `overflow-y:auto + max-height:70vh`，全量章节可滚动浏览。
   - **最新章節真实尾部**：详情 API 单独查 `idx desc` 末尾 16 章，侧栏直接消费——不再受「首屏 100 条」推导限制（旧版侧栏显示的是 idx~87-100，非真实最新章）。
+  - **開始閱讀进入第一章**：按钮跳转 `chapters[0]`（idx=1），与源站语义一致（旧版误跳最后一章）。
+  - **阅读页完整渲染**：`reader-page-window` 取消 `overflow:hidden` 裁剪，`reader-scroll-window` 改 `overflow-y:auto + max-height:calc(100vh-120px)`，长章节内部滚动完整可见（旧版裁剪在 577px 视口外内容丢失）。
   - **章节内容空态兜底**：未采集完成的章节（content 为 NULL）显示「本章內容暫未採集完成」提示，不再空白；已采集章节完整渲染全部段落。
+  - **全库数据清洗**：`scripts/reclean-chapters.ts` 对库内全量章节正文重跑 `cleanContentHtml`，清除历史入库尾部残留的广告残片（`https:///book/xxx.html`、`：。：m.` 等）；书名/作者/简介/章节标题字段已确认零脏数据。
 
 ## 技术栈
 
