@@ -46,6 +46,16 @@ function HomeContainer() {
 export function JiuxiaoLayout({ view }: { view: JiuxiaoViewParams }) {
   const isReadView = view.view === 'read'
 
+  // 仅前台动态加载 jiuxiaozw.com 真实 CSS — 组件卸载时移除, 不影响后台
+  // (后台用 globals.css + shadcn/ui + Tailwind, jiuxiao CSS 的全局重置会覆盖后台样式)
+  useEffect(() => {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = '/jiuxiao-theme.css'
+    document.head.appendChild(link)
+    return () => { document.head.removeChild(link) }
+  }, [])
+
   return (
     <div className="flex min-h-screen flex-col" style={{ background: 'var(--home-background)', color: 'var(--home-text)' }}>
       {!isReadView && <JiuxiaoHeader />}
