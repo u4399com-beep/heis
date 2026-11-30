@@ -79,7 +79,7 @@ function CatalogSheet({
         </header>
         <div className="book-catalog-body">
           <div className="book-catalog-scroll-area" data-ready={loading ? 'false' : 'true'} style={{ overflowY: 'auto', maxHeight: '70vh', WebkitOverflowScrolling: 'touch' }}>
-            <div className="book-catalog-list">
+            <div className="book-catalog-list" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '2px 12px' }}>
               {chapters.map((c) => (
                 <a
                   key={c.id}

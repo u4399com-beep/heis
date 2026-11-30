@@ -25,7 +25,9 @@ export async function GET(req: Request) {
 
     // 最新章節: 真正的尾部章节 (idx desc, 取 16 条) — 详情页侧栏直接消费,
       // 不再依赖 tocPage=1 的前 100 条推导 (旧实现侧栏显示的是 idx~87-100, 非真实最新)
-      const [total, tags, chapters, latestChapters] = await Promise.all([
+      // realWordCount: 章节正文实际字数聚合 — book.wordCount 可能为 0(未同步) 或过期,
+      //   以聚合值为准(更准确), 前台字数统计直接消费
+      const [total, tags, chapters, latestChapters, wcAgg] = await Promise.all([
         db.chapter.count({ where: { bookId: id } }),
         db.bookTag.findMany({ where: { bookId: id }, orderBy: { hits: 'desc' }, take: 30 }),
         db.chapter.findMany({
@@ -41,7 +43,9 @@ export async function GET(req: Request) {
           select: { id: true, idx: true, title: true, wordCount: true, volume: true },
           take: 16,
         }),
+        db.chapter.aggregate({ where: { bookId: id }, _sum: { wordCount: true } }),
       ])
+    const realWordCount = wcAgg._sum.wordCount || 0
 
     return ok({
       book: {
@@ -52,7 +56,8 @@ export async function GET(req: Request) {
         cover: book.cover,
         status: book.status,
         keywords: book.keywords,
-        wordCount: book.wordCount,
+        // 字数以章节聚合为准 (book.wordCount 可能为 0 或过期)
+        wordCount: Math.max(book.wordCount, realWordCount),
         latestChapter: book.latestChapter,
         // 安全面(rr-d): sourceUrl 是采集源地址, 仅管理端需要(重采/来源展示), 前台零消费 —
         // 列表/搜索/关键词路由本就不含该字段, 详情路由原先独漏 → 公开面剥离, 防采集源站暴露
