@@ -66,6 +66,7 @@ export interface BookDetailData {
   tocSize: number
   tocTotalPages: number
   chapters: TocChapter[]
+  latestChapters: TocChapter[]
   tags: BookTagHit[]
 }
 

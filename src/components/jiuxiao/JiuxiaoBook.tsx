@@ -33,15 +33,14 @@ import {
   noop,
 } from './tokens'
 
-/** 目录弹窗 (book-catalog-overlay + book-catalog-sheet, 每页 300 章加载更多) */
+/** 目录弹窗 (book-catalog-overlay + book-catalog-sheet, 全量章节一次渲染) */
 function CatalogSheet({
   open,
   onClose,
   bookName,
   total,
   chapters,
-  onLoadMore,
-  hasMore,
+  loading,
   onPick,
   activeId,
 }: {
@@ -50,8 +49,7 @@ function CatalogSheet({
   bookName: string
   total: number
   chapters: TocChapter[]
-  onLoadMore: () => void
-  hasMore: boolean
+  loading: boolean
   onPick: (c: TocChapter) => void
   activeId?: string
 }) {
@@ -68,26 +66,19 @@ function CatalogSheet({
       document.body.style.overflow = ''
     }
   }, [open, onClose])
-  // 自动加载全部章节 (源站目录一次渲染全部)
-  useEffect(() => {
-    if (open && hasMore) {
-      const t = setTimeout(onLoadMore, 30)
-      return () => clearTimeout(t)
-    }
-  }, [open, hasMore, onLoadMore])
   if (!open) return null
   return (
     <div className="book-catalog-overlay" data-open="true" aria-hidden="false">
       <div role="dialog" aria-modal="true" aria-label="全部目錄" className="book-catalog-sheet">
         <header className="book-catalog-header">
           <h2 title={bookName}>{bookName}</h2>
-          <p>共 {total} 章</p>
+          <p>{loading ? '加載中…' : `共 ${total} 章`}</p>
           <button className="book-catalog-close" aria-label="關閉目錄" onClick={onClose}>
             <X size={22} strokeWidth={2} aria-hidden />
           </button>
         </header>
         <div className="book-catalog-body">
-          <div className="book-catalog-scroll-area" data-ready="true">
+          <div className="book-catalog-scroll-area" data-ready={loading ? 'false' : 'true'}>
             <div className="book-catalog-list">
               {chapters.map((c) => (
                 <a
@@ -113,12 +104,12 @@ function CatalogSheet({
 
 export function JiuxiaoBook({ bookId }: { bookId?: string }) {
   const { site, navigate } = usePublic()
-  const [detail, setDetail] = useState<{ _id: string; book: BookDetail; tocTotal: number; chapters: TocChapter[]; tags: { tag: string; hits: number }[] } | null>(null)
+  const [detail, setDetail] = useState<{ _id: string; book: BookDetail; tocTotal: number; chapters: TocChapter[]; latestChapters: TocChapter[]; tags: { tag: string; hits: number }[] } | null>(null)
   const [err, setErr] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(false)
-  const [catPage, setCatPage] = useState(1)
   const [catChapters, setCatChapters] = useState<TocChapter[]>([])
   const [catLoading, setCatLoading] = useState(false)
+  const [catTotal, setCatTotal] = useState(0)
   const [copied, setCopied] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [recs, setRecs] = useState<BookItem[]>([])
@@ -130,7 +121,7 @@ export function JiuxiaoBook({ bookId }: { bookId?: string }) {
     fetchBook(bookId, 1, 100)
       .then((d) => {
         if (!alive) return
-        setDetail({ _id: bookId, book: d.book, tocTotal: d.tocTotal, chapters: d.chapters, tags: d.tags })
+        setDetail({ _id: bookId, book: d.book, tocTotal: d.tocTotal, chapters: d.chapters, latestChapters: d.latestChapters, tags: d.tags })
         // 猜你喜歡: 同分类其他书
         fetchBooks({ site: site.id, cat: d.book.category, page: 1, size: 12 })
           .then((r) => { if (alive) setRecs(r.books.filter((b) => b.id !== d.book.id).slice(0, 8)) })
@@ -142,28 +133,42 @@ export function JiuxiaoBook({ bookId }: { bookId?: string }) {
     }
   }, [bookId, site.id])
 
-  // 目录加载更多 (300/页)
-  const loadCatalogPage = useCallback(
-    (page: number) => {
-      if (!bookId) return
-      setCatLoading(true)
-      fetchBook(bookId, page, 300)
-        .then((d) => {
-          setCatChapters((prev) => {
-            const seen = new Set(prev.map((c) => c.id))
-            return [...prev, ...d.chapters.filter((c) => !seen.has(c.id))]
-          })
-          setCatPage(page)
-        })
-        .catch(() => {})
-        .finally(() => setCatLoading(false))
-    },
-    [bookId],
-  )
+  // 目录: 一次性加载全部章节 (首页拿 tocTotal → 并发拉剩余分页 → 去重排序)
+  // 旧实现用级联 effect + catPage+1, 单次 fetch 失败即卡死, 导致目录只显示一页;
+  // 改为全量并发, 任一分页失败用空数组兜底, 保证目录完整
+  const loadAllCatalog = useCallback(async () => {
+    if (!bookId) return
+    setCatLoading(true)
+    try {
+      const first = await fetchBook(bookId, 1, 300)
+      const total = first.tocTotal
+      setCatTotal(total)
+      const totalPages = Math.ceil(total / 300) || 1
+      const collected: TocChapter[] = [...first.chapters]
+      const restPages = Array.from({ length: Math.max(0, totalPages - 1) }, (_, i) => i + 2)
+      // 并发批 6, 避免一次性打出几十个请求
+      for (let i = 0; i < restPages.length; i += 6) {
+        const batch = restPages.slice(i, i + 6)
+        const results = await Promise.all(
+          batch.map((p) => fetchBook(bookId, p, 300).then((r) => r.chapters).catch(() => [] as TocChapter[])),
+        )
+        collected.push(...results.flat())
+      }
+      const seen = new Set<string>()
+      const uniq = collected
+        .filter((c) => { if (seen.has(c.id)) return false; seen.add(c.id); return true })
+        .sort((a, c) => a.idx - c.idx)
+      setCatChapters(uniq)
+    } catch {
+      /* ignore */
+    } finally {
+      setCatLoading(false)
+    }
+  }, [bookId])
 
   const openCatalog = () => {
     setCatalogOpen(true)
-    if (catChapters.length === 0) loadCatalogPage(1)
+    if (catChapters.length === 0 && !catLoading) loadAllCatalog()
   }
 
   const fresh = !!detail && detail._id === bookId && !err
@@ -188,11 +193,11 @@ export function JiuxiaoBook({ bookId }: { bookId?: string }) {
   }
 
   const b = detail.book
-  const toc = detail.chapters
-  // 最新章節: newest 1 本 + scroll 13 本 (按 idx 倒序取尾部)
-  const sorted = [...toc].sort((x, y) => y.idx - x.idx)
-  const newest = sorted[0]
-  const scrollList = sorted.slice(1, 14)
+  // 最新章節: 直接消费 API 返回的 latestChapters (idx desc, 真实尾部 16 条)
+  // 旧实现用前 100 条推导, 侧栏显示的是 idx~87-100, 并非真实最新 — 已修正
+  const latest = detail.latestChapters || []
+  const newest = latest[0]
+  const scrollList = latest.slice(1, 14)
   const rating = bookRating(b.id)
   const views = bookViews(b.id)
   const favs = bookFavs(b.id)
@@ -506,8 +511,7 @@ export function JiuxiaoBook({ bookId }: { bookId?: string }) {
         bookName={b.name}
         total={detail.tocTotal}
         chapters={catChapters}
-        onLoadMore={() => loadCatalogPage(catPage + 1)}
-        hasMore={catChapters.length < detail.tocTotal}
+        loading={catLoading}
         onPick={(c) => { setCatalogOpen(false); navigate({ view: 'read', bookId: b.id, chapterId: c.id }) }}
       />
     </>

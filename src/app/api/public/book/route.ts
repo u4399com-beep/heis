@@ -23,17 +23,25 @@ export async function GET(req: Request) {
     })
     if (!book) return fail('书籍不存在', 404)
 
-    const [total, tags, chapters] = await Promise.all([
-      db.chapter.count({ where: { bookId: id } }),
-      db.bookTag.findMany({ where: { bookId: id }, orderBy: { hits: 'desc' }, take: 30 }),
-      db.chapter.findMany({
-        where: { bookId: id },
-        orderBy: { idx: 'asc' },
-        select: { id: true, idx: true, title: true, wordCount: true, volume: true },
-        skip: (tocPage - 1) * tocSize,
-        take: tocSize,
-      }),
-    ])
+    // 最新章節: 真正的尾部章节 (idx desc, 取 16 条) — 详情页侧栏直接消费,
+      // 不再依赖 tocPage=1 的前 100 条推导 (旧实现侧栏显示的是 idx~87-100, 非真实最新)
+      const [total, tags, chapters, latestChapters] = await Promise.all([
+        db.chapter.count({ where: { bookId: id } }),
+        db.bookTag.findMany({ where: { bookId: id }, orderBy: { hits: 'desc' }, take: 30 }),
+        db.chapter.findMany({
+          where: { bookId: id },
+          orderBy: { idx: 'asc' },
+          select: { id: true, idx: true, title: true, wordCount: true, volume: true },
+          skip: (tocPage - 1) * tocSize,
+          take: tocSize,
+        }),
+        db.chapter.findMany({
+          where: { bookId: id },
+          orderBy: { idx: 'desc' },
+          select: { id: true, idx: true, title: true, wordCount: true, volume: true },
+          take: 16,
+        }),
+      ])
 
     return ok({
       book: {
@@ -57,6 +65,7 @@ export async function GET(req: Request) {
       tocSize,
       tocTotalPages: Math.ceil(total / tocSize) || 1,
       chapters,
+      latestChapters,
       tags,
     })
   })
