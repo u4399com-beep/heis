@@ -7,7 +7,7 @@
 // ============================================================
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -55,7 +55,7 @@ function CatalogSheet({
   onPick: (c: TocChapter) => void
   activeId?: string
 }) {
-  const [q, setQ] = useState('')
+  // ESC 关闭 + 锁滚动
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
@@ -68,13 +68,13 @@ function CatalogSheet({
       document.body.style.overflow = ''
     }
   }, [open, onClose])
-
-  const shown = useMemo(() => {
-    const kw = q.trim().toLowerCase()
-    if (!kw) return chapters
-    return chapters.filter((c) => c.title.toLowerCase().includes(kw))
-  }, [chapters, q])
-
+  // 自动加载全部章节 (源站目录一次渲染全部)
+  useEffect(() => {
+    if (open && hasMore) {
+      const t = setTimeout(onLoadMore, 30)
+      return () => clearTimeout(t)
+    }
+  }, [open, hasMore, onLoadMore])
   if (!open) return null
   return (
     <div className="book-catalog-overlay" data-open="true" aria-hidden="false">
@@ -87,22 +87,9 @@ function CatalogSheet({
           </button>
         </header>
         <div className="book-catalog-body">
-          <div
-            style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 8px 8px 0', padding: '0 12px', borderRadius: 10, border: '1px solid #eeefeb', background: '#f8f9f6', color: '#777d73', flexShrink: 0 }}
-          >
-            <Search size={16} strokeWidth={2} aria-hidden />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="搜索章節"
-              aria-label="搜索章節"
-              type="search"
-              style={{ border: 0, outline: 'none', background: 'transparent', height: 40, fontSize: 14, width: '100%', color: '#30332f' }}
-            />
-          </div>
           <div className="book-catalog-scroll-area" data-ready="true">
             <div className="book-catalog-list">
-              {shown.map((c) => (
+              {chapters.map((c) => (
                 <a
                   key={c.id}
                   className="book-catalog-chapter"
@@ -114,21 +101,9 @@ function CatalogSheet({
                   }}
                 >
                   <span>{c.title}</span>
-                  <small style={{ color: '#777d73', fontSize: 12, flexShrink: 0 }}>
-                    {c.wordCount > 0 ? `${c.wordCount}字` : ''}
-                  </small>
                 </a>
               ))}
             </div>
-            {hasMore && !q && (
-              <button
-                type="button"
-                onClick={onLoadMore}
-                style={{ display: 'block', margin: '12px auto', padding: '10px 24px', borderRadius: 999, border: '1px solid #eeefeb', background: '#f7f8f5', color: '#30332f', fontSize: 13 }}
-              >
-                加載更多章節
-              </button>
-            )}
           </div>
         </div>
       </div>

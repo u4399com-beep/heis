@@ -20,12 +20,11 @@ import {
   ArrowLeft,
   ArrowRight,
   X,
-  Search,
 } from 'lucide-react'
 import { fetchChapter, fetchBook } from '../public/data'
 import type { TocChapter } from '../public/types'
 import { usePublic } from '../public/ctx'
-import { useJxTheme } from './JiuxiaoChrome'
+import { useJxTheme, JxGuestAvatar } from './JiuxiaoChrome'
 import { noop } from './tokens'
 
 /** 正文 HTML → 段落数组 (reader-paragraph + reader-paragraph-text) */
@@ -67,7 +66,7 @@ function CatalogSheet({
   onPick: (c: TocChapter) => void
   activeId?: string
 }) {
-  const [q, setQ] = useState('')
+  // ESC 关闭 + 锁滚动
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
@@ -80,11 +79,13 @@ function CatalogSheet({
       document.body.style.overflow = ''
     }
   }, [open, onClose])
-  const shown = useMemo(() => {
-    const kw = q.trim().toLowerCase()
-    if (!kw) return chapters
-    return chapters.filter((c) => c.title.toLowerCase().includes(kw))
-  }, [chapters, q])
+  // 自动加载全部章节 (源站目录一次渲染全部)
+  useEffect(() => {
+    if (open && hasMore) {
+      const t = setTimeout(onLoadMore, 30)
+      return () => clearTimeout(t)
+    }
+  }, [open, hasMore, onLoadMore])
   if (!open) return null
   return (
     <div className="book-catalog-overlay" data-reader="true" data-open="true" aria-hidden="false">
@@ -97,22 +98,9 @@ function CatalogSheet({
           </button>
         </header>
         <div className="book-catalog-body">
-          <div
-            style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 8px 8px 0', padding: '0 12px', borderRadius: 10, border: '1px solid #eeefeb', background: '#f8f9f6', color: '#777d73', flexShrink: 0 }}
-          >
-            <Search size={16} strokeWidth={2} aria-hidden />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="搜索章節"
-              aria-label="搜索章節"
-              type="search"
-              style={{ border: 0, outline: 'none', background: 'transparent', height: 40, fontSize: 14, width: '100%', color: '#30332f' }}
-            />
-          </div>
           <div className="book-catalog-scroll-area" data-ready="true">
             <div className="book-catalog-list">
-              {shown.map((c) => (
+              {chapters.map((c) => (
                 <a
                   key={c.id}
                   className="book-catalog-chapter"
@@ -124,21 +112,9 @@ function CatalogSheet({
                   }}
                 >
                   <span>{c.title}</span>
-                  <small style={{ color: '#777d73', fontSize: 12, flexShrink: 0 }}>
-                    {c.wordCount > 0 ? `${c.wordCount}字` : ''}
-                  </small>
                 </a>
               ))}
             </div>
-            {hasMore && !q && (
-              <button
-                type="button"
-                onClick={onLoadMore}
-                style={{ display: 'block', margin: '12px auto', padding: '10px 24px', borderRadius: 999, border: '1px solid #eeefeb', background: '#f7f8f5', color: '#30332f', fontSize: 13 }}
-              >
-                加載更多章節
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -157,6 +133,7 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
   const [catChapters, setCatChapters] = useState<TocChapter[]>([])
   const [catTotal, setCatTotal] = useState(0)
   const [catLoading, setCatLoading] = useState(false)
+  const [copied, setCopied] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   // 加载态/错误态由 chapterId 与 data/err 推导, 不在 effect 里同步 setState
@@ -207,7 +184,16 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
 
   const openCatalog = () => {
     setCatalogOpen(true)
-    if (catChapters.length === 0) loadCatalogPage(1)
+    if (catChapters.length === 0 && !catLoading) loadCatalogPage(1)
+  }
+
+  const copyLink = () => {
+    try {
+      navigator.clipboard.writeText(window.location.href).then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1600)
+      })
+    } catch { /* ignore */ }
   }
 
   // 滚动进度
@@ -226,18 +212,18 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
 
   if (missing) {
     return (
-      <div className="reader-entry-content min-h-screen w-full flex flex-col items-center" style={{ backgroundColor: '#dbc49e', ['--reader-width' as string]: '1000px' }}>
-        <div role="status" className="p-12" style={{ color: '#382b19' }}>缺少章節參數</div>
+      <div className="reader-entry-content min-h-screen w-full flex flex-col items-center" style={{ backgroundColor: '#d9c6a6', ['--reader-width' as string]: '850px' }}>
+        <div role="status" className="p-12" style={{ color: '#352a18' }}>缺少章節參數</div>
       </div>
     )
   }
 
   if (!fresh) {
     return (
-      <div className="reader-entry-content min-h-screen w-full flex flex-col items-center" style={{ backgroundColor: '#dbc49e', ['--reader-width' as string]: '1000px' }}>
-        <div role="status" className="p-12" style={{ color: '#382b19' }}>{err || '正在加載章節…'}</div>
+      <div className="reader-entry-content min-h-screen w-full flex flex-col items-center" style={{ backgroundColor: '#d9c6a6', ['--reader-width' as string]: '850px' }}>
+        <div role="status" className="p-12" style={{ color: '#352a18' }}>{err || '正在加載章節…'}</div>
         {err && (
-          <button type="button" onClick={backToBook} style={{ color: '#382b19', textDecoration: 'underline', fontSize: 14 }}>
+          <button type="button" onClick={backToBook} style={{ color: '#352a18', textDecoration: 'underline', fontSize: 14 }}>
             返回書籍詳情
           </button>
         )}
@@ -252,12 +238,12 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
       className="reader-entry-content min-h-screen w-full flex flex-col items-center"
       data-reader-entry-key=""
       data-entry-pending="false"
-      style={{ backgroundColor: dark ? '#121212' : '#dbc49e', ['--reader-width' as string]: '1000px' }}
+      style={{ backgroundColor: '#d9c6a6', ['--reader-width' as string]: '850px' }}
     >
       {/* 移动端底栏 (reader-tools.fixed) */}
       <div
         className="reader-tools fixed bottom-0 left-0 right-0 z-50 border-t md:hidden"
-        style={{ backgroundColor: dark ? '#1a1a1a' : '#dbc49e', color: dark ? '#a0a0a0' : '#382b19', borderColor: dark ? '#333' : '#c7b18d' }}
+        style={{ backgroundColor: dark ? '#1a1a1a' : '#e7d2ae', color: dark ? '#a0a0a0' : '#352a18', borderColor: dark ? '#333' : '#c7b18d' }}
       >
         <button className="flex flex-col items-center gap-1 opacity-80 active:opacity-100" onClick={openCatalog}>
           <List size={20} strokeWidth={2} aria-hidden />
@@ -285,16 +271,44 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
           data-reader-ready="true"
           style={
             dark
-              ? { ['--reader-paper' as string]: '#1a1a1a', ['--reader-ink' as string]: '#a0a0a0', ['--reader-panel' as string]: '#252525', ['--reader-width' as string]: '1000px', ['--reader-paragraph-gap' as string]: '0.72em', ['--reader-half-line' as string]: '15.4px' }
-              : { ['--reader-paper' as string]: '#dbc49e', ['--reader-ink' as string]: '#382b19', ['--reader-panel' as string]: '#faf3e5', ['--reader-width' as string]: '1000px', ['--reader-paragraph-gap' as string]: '0.72em', ['--reader-half-line' as string]: '15.4px' }
+              ? {
+                  ['--reader-paper' as string]: '#1a1a1a',
+                  ['--reader-ink' as string]: '#a0a0a0',
+                  ['--reader-panel' as string]: '#252525',
+                  ['--reader-width' as string]: '850px',
+                  ['--reader-paragraph-gap' as string]: '1rem',
+                  ['--reader-half-line' as string]: '17.6px',
+                }
+              : {
+                  ['--reader-paper' as string]: '#e7d2ae',
+                  ['--reader-ink' as string]: '#352a18',
+                  ['--reader-panel' as string]: '#faf3e5',
+                  ['--reader-width' as string]: '850px',
+                  ['--reader-paragraph-gap' as string]: '1rem',
+                  ['--reader-half-line' as string]: '17.6px',
+                }
           }
         >
-          <section className="reader-frame" data-paper={!dark ? 'true' : undefined} aria-label="章节阅读">
-            <header className="reader-status-top reader-mobile-header" data-open="true">
-              <a className="reader-return" aria-label={`返回书籍详情：${ch.title}`} href="/" onClick={(e) => { e.preventDefault(); backToBook() }}>
-                <ChevronLeft size={22} strokeWidth={2} aria-hidden />
+          <section className="reader-frame" data-paper={!dark ? 'true' : undefined} aria-label="章節閱讀">
+            <header className="reader-status-top reader-desktop-header" data-open="true">
+              <a className="reader-return" aria-label={`返回書籍詳情：${data.book.name}`} href="/" onClick={(e) => { e.preventDefault(); backToBook() }}>
+                <ChevronLeft size={20} strokeWidth={2} aria-hidden />
                 <span>{data.book.name}</span>
               </a>
+              <span className="reader-header-chapter">{ch.title}</span>
+              <span className="reader-desktop-end">
+                <span className="reader-desktop-share">
+                  <button type="button" className="reader-desktop-share-key" aria-label="複製分享鏈接" title="複製分享鏈接" onClick={copyLink}>
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-share-arrow="curved">
+                      <path d="M14.2 4.7a.6.6 0 0 1 1-.45l6 6a.7.7 0 0 1 0 1l-6 6a.6.6 0 0 1-1-.45v-3.3C9.1 13.5 5.9 15.1 3 19c.7-6.6 4.5-10.3 11.2-10.3Z" />
+                    </svg>
+                  </button>
+                  <span className="reader-desktop-share-copied" role="status" data-visible={copied ? 'true' : 'false'}>{copied ? '已複製' : ''}</span>
+                </span>
+                <a className="reader-desktop-account" aria-label="我的修為" title="我的修為" href="/" onClick={noop}>
+                  <JxGuestAvatar />
+                </a>
+              </span>
             </header>
             <button className="reader-menu-access" aria-expanded="false" onClick={openCatalog}>
               阅读菜单
@@ -308,7 +322,7 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
                       style={{
                         fontFamily: '"PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif',
                         fontSize: 22,
-                        lineHeight: 1.4,
+                        lineHeight: 1.6,
                       }}
                     >
                       <h1>{ch.title}</h1>
@@ -336,7 +350,7 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
           className="reader-rail"
           data-reader-rail="true"
           aria-label="阅读工具"
-          style={{ backgroundColor: dark ? '#1a1a1a' : '#dbc49e', borderColor: dark ? '#333' : '#c7b18d', color: dark ? '#a0a0a0' : '#382b19' }}
+          style={{ backgroundColor: dark ? '#1a1a1a' : '#e7d2ae', borderColor: dark ? '#333' : '#c7b18d', color: dark ? '#a0a0a0' : '#352a18' }}
         >
           <a title="书架" href="/" onClick={(e) => { e.preventDefault(); navigate({ view: 'home' }) }}>
             <Bookmark size={20} strokeWidth={2} aria-hidden />
@@ -368,7 +382,7 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
       </div>
 
       {/* 无脚本章节导航 (上一章/目录/下一章, 与源站 noscript 一致) */}
-      <nav aria-label="章节导航" className="reader-end" style={{ display: 'flex', justifyContent: 'center', gap: '2rem', padding: '2rem', color: dark ? '#a0a0a0' : '#382b19' }}>
+      <nav aria-label="章节导航" className="reader-end" style={{ display: 'flex', justifyContent: 'center', gap: '2rem', padding: '2rem', color: dark ? '#a0a0a0' : '#352a18' }}>
         <a href="/" onClick={(e) => { e.preventDefault(); if (data.prev) navigate({ view: 'read', bookId, chapterId: data.prev.id }) }} style={{ opacity: data.prev ? 1 : 0.4 }}>
           上一章
         </a>

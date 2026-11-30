@@ -71,15 +71,16 @@ export function JiuxiaoLayout({ view }: { view: JiuxiaoViewParams }) {
     }
   }, [])
 
-  // 阅读页无页头页脚 (源站同款), 页脚在书籍页仅桌面显示(book 页 footer hidden md:block)
+  // 源站结构: 书籍页只有 dn 主导航(无栏目导航), 阅读页无页头页脚 (源站同款)
   const footerDesktopOnly = view.view === 'book'
+  const isBookView = view.view === 'book'
 
   return (
     <>
       {!isReadView && (
         <>
           <JxDesktopNav />
-          <JxSectionsNav />
+          {!isBookView && <JxSectionsNav />}
         </>
       )}
       <main className="min-h-screen bg-gray-50 dark:bg-[#0a0a0a] transition-colors duration-300">

@@ -82,7 +82,7 @@ export function useJxTheme(): [boolean, () => void] {
 }
 
 /** 访客头像 (user-avatar, data-avatar-color=sage 与源站一致) */
-function GuestAvatar() {
+export function JxGuestAvatar() {
   return (
     <span
       data-avatar-color="sage"
@@ -173,7 +173,7 @@ export function JxDesktopNav() {
             <div className="dn-group desktop-guest-pending">
               <span className="dn-seg dn-auth">
                 <a className="dn-guest" aria-label="我的修為" href="/" onClick={noop}>
-                  <GuestAvatar />
+                  <JxGuestAvatar />
                 </a>
                 <a href="/" onClick={noop}>登錄</a>
                 <span aria-hidden="true">/</span>
@@ -262,7 +262,7 @@ export function JxMobileTopbar() {
         </button>
         <a className="mobile-account-link" aria-label="個人中心" href="/" onClick={noop}>
           <span className="user-avatar account-avatar-pending mobile-account-initial" role="img" aria-label="賬戶頭像">
-            <GuestAvatar />
+            <JxGuestAvatar />
           </span>
         </a>
       </div>
