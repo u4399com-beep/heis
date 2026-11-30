@@ -10,14 +10,13 @@
 // ============================================================
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowLeftCircle, Eye } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { ArrowLeftCircle } from 'lucide-react'
 import { getTheme } from '@/lib/crawl/themes'
 import { fetchSites } from './data'
 import { parseView, PublicProvider, viewToUrl, type PublicCtxValue, type ViewParams } from './ctx'
 import { useSiteSEO, withAlpha } from './seo'
 import { Sk } from './bits'
-import { ThemeAccentPicker, isValidHex, ACCENT_STORAGE_KEY } from './ThemeAccentPicker'
 import { JiuxiaoLayout } from '@/components/jiuxiao/JiuxiaoLayout'
 import type { SiteInfo } from './types'
 
@@ -59,47 +58,7 @@ export default function PublicSite({
     }
     return null
   })
-  // 用户主题强调色覆盖(localStorage `heis:theme-accent`): 防 hydration mismatch 的 deferred pattern
-  // (useState 初始化读 localStorage → SSR null vs 客户端首帧 hex → inline style 不一致触发 React 警告).
-  // 改为 useSyncExternalStore: getServerSnapshot 永返回 null(SSR 一致), 客户端 getSnapshot 读 localStorage,
-  // 挂载后 React 自动触发重渲染; 避免在 useEffect 中显式 setState 触发 lint 警告与级联渲染。
-  const subscribeAccent = useCallback((onChange: () => void) => {
-    if (typeof window === 'undefined') return () => {}
-    // 同 storage 跨页签同步 + 自身修改触发(ThemeAccentPicker 写同键)
-    // 43: 必须保留 handle 引用并在 cleanup 中 removeEventListener —— 原 cleanup 返回空
-    // 箭头函数无法 remove, dev StrictMode 双挂载/热更新场景下监听器累积泄漏(每次订阅
-    // 新增一个永不释放的 listener), 长跑页面 storage 事件回调栈无界增长
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === ACCENT_STORAGE_KEY) onChange()
-    }
-    window.addEventListener('storage', handleStorage)
-    return () => window.removeEventListener('storage', handleStorage)
-  }, [])
-  const getAccentSnapshot = useCallback((): string | null => {
-    if (typeof window === 'undefined') return null
-    try {
-      const a = window.localStorage.getItem(ACCENT_STORAGE_KEY)
-      return isValidHex(a) ? a : null
-    } catch {
-      return null
-    }
-  }, [])
-  const accentOverride = useSyncExternalStore(
-    subscribeAccent,
-    getAccentSnapshot,
-    () => null, // server snapshot: 永远 null, 与 SSR 首帧一致
-  )
-  const handlePickAccent = useCallback((color: string | null) => {
-    if (typeof window === 'undefined') return
-    try {
-      if (color) window.localStorage.setItem(ACCENT_STORAGE_KEY, color)
-      else window.localStorage.removeItem(ACCENT_STORAGE_KEY)
-      // storage 事件不触发同页签监听, 手动派发一个同 key 事件让 useSyncExternalStore 重新读快照
-      window.dispatchEvent(new StorageEvent('storage', { key: ACCENT_STORAGE_KEY }))
-    } catch {
-      /* 隐私模式 / 配额满 → 静默 */
-    }
-  }, [])
+  // jiuxiao 主题使用源站固定配色: 强调色选择器(ThemeAccentPicker)已移除
 
   // 挂载：加载站点列表并选定站点
   useEffect(() => {
@@ -163,16 +122,10 @@ export default function PublicSite({
 
   const site = useMemo(() => sites.find((s) => s.id === siteId) || null, [sites, siteId])
   // 主题解析: 预览覆盖(?theme=)优先于站点自身主题; getTheme 对非法 id 自带回退
-  // 强调色覆盖(accentOverride): 仅覆盖 vars.primary 一项, 其余 vars 保留主题自身配色,
-  // 避免渐变 / 阴影 / 边框连锁变色干扰阅读层级 (用户可经 ThemeAccentPicker 重置回 null)
   const theme = useMemo(() => {
     const base = getTheme(themeOverride || site?.themeId)
-    if (!accentOverride) return base
-    return {
-      ...base,
-      vars: { ...base.vars, primary: accentOverride },
-    }
-  }, [themeOverride, site?.themeId, accentOverride])
+    return base
+  }, [themeOverride, site?.themeId])
 
   const ctxValue: PublicCtxValue | null = useMemo(
     () =>
@@ -247,7 +200,7 @@ export default function PublicSite({
   return (
     <PublicProvider value={ctxValue}>
       <div className="relative">
-      <JiuxiaoLayout view={view} />
+        <JiuxiaoLayout view={view} />
 
         {embedMode && (
           <button
@@ -265,20 +218,6 @@ export default function PublicSite({
             返回后台
           </button>
         )}
-
-        {/* 主题预览指示胶囊: ?theme= 覆盖生效期间展示(不遮内容, 切站后随覆盖解除而消失) */}
-        {embedMode && themeOverride && (
-          <div
-            className="fixed bottom-[72px] left-5 z-50 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900/75 px-3 py-1 text-xs text-zinc-300 shadow-lg backdrop-blur"
-            aria-label="主题预览指示"
-          >
-            <Eye className="h-3 w-3 text-teal-300" aria-hidden />
-            预览主题：{theme.name}
-          </div>
-        )}
-
-        {/* 主题强调色选择器: 右下角浮动按钮 + Popover 色板; 仅在站点就绪后渲染(避免加载壳阶段错位) */}
-        <ThemeAccentPicker accent={accentOverride} onPick={handlePickAccent} />
       </div>
     </PublicProvider>
   )

@@ -1,13 +1,16 @@
 // ============================================================
 // 九霄中文网 1:1 复刻 — 主布局壳
-// 使用 jiuxiaozw.com 的实际 CSS + 精确 class 名
+// 1) 前后台模版分离: jiuxiaozw.com 全量真实 CSS (/jiuxiao.css) 仅在本组件
+//    挂载时动态注入 <link>, 卸载时移除 —— 后台(AdminApp/globals.css)零污染
+// 2) 结构与源站一致: main.min-h-screen > [桌面 dn 导航] > 视图 > footer
+//    (阅读页全屏, 无 dn 导航)
 // ============================================================
 'use client'
 
-import './jiuxiao-vars.css'
-
-import { JiuxiaoHeader } from './JiuxiaoHeader'
+import { useEffect } from 'react'
+import { useState } from 'react'
 import { JiuxiaoFooter } from './JiuxiaoFooter'
+import { JxDesktopNav, JxSectionsNav } from './JiuxiaoChrome'
 import { JiuxiaoHome } from './JiuxiaoHome'
 import { JiuxiaoBook } from './JiuxiaoBook'
 import { JiuxiaoRead } from './JiuxiaoRead'
@@ -15,7 +18,6 @@ import { JiuxiaoCategory } from './JiuxiaoCategory'
 import { fetchBooks } from '../public/data'
 import type { BookItem } from '../public/types'
 import { usePublic } from '../public/ctx'
-import { useEffect, useState } from 'react'
 
 export interface JiuxiaoViewParams {
   view: string
@@ -34,7 +36,7 @@ function HomeContainer() {
 
   useEffect(() => {
     let alive = true
-    fetchBooks({ site: site.id, sort: 'latest', page: 1, size: 48 })
+    fetchBooks({ site: site.id, sort: 'latest', page: 1, size: 96 })
       .then((d) => { if (alive) { setBooks(d.books); setLoading(false) } })
       .catch(() => { if (alive) setLoading(false) })
     return () => { alive = false }
@@ -46,20 +48,41 @@ function HomeContainer() {
 export function JiuxiaoLayout({ view }: { view: JiuxiaoViewParams }) {
   const isReadView = view.view === 'read'
 
-  // 仅前台动态加载 jiuxiaozw.com 真实 CSS — 组件卸载时移除, 不影响后台
-  // (后台用 globals.css + shadcn/ui + Tailwind, jiuxiao CSS 的全局重置会覆盖后台样式)
+  // 前后台模版分离 (关键):
+  // - 仅前台视图挂载期间注入 jiuxiaozw.com 真实 CSS + body 标记类(源站 body 同款);
+  // - 组件卸载(切回后台)立即移除, globals.css/shadcn 样式自动恢复;
+  // - 后台 AdminApp 不经过本组件, 零污染。
   useEffect(() => {
     const link = document.createElement('link')
     link.rel = 'stylesheet'
-    link.href = '/jiuxiao-theme.css'
+    link.href = '/jiuxiao.css'
     document.head.appendChild(link)
-    return () => { document.head.removeChild(link) }
+    // 源站 body class: --font-inter 变量(inter 字体) + body 背景/前景色
+    document.body.classList.add('vLZL9q_variable')
+    // body 字体走 class 级选择器(压过前台 Tailwind preflight 的 body font)
+    const style = document.createElement('style')
+    style.textContent =
+      'body.vLZL9q_variable{font-family:var(--font-inter),Arial,Helvetica,sans-serif}'
+    document.head.appendChild(style)
+    return () => {
+      document.head.removeChild(link)
+      document.head.removeChild(style)
+      document.body.classList.remove('vLZL9q_variable')
+    }
   }, [])
 
+  // 阅读页无页头页脚 (源站同款), 页脚在书籍页仅桌面显示(book 页 footer hidden md:block)
+  const footerDesktopOnly = view.view === 'book'
+
   return (
-    <div className="flex min-h-screen flex-col" style={{ background: 'var(--home-background)', color: 'var(--home-text)' }}>
-      {!isReadView && <JiuxiaoHeader />}
-      <main className="w-full flex-1">
+    <>
+      {!isReadView && (
+        <>
+          <JxDesktopNav />
+          <JxSectionsNav />
+        </>
+      )}
+      <main className="min-h-screen bg-gray-50 dark:bg-[#0a0a0a] transition-colors duration-300">
         {view.view === 'home' && <HomeContainer />}
         {view.view === 'book' && <JiuxiaoBook bookId={view.bookId} />}
         {view.view === 'read' && <JiuxiaoRead chapterId={view.chapterId} />}
@@ -67,7 +90,8 @@ export function JiuxiaoLayout({ view }: { view: JiuxiaoViewParams }) {
         {view.view === 'category' && <JiuxiaoCategory cat={view.cat} page={view.page || 1} />}
         {view.view === 'keyword' && <JiuxiaoCategory q={view.tag} page={view.page || 1} />}
       </main>
-      {!isReadView && <JiuxiaoFooter />}
-    </div>
+      {!isReadView && <JiuxiaoFooter desktopOnly={footerDesktopOnly} />}
+      {isReadView && <JiuxiaoFooter />}
+    </>
   )
 }

@@ -9,12 +9,12 @@ import { db } from '../src/lib/db'
 const CATEGORIES = ['玄幻', '奇幻', '武侠', '仙侠', '都市', '言情', '历史', '军事', '游戏', '科幻', '悬疑', '灵异', '体育', '轻小说', '现实']
 
 const DEMO_BOOKS = [
-  { name: '星海尘缘录', author: '墨染千城', cat: '科幻', status: 'completed', intro: '公元3021年，人类文明踏入星海时代。少年陆尘在废弃空间站捡到一枚神秘芯片，从此卷入横跨七大星域的文明博弈。', words: 3200000 },
-  { name: '九霄丹帝', author: '青莲剑仙', cat: '仙侠', status: 'ongoing', intro: '一念成丹，一念成帝。被家族除名的废柴少年萧尘偶得上古丹帝传承，从此丹道通神。', words: 5100000 },
-  { name: '巷尾面馆日常', author: '一碗清汤', cat: '现实', status: 'ongoing', intro: '老城区的巷子深处有一家不起眼的面馆，老板周叙每天只卖一百碗面。来的客人有深夜加班的白领、失恋的学生、退休的老教师……', words: 890000 },
-  { name: '狼牙兵王', author: '独孤流浪', cat: '军事', status: 'ongoing', intro: '没有番号的部队，最强兵器。他们永远不会被曝光，却守护着国家的安宁。', words: 3700000 },
-  { name: '武道至尊', author: '莫默', cat: '玄幻', status: 'ongoing', intro: '武道通神，一拳破万法。从废材到武道至尊，看少年如何逆天改命。', words: 2800000 },
-  { name: '重回1999', author: '锋临天下', cat: '都市', status: 'completed', intro: '重生回到1999年，带着未来记忆，在这个充满机遇的年代打造商业帝国。', words: 1500000 },
+  { name: '星海尘缘录', author: '墨染千城', cat: '科幻', status: 'completed', intro: '公元3021年，人类文明踏入星海时代。少年陆尘在废弃空间站捡到一枚神秘芯片，从此卷入横跨七大星域的文明博弈。', words: 3200000, cover: 'covers/b-kehuan.webp' },
+  { name: '九霄丹帝', author: '青莲剑仙', cat: '仙侠', status: 'ongoing', intro: '一念成丹，一念成帝。被家族除名的废柴少年萧尘偶得上古丹帝传承，从此丹道通神。', words: 5100000, cover: 'covers/b-danyao.webp' },
+  { name: '巷尾面馆日常', author: '一碗清汤', cat: '现实', status: 'ongoing', intro: '老城区的巷子深处有一家不起眼的面馆，老板周叙每天只卖一百碗面。来的客人有深夜加班的白领、失恋的学生、退休的老教师……', words: 890000, cover: 'covers/b-chuzheng.webp' },
+  { name: '狼牙兵王', author: '独孤流浪', cat: '军事', status: 'ongoing', intro: '没有番号的部队，最强兵器。他们永远不会被曝光，却守护着国家的安宁。', words: 3700000, cover: 'covers/b-junshi.webp' },
+  { name: '武道至尊', author: '莫默', cat: '玄幻', status: 'ongoing', intro: '武道通神，一拳破万法。从废材到武道至尊，看少年如何逆天改命。', words: 2800000, cover: 'covers/b-wuxuan.webp' },
+  { name: '重回1999', author: '锋临天下', cat: '都市', status: 'completed', intro: '重生回到1999年，带着未来记忆，在这个充满机遇的年代打造商业帝国。', words: 1500000, cover: 'covers/b-dushi.webp' },
 ]
 
 // blqiuge 首页最近更新采集规则配置
@@ -152,7 +152,7 @@ async function main() {
       await db.book.create({
         data: {
           name: b.name, author: b.author, categoryId: catMap.get(b.cat),
-          intro: b.intro, status: b.status, wordCount: b.words,
+          intro: b.intro, status: b.status, wordCount: b.words, cover: b.cover,
           latestChapter: `第${Math.floor(b.words / 3000)}章 高潮迭起`,
           storageMode: 'db', sourceUrl: `https://demo/${created}`,
         },
