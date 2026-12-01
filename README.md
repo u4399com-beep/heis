@@ -19,6 +19,7 @@
 ## 功能特性
 
 - **零基础一键部署**：`bash install.sh` 自动检测（必要时安装）Docker、构建、启动、等健康检查、打印访问地址；装完自动导入 7 个实测站点规则并开跑采集任务，约 20~40 分钟前台即有真实书籍可读（可关闭）。
+- **开箱即用自动种子**：`src/instrumentation.ts` 在服务启动时调用 `ensureSeeded()`，空库自动写入默认站点（九霄书城/jiuxiao 主题）+ 15 分类 + blqiuge 采集规则 + 默认采集任务（pending）+ 6 本演示书籍（每本 3 章）。无需手动 `bun run scripts/seed.ts`，首次 `bun run dev` 即有内容可看。幂等（按 site/rule 计数守卫，已有数据跳过）。
 - **采集引擎**（`src/lib/crawl/`）：规则四段（列表/详情/目录/正文）解析、CSS/正则/JSON 字段提取、分页与翻页 Referer 链、编码识别（GBK 等）、正文清洗（广告模式/去壳页）、分卷排序、并发限速 + HostGate、封面本地化（webp）。
 - **多引擎降级链**：native HTTP（curl 链）→ 代理池轮换 → 中继桥（3011）→ Scrapling 桥（3012，static/stealthy/playwright）→ Obscura 本地 chromium 反检测渲染，按站点防护级别自动降级。
 - **站级签名/解密代理**：对 token/签名/AES 类站点以外置 mini-service 承载（见下表），引擎 `tokenUrl` 钩子对接。
