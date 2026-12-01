@@ -37,10 +37,14 @@ async function main() {
         sampleChanges.push(`[${b.name} idx=${c.idx}] BEFORE tail: ${JSON.stringify(beforeTail)} → AFTER tail: ${JSON.stringify(afterTail)}`)
       }
     }
-    // 批量更新 (事务, 每书一批)
+    // 批量更新 (回调事务, 支持 timeout; 数组重载仅支持 isolationLevel)
     if (updates.length) {
       await db.$transaction(
-        updates.map((u) => db.chapter.update({ where: { id: u.id }, data: { content: u.content } })),
+        async (tx) => {
+          for (const u of updates) {
+            await tx.chapter.update({ where: { id: u.id }, data: { content: u.content } })
+          }
+        },
         { timeout: 60000 },
       )
     }

@@ -819,6 +819,13 @@ const BLOCK_MARKERS = [
   'access denied', 'forbidden', '请开启javascript', 'enable javascript',
   'just a moment', 'cf-browser-verification', 'checking your browser',
   'cf-chl', 'challenge-platform', 'cf_chl_', 'attention required',
+  // 反反爬升级(2025): 补现代反爬服务通用特征词 —— 源站陆续接入 DataDome/Akamai/PerimeterX/
+  // 加速乐/极验/网易易盾/阿里/腾讯验证码, 原标记库只覆盖 CF, 漏判这些服务的挑战页
+  'datadome', 'px-captcha', 'pxhd', '_px', 'abck', 'bm_sz', 'kasada', 'cdsjs',
+  'jiasule', '加速乐', 'geetest', 'gt.js', 'yd_dvc', 'nc_', 'aliyun_captcha',
+  'tcaptcha', 't.captcha.qq.com', 'idv.tenpay.com', '验证码', '滑块验证',
+  '请完成验证', '点击验证', '机器人验证', 'bot check', 'human verification',
+  '请拖动滑块', '拖动下方滑块', '请按住滑块', '安全检测', '访问验证',
 ]
 /** 结构化挑战标记: 命中即判拦, 不适用"长页面+正常标题"豁免
  *  修复: 与 obscura.looksLikeChallenge 对齐(补 cf-turnstile/ddos-guard 及 CF 中文 Turnstile
@@ -831,6 +838,25 @@ const STRONG_BLOCK_MARKERS = [
   // 繁体变体(ixdzs 系"請稍等，正在進行安全驗證..."盾页)与"正在验证浏览器"标题站
   // ——原先只配简体, 繁体盾页被漏判为正常内容直接入库
   '正在進行安全驗證', '正在驗證瀏覽器', '正在验证浏览器', '安全驗證',
+  // 反反爬升级(2025): 强挑战服务签名(命中即判拦, 不豁免)
+  // DataDome: 法国反爬服务, 中文小说站渐多接入; 挑战页含 datadome.js / dd-key / DataDome 标识
+  'datadome.js', 'dd-key', 'datadome.co',
+  // Akamai Bot Manager: _abck cookie + sensor 挑战; 挑战页含 akamaized/sensor
+  'akamaized.net', '_abck', 'akamai_bot', 'bm_sz',
+  // PerimeterX/HUMAN: px-captcha / px-block / _pxhd
+  'px-captcha', 'px-block', 'pxcdn.net', 'perimeterx',
+  // Kasada: 异步 JS 挑战, 含 cdsjs/kasada
+  'kasada', 'cdsjs.net',
+  // 加速乐(jiasule): 国内 CDN 反爬, 挑战页含 jiasule / 加速乐
+  'jiasule', '加速乐',
+  // 极验(geetest): 滑块/点选验证
+  'geetest', 'gt.js', 'geeTest',
+  // 网易易盾
+  'yd_dvc', 'dun.163.com',
+  // 阿里验证(滑块)
+  'nc_', 'aliyun_captcha', 'nocaptcha',
+  // 腾讯防水墙
+  'tcaptcha', 't.captcha.qq.com',
 ]
 
 function hasNormalTitle(html: string): boolean {
@@ -865,6 +891,34 @@ export function looksBlocked(html: string): boolean {
   // 不因正文/导航提及"验证码/verify/enable javascript"等词误判
   if (html.length >= 1200 && hasNormalTitle(html)) return false
   return BLOCK_MARKERS.some((k) => lower.slice(0, 4000).includes(k))
+}
+
+/** 反反爬升级(2025): 响应头层挑战检测 —— looksBlocked 只看 HTML 体, 漏判"200 + 挑战头"场景。
+ *  源站升级后常见: CF Bot Management 返回 200 但带 cf-mitigated: challenge 头;
+ *  Akamai 种 _abck cookie; DataDome 种 datadome cookie; PerimeterX 带 x-px-captcha。
+ *  命中即视作挑战, 抛 status=403 + bodyHtml 走既有挑战重试/浏览器升级链路。
+ *  headers 兼容 Headers 实例与 Record<string,string> */
+export function isChallengeByHeaders(status: number, headers: Headers | Record<string, string> | null | undefined): boolean {
+  if (!headers) return false
+  const get = typeof (headers as Headers).get === 'function'
+    ? (k: string) => (headers as Headers).get(k) || ''
+    : (k: string) => (headers as Record<string, string>)[k.toLowerCase()] || ''
+  // CF Bot Management: cf-mitigated 头明确标注 challenge/blocked
+  const cfMit = get('cf-mitigated').toLowerCase()
+  if (cfMit === 'challenge' || cfMit === 'block') return true
+  const server = get('server').toLowerCase()
+  const sc = get('set-cookie')
+  // CF 403/503 + server: cloudflare → 挑战(无 cf-mitigated 头的兜底)
+  if ((status === 403 || status === 503) && server.includes('cloudflare')) return true
+  // Akamai Bot Manager: _abck cookie 种入(传感器挑战)
+  if (sc.includes('_abck')) return true
+  // DataDome: datadome cookie 种入
+  if (sc.toLowerCase().includes('datadome')) return true
+  // PerimeterX/HUMAN: x-px-captcha 响应头
+  if (get('x-px-captcha')) return true
+  // Kasada: x-kasada-* 头
+  if (get('x-kasada-challenge')) return true
+  return false
 }
 
 // ---------- 浏览器渲染 (Playwright, 惰性加载) ----------
@@ -1641,7 +1695,18 @@ async function fetchHttp(url: string, cfg: FetchConfig, ua: string, proxy = '', 
         throw err
       }
       const buf = await res.arrayBuffer()
-      return decodeBuffer(buf, res.headers.get("content-type") ?? undefined)
+      const html = decodeBuffer(buf, res.headers.get("content-type") ?? undefined)
+      // 反反爬升级(2025): 200 但响应头标挑战(CF Bot Management cf-mitigated / Akamai _abck /
+      // DataDome / PerimeterX) —— looksBlocked 体层检测漏判时, 头层兜底: 抛 status=403 +
+      // bodyHtml 走既有 Cookie 重试/UA 换家族/浏览器升级链路
+      if (isChallengeByHeaders(res.status, res.headers)) {
+        const err: any = new Error(`HTTP 200 但响应头标挑战(${res.headers.get('cf-mitigated') || 'anti-bot cookie'})`)
+        err.status = 403
+        err.bodyHtml = html
+        attachRetryAfterMs(err, res.headers)
+        throw err
+      }
+      return html
     }
   } catch (e: any) {
     // ee-d: fetch 超时(本计时器 abort)打标 isFetchTimeout —— 上层据此分类为源站超时
@@ -1795,12 +1860,12 @@ export async function fetchViaCurl(url: string, cfg: FetchConfig, ua: string, pr
         // (经 Location 链逐轮解析)。原先所有轮次的 Cookie 全记在初始 URL 域键下,
         // 跨域/http→https 重定向时会把 B 域 Cookie 发给 A 域(串味+跨站泄漏)
         // ab-b: retryAfter 随轮解析(最终响应轮的 Retry-After 头, 供 429 抛错对象抢救, 同 fetchHttp 口径)
-        type CurlRound = { status: number; location: string; contentType: string; setCookies: string[]; retryAfter: string }
+        type CurlRound = { status: number; location: string; contentType: string; setCookies: string[]; retryAfter: string; server: string; cfMitigated: string; pxCaptcha: string }
         const rounds: CurlRound[] = []
         let cur: CurlRound | null = null
         for (const line of headerRaw.split(/\r?\n/)) {
           const sm = line.match(/^HTTP\/[\d.]+\s+(\d{3})/i)
-          if (sm) { cur = { status: parseInt(sm[1], 10), location: '', contentType: '', setCookies: [], retryAfter: '' }; rounds.push(cur); continue }
+          if (sm) { cur = { status: parseInt(sm[1], 10), location: '', contentType: '', setCookies: [], retryAfter: '', server: '', cfMitigated: '', pxCaptcha: '' }; rounds.push(cur); continue }
           if (!cur) continue
           const idx = line.indexOf(':')
           if (idx <= 0) continue
@@ -1810,11 +1875,16 @@ export async function fetchViaCurl(url: string, cfg: FetchConfig, ua: string, pr
           else if (key === 'set-cookie') cur.setCookies.push(val)
           else if (key === 'location') cur.location = val
           else if (key === 'retry-after') cur.retryAfter = val // ab-b
+          // 反反爬升级(2025): 捕获挑战头供 isChallengeByHeaders 判定
+          else if (key === 'server') cur.server = val
+          else if (key === 'cf-mitigated') cur.cfMitigated = val
+          else if (key === 'x-px-captcha') cur.pxCaptcha = val
         }
         let roundUrl = url
         let status = 0
         let contentType = ''
         let retryAfter = '' // ab-b: 最终响应轮的 Retry-After 原始值
+        let finalRound: CurlRound | null = null
         for (const r of rounds) {
           if (cfg.autoCookie !== false && r.setCookies.length) {
             cookieJar.store(originHost(roundUrl), r.setCookies)
@@ -1822,6 +1892,7 @@ export async function fetchViaCurl(url: string, cfg: FetchConfig, ua: string, pr
           status = r.status
           contentType = r.contentType
           retryAfter = r.retryAfter
+          finalRound = r
           if (r.status >= 300 && r.status < 400 && r.location) {
             try { roundUrl = new URL(r.location, roundUrl).toString() } catch { /* 非法 Location: 域键保持不变 */ }
           }
@@ -1840,7 +1911,23 @@ export async function fetchViaCurl(url: string, cfg: FetchConfig, ua: string, pr
           reject(new Error(`curl 响应体为空${stderr ? `: ${stderr.slice(0, 160)}` : ''}`))
           return
         }
-        resolve(decodeBuffer(toArrayBufferView(body), contentType))
+        const htmlOut = decodeBuffer(toArrayBufferView(body), contentType)
+        // 反反爬升级(2025): 200 但响应头标挑战 —— curl 链同样兜底检测
+        if (finalRound && isChallengeByHeaders(finalRound.status, {
+          'cf-mitigated': finalRound.cfMitigated,
+          'server': finalRound.server,
+          'set-cookie': finalRound.setCookies.join(', '),
+          'x-px-captcha': finalRound.pxCaptcha,
+        })) {
+          const err: any = new Error(`HTTP 200(curl) 但响应头标挑战(${finalRound.cfMitigated || finalRound.server || 'anti-bot cookie'})`)
+          err.status = 403
+          err.bodyHtml = htmlOut
+          const ram = parseRetryAfterHeaderMs(retryAfter)
+          if (ram !== undefined) err.retryAfterMs = ram
+          reject(err)
+          return
+        }
+        resolve(htmlOut)
       })().catch(reject)
     })
   })
@@ -2463,7 +2550,9 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
 
   const domain = originHost(reqUrl)
 
-  const fallbackStatus = cfg.browserFallbackStatus || [403, 412, 429, 503]
+  // 反反爬升级(2025): 补 451(Unavailable For Legal Reasons)—— 部分源站用 451 作软封锁,
+  // 原只含 403/412/429/503, 451 被当普通错误丢弃, 错过 Cookie 重试/浏览器升级窗口
+  const fallbackStatus = cfg.browserFallbackStatus || [403, 412, 429, 451, 503]
   let lastErr: any = null
   let lastStatus = 0
 

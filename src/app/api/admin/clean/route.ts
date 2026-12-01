@@ -100,8 +100,13 @@ async function runClean(patterns: string[], bookIdFilter?: string) {
       updates.push({ id: c.id, content: after })
     }
     if (updates.length) {
+      // 回调形式 $transaction 支持 timeout 选项(数组重载仅支持 isolationLevel)
       await db.$transaction(
-        updates.map((u) => db.chapter.update({ where: { id: u.id }, data: { content: u.content } })),
+        async (tx) => {
+          for (const u of updates) {
+            await tx.chapter.update({ where: { id: u.id }, data: { content: u.content } })
+          }
+        },
         { timeout: 60000 },
       )
     }
