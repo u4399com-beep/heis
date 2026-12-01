@@ -348,6 +348,10 @@ export function cleanContentHtml(raw: string, cfgOverride?: Partial<CleanConfig>
       .map((l) => `<p>${l}</p>`)
       .join('')
   }
+  // 6. 规范化后再跑一遍残片清理: 步骤 4/5 把 <br>/换行转成 <p> 后,
+  //    原先裸露的 URL/标点残片此时才成 <p>…</p> 形式, removeAdLines 那一遍
+  //    (规范化前)匹配不到 —— 出口补扫兜底(实测 blqiuge <br> 源 224 章全漏)
+  out = cleanResidualFragments(out)
   // 同上: HTML 模式出口同样剥离控制字符(源站 \b 杂符曾随 <p>\b话虽… 入库)
   return out.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim()
 }
@@ -414,9 +418,18 @@ function removeAdLines(text: string, patterns: string[]): string {
   }
   // 尾部残片清理: 广告正则吃掉域名后可能残留 "https:///book/123/456.html" / "：。" / "m." 等碎片
   // → 清掉只含 URL 残片/标点/单个字母的空段落
-  out = out.replace(/<p>\s*(?:https?:\/\/?|\/[\w\/]+\.(?:html?|php|asp|jsp)|\/book\/\d+\/\d+\.html|\/\d+\.html|[：。、,.！!？?；;\s]|m\.)*\s*<\/p>/gi, '')
+  out = cleanResidualFragments(out)
   out = out.replace(/\u0000\d*/g, '')
   return out
+}
+
+/** 残片清理: 清掉只含 URL 残片/标点/单个字母的空 <p> 段落
+ *  广告正则吃掉域名后常残留 "https:///book/123/456.html" / "：。：m." 等碎片。
+ *  独立函数: removeAdLines(规范化前) 与 cleanContentHtml 出口(规范化后) 各跑一遍 ——
+ *  源站用 <br>/换行分段时, 规范化前残片尚未包 <p>, 单遍清理漏网; 规范化包 <p> 后
+ *  出口再扫一遍兜底(实测 blqiuge <br> 源 224 章全漏, 双遍后清零) */
+function cleanResidualFragments(html: string): string {
+  return html.replace(/<p[^>]*>\s*(?:https?:\/\/?|www\.[\w-]+(?:\.[\w-]+)+(?:\/\S*)?|\/[\w\/]+\.(?:html?|php|asp|jsp)|\/book\/\d+\/\d+\.html|\/\d+\.html|[：。、,.！!？?；;：\s]|m\.|手机)*\s*<\/p>/gi, '')
 }
 
 /** 清洗纯文本字段(书名/作者/分类/章节标题/简介等)。
