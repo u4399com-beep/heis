@@ -1,0 +1,4 @@
+[Config]
+reveser_sb=\$\|\$
+reveser_open=true
+reveser_addstr=<br /> 

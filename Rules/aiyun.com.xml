@@ -1,0 +1,304 @@
+<?xml version="1.0"?>
+<RuleConfigInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <RuleVersion>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName>RuleVersion</RegexName>
+  </RuleVersion>
+  <RuleID>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>943467778</Pattern>
+    <RegexName>RuleID</RegexName>
+  </RuleID>
+  <GetSiteName>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>aiyun</Pattern>
+    <RegexName>GetSiteName</RegexName>
+  </GetSiteName>
+  <GetSiteCharset>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>gbk</Pattern>
+    <RegexName>GetSiteCharset</RegexName>
+  </GetSiteCharset>
+  <GetSiteUrl>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>http://www.aiyun.com</Pattern>
+    <RegexName>GetSiteUrl</RegexName>
+  </GetSiteUrl>
+  <NovelSearchUrl>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>http://www.aiyun.com/modules/article/search.php</Pattern>
+    <RegexName>NovelSearchUrl</RegexName>
+  </NovelSearchUrl>
+  <NovelSearchData>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>searchtype=articlename&amp;searchkey={SearchKey}</Pattern>
+    <RegexName>NovelSearchData</RegexName>
+  </NovelSearchData>
+  <NovelSearch_GetNovelKey>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>Singleline</Options>
+    <Pattern>&lt;td class="odd"&gt;&lt;a href="http://www.aiyun.com/ainfo/\d*/(\d*).html"&gt;{SearchKey}&lt;/a&gt;&lt;/td&gt;</Pattern>
+    <RegexName>NovelSearch_GetNovelKey</RegexName>
+  </NovelSearch_GetNovelKey>
+  <NovelListUrl>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>http://www.aiyun.com/modules/article/toplist.php?sort=lastupdate</Pattern>
+    <RegexName>NovelListUrl</RegexName>
+  </NovelListUrl>
+  <NovelList_GetNovelKey>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>&lt;td class="odd"&gt;&lt;a href="http://www.aiyun.com/ainfo/\d*/(\d*).html"&gt;(.+?)&lt;/a&gt;&lt;/td&gt;</Pattern>
+    <RegexName>NovelList_GetNovelKey</RegexName>
+  </NovelList_GetNovelKey>
+  <NovelUrl>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>http://www.aiyun.com/modules/article/articleinfo.php?id={NovelKey}</Pattern>
+    <RegexName>NovelUrl</RegexName>
+  </NovelUrl>
+  <NovelErr>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>对不起，该文章不存在</Pattern>
+    <RegexName>NovelErr</RegexName>
+  </NovelErr>
+  <NovelName>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>&lt;h1&gt;(.+?)&lt;/h1&gt;</Pattern>
+    <RegexName>NovelName</RegexName>
+  </NovelName>
+  <NovelAuthor>
+    <FilterPattern>&lt;a.+?&gt;|&lt;/a&gt;|&lt;strong&gt;|&lt;/strong&gt;</FilterPattern>
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>作者：(.+?)&lt;/td&gt;</Pattern>
+    <RegexName>NovelAuthor</RegexName>
+  </NovelAuthor>
+  <LagerSort>
+    <FilterPattern>&lt;a.+?&gt;|&lt;/a&gt;|&lt;strong&gt;|&lt;/strong&gt;</FilterPattern>
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>小说类别：(.+?)&lt;/td&gt;</Pattern>
+    <RegexName>LagerSort</RegexName>
+  </LagerSort>
+  <SmallSort>
+    <FilterPattern>&lt;a.+?&gt;|&lt;/a&gt;|&lt;strong&gt;|&lt;/strong&gt;</FilterPattern>
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>小说类别：(.+?)&lt;/td&gt;</Pattern>
+    <RegexName>SmallSort</RegexName>
+  </SmallSort>
+  <NovelIntro>
+    <FilterPattern>&lt;br /&gt;&lt;br /&gt;|\s*&lt;/font&gt;&lt;br\s*/&gt;\s*</FilterPattern>
+    <Method>Match</Method>
+    <Options>Singleline</Options>
+    <Pattern>&lt;font style="font-size:\d*px"&gt;\s*((.|\n)+?)\s*&lt;div class="web</Pattern>
+    <RegexName>NovelIntro</RegexName>
+  </NovelIntro>
+  <NovelKeyword>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>&lt;h1&gt;(.+?)&lt;/h1&gt;</Pattern>
+    <RegexName>NovelKeyword</RegexName>
+  </NovelKeyword>
+  <NovelDegree>
+    <FilterPattern>&lt;strong&gt;|&lt;/strong&gt;</FilterPattern>
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>状态：(.+?)&lt;/td&gt;</Pattern>
+    <RegexName>NovelDegree</RegexName>
+  </NovelDegree>
+  <NovelCover>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>blank"&gt;&lt;img src="(.+?)" border</Pattern>
+    <RegexName>NovelCover</RegexName>
+  </NovelCover>
+  <NovelDefaultCoverUrl>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName>NovelDefaultCoverUrl</RegexName>
+  </NovelDefaultCoverUrl>
+  <NovelInfo_GetNovelPubKey>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>btnlink"\s*href="(.+?)".+?&gt;点击阅读</Pattern>
+    <RegexName>NovelInfo_GetNovelPubKey</RegexName>
+  </NovelInfo_GetNovelPubKey>
+  <PubCookies>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName>PubCookies</RegexName>
+  </PubCookies>
+  <PubIndexUrl>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>{NovelPubKey}</Pattern>
+    <RegexName>PubIndexUrl</RegexName>
+  </PubIndexUrl>
+  <PubIndexErr>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>无法找到该页</Pattern>
+    <RegexName>PubIndexErr</RegexName>
+  </PubIndexErr>
+  <PubVolumeContent>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName>PubVolumeContent</RegexName>
+  </PubVolumeContent>
+  <PubVolumeSplit>
+    <FilterPattern />
+    <Method>Spilt</Method>
+    <Options>None</Options>
+    <Pattern>&lt;div class="ti</Pattern>
+    <RegexName>PubVolumeSplit</RegexName>
+  </PubVolumeSplit>
+  <PubVolumeName>
+    <FilterPattern>&lt;strong&gt;|&lt;/strong&gt;</FilterPattern>
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>tle"&gt;&lt;span&gt;(.+?)&lt;/span&gt;</Pattern>
+    <RegexName>PubVolumeName</RegexName>
+  </PubVolumeName>
+  <PubChapterName>
+    <FilterPattern>&lt;!-.+?-&gt;</FilterPattern>
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>&lt;a href="\d*.htm"&gt;(.+?)&lt;/a&gt;</Pattern>
+    <RegexName>PubChapterName</RegexName>
+  </PubChapterName>
+  <PubChapter_GetChapterKey>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>&lt;a href="(\d*.htm)"&gt;.+?&lt;/a&gt;</Pattern>
+    <RegexName>PubChapter_GetChapterKey</RegexName>
+  </PubChapter_GetChapterKey>
+  <PubContentUrl>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>{ChapterKey}</Pattern>
+    <RegexName>PubContentUrl</RegexName>
+  </PubContentUrl>
+  <PubContentErr>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>无法找到该页</Pattern>
+    <RegexName>PubContentErr</RegexName>
+  </PubContentErr>
+  <PubContent_GetTextKey>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName>PubContent_GetTextKey</RegexName>
+  </PubContent_GetTextKey>
+  <PubTextUrl>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName>PubTextUrl</RegexName>
+  </PubTextUrl>
+  <PubContentText_PageGet>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName />
+  </PubContentText_PageGet>
+  <PubContentText_Page_url>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName />
+  </PubContentText_Page_url>
+  <PubContentTitle_Get>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName />
+  </PubContentTitle_Get>
+  <PubContentText>
+    <FilterPattern>全文字站|\s*&lt;div align="center"&gt;“看小说，就上免费小说阅读网·AiYun中文\(www\.aiyun\.com\)”\s*&lt;/div&gt;\s*|&lt;div class="divimage"&gt;|&lt;/div&gt;|&lt;/p&gt;|&lt;div&amp;nbsp;class="divimage"&gt;|zhuishu\.net&amp;nbsp;追书|\s*&lt;/DIV&gt;\s*|\s*&lt;/div&gt;\s*|如欲知后事.+?正版阅读！|本书首发|&lt;div&amp;nbsp;align="center"&gt;|网全文字手打|&lt;div.+?&gt;|\s*看小说，就上免费小说阅读网\s*|\s*AiYun中文\s*\(www\.aiyun\.com\)\s*|AiYun中文|\(www\.aiyun\.com\)</FilterPattern>
+    <Method>Match</Method>
+    <Options>IgnoreCase Singleline</Options>
+    <Pattern>内容开始--&gt;\s*((.|\n)+?)\s*&lt;!--章节内容</Pattern>
+    <RegexName>PubContentText</RegexName>
+  </PubContentText>
+  <PubContentImages>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>&lt;[^&lt;]*((?&lt;=&lt;(?:img|IMG)[^&gt;]*(?:(?:src|SRC)(?:\s*=\s*(?:["']?))))(?:[^\s"'&gt;]*)\.(?:jpg|gif|jpeg|bmp|png|GIF|JPG))[^&gt;]*&gt;</Pattern>
+    <RegexName>PubContentImages</RegexName>
+  </PubContentImages>
+  <PubContentReplace>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName>PubContentReplace</RegexName>
+  </PubContentReplace>
+  <TsContrary>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName>TsContrary</RegexName>
+  </TsContrary>
+  <CooKies>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern>BAIDUID=57C531E5488D7AFF5CFAC7C3297E8C1D:FG=1; LAT=1352883585536; FLASHID=57C531E5488D7AFF5CFAC7C3297E8C1D:FG=1; loc2=1%7C%E8%BE%BD%E5%AE%81%7C%E8%91%AB%E8%8A%A6%E5%B2%9B; loc=1%7C%C1%C9%C4%FE%7C%BA%F9%C2%AB%B5%BA; REF=http%3A%2F%2Fwww.hao123.com%2F%3Ftn%3D10070028_hao_pg</Pattern>
+    <RegexName>CooKies</RegexName>
+  </CooKies>
+  <chrtestKies>
+    <FilterPattern />
+    <Method>Match</Method>
+    <Options>None</Options>
+    <Pattern />
+    <RegexName />
+  </chrtestKies>
+</RuleConfigInfo>

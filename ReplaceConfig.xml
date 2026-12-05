@@ -1,0 +1,61 @@
+<?xml version="1.0"?>
+<ReplaceConfigInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <chapterNum>13</chapterNum>
+  <AddTime>false</AddTime>
+  <AutoWaterMark>true</AutoWaterMark>
+  <ChapterNum>13</ChapterNum>
+  <ChapterUrlWait>0</ChapterUrlWait>
+  <ClearRectMark>false</ClearRectMark>
+  <ClearWaterMark>false</ClearWaterMark>
+  <DownImageError>0</DownImageError>
+  <EqualsChapter>4</EqualsChapter>
+  <FilterNovel>
+    <string />
+  </FilterNovel>
+  <FilterNovelType>0</FilterNovelType>
+  <FilterVolume>
+    <string />
+  </FilterVolume>
+  <FindMaxChapterNum>10000</FindMaxChapterNum>
+  <Finish>false</Finish>
+  <GetListUrl>
+    <string>http://www.23us.com/top/allvisit_1.html</string>
+  </GetListUrl>
+  <GetOrderMaxId>0</GetOrderMaxId>
+  <GetOrderMinId>0</GetOrderMinId>
+  <GetSinceId>
+    <string>388</string>
+  </GetSinceId>
+  <ID>98D4BDD9-1637-40ED-835B-F8708386E94C</ID>
+  <IndexUrlWait>0</IndexUrlWait>
+  <Interval>0</Interval>
+  <Log>true</Log>
+  <MaxAddTime>2009-01-12T16:35:04.364743+08:00</MaxAddTime>
+  <MinAddTime>2008-01-12T16:35:04</MinAddTime>
+  <MinChapterNum>10000</MinChapterNum>
+  <NoPBar>false</NoPBar>
+  <NovelUrlWait>0</NovelUrlWait>
+  <OnlyClearRectColor>false</OnlyClearRectColor>
+  <Proxy>false</Proxy>
+  <ProxyDomain />
+  <ProxyHost />
+  <ProxyPassword />
+  <ProxyPort>80</ProxyPort>
+  <ProxyUser />
+  <PutOrderMaxId>193</PutOrderMaxId>
+  <PutOrderMinId>1</PutOrderMinId>
+  <PutSinceId>
+    <string />
+  </PutSinceId>
+  <PutSql />
+  <RadioBy>GetSinceId</RadioBy>
+  <ReplaceNA>true</ReplaceNA>
+  <ReplacePP>true</ReplacePP>
+  <ReplacePT>true</ReplacePT>
+  <ReplaceTP>true</ReplaceTP>
+  <ReplaceTT>true</ReplaceTT>
+  <RuleFile>Rules\23us.com.xml</RuleFile>
+  <Timing>false</Timing>
+  <UpdateChapterName>true</UpdateChapterName>
+  <Continueid>false</Continueid>
+</ReplaceConfigInfo>

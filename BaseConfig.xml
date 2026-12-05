@@ -1,0 +1,162 @@
+<?xml version="1.0"?>
+<BaseConfigInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <AddJsRealTxt>false</AddJsRealTxt>
+  <AddWaterMark>false</AddWaterMark>
+  <BadWords />
+  <BadwordsReplaceImages>
+    <string>今年的初夏显得特别的炎热，天空，太阳如火炉一般炙烤着大地，亮得刺眼</string>
+  </BadwordsReplaceImages>
+  <CenterText>|||||</CenterText>
+  <CenterTextFont>宋体|9</CenterTextFont>
+  <ChapterHtml>true</ChapterHtml>
+  <ChapterHtmlDir>/book/{NovelId}/</ChapterHtmlDir>
+  <ChapterHtmlUrl />
+  <ChmDir />
+  <ChmUrl />
+  <CornerText>1.png|1.png|1.png|1.png</CornerText>
+  <CornerTextFont>宋体|9</CornerTextFont>
+  <CoverDir>\Tupian\{DateTime:yyyyMMddHHmmssffff}.jpg</CoverDir>
+  <CoverUrl />
+  <CreateCHM>false</CreateCHM>
+  <CreateJAR>false</CreateJAR>
+  <CreateOPF>true</CreateOPF>
+  <CreateTXT>false</CreateTXT>
+  <CreateUMD>false</CreateUMD>
+  <CreateZIP>false</CreateZIP>
+  <CustomCover>true</CustomCover>
+  <CustomCreatePath>true</CustomCreatePath>
+  <CustomHtmlTemplets>true</CustomHtmlTemplets>
+  <CustomImage>true</CustomImage>
+  <CustomRealTxt>true</CustomRealTxt>
+  <DelFtpImage>false</DelFtpImage>
+  <EBookFoot />
+  <EBookHead />
+  <FilterNovelName />
+  <FootLogo>foot.gif</FootLogo>
+  <FtpImageCache>D:\APMServ5.2.0\APMServ5.2.0\www\htdocs/files/article/attachment</FtpImageCache>
+  <FtpPass>www.guanguansoft.com</FtpPass>
+  <FtpRoot />
+  <FtpServerIP />
+  <FtpServerPort>21</FtpServerPort>
+  <FtpUrlMode>false</FtpUrlMode>
+  <FtpUrlPrefix>http://www.guanguansoft.com</FtpUrlPrefix>
+  <FtpUsePassive>false</FtpUsePassive>
+  <FtpUser>www.guanguansoft.com</FtpUser>
+  <FullHtml>false</FullHtml>
+  <FullHtmlDir />
+  <FullHtmlUrl />
+  <HeadLogo>head.gif</HeadLogo>
+  <ImageDir>\UploadFiles\{NovelId}\{DateTime:yyyyMMddHHmmssffff}.gif</ImageDir>
+  <ImageMaxWidth>0</ImageMaxWidth>
+  <ImageUrl />
+  <IndexHtml>true</IndexHtml>
+  <IndexHtmlDir>/book/{NovelId}/</IndexHtmlDir>
+  <IndexHtmlUrl />
+  <JarDir />
+  <JarUrl />
+  <Logo>logo.gif</Logo>
+  <NextEndHtmlUrl />
+  <OpfDir />
+  <OpfUrl />
+  <PrevFirstHtmlUrl />
+  <RealTxtDir>\Txt\{LagerSortPath}\{ChapterId}_Jie.Txt</RealTxtDir>
+  <RealTxtUrl />
+  <ReplaceBadWords>**</ReplaceBadWords>
+  <SelectLog>,</SelectLog>
+  <TextMarkOfArrayText>
+    <string>123456789</string>
+  </TextMarkOfArrayText>
+  <TextMarkOfBottom>abcdefg</TextMarkOfBottom>
+  <TextMarkOfData>false</TextMarkOfData>
+  <TextMarkOfEBook>false</TextMarkOfEBook>
+  <TextMarkOfHtml>false</TextMarkOfHtml>
+  <TextMarkOfNumber>3</TextMarkOfNumber>
+  <TextMarkOfTop>(123456789)</TextMarkOfTop>
+  <TextMarkOfVulmeName>
+    <string />
+  </TextMarkOfVulmeName>
+  <TextToImage>false</TextToImage>
+  <TextToImageBottom>5</TextToImageBottom>
+  <TextToImageFont>迷你简启体|16</TextToImageFont>
+  <TextToImageLeft>150</TextToImageLeft>
+  <TextToImagePage>1000</TextToImagePage>
+  <TextToImageRight>5</TextToImageRight>
+  <TextToImageTop>5</TextToImageTop>
+  <TextToImageVolume>
+    <string />
+  </TextToImageVolume>
+  <TextToImageWidth>700</TextToImageWidth>
+  <Transparency>50</Transparency>
+  <TxtDir />
+  <TxtUrl />
+  <UmdDir />
+  <UmdUrl />
+  <WhereToPlace>0</WhereToPlace>
+  <ZipDir />
+  <ZipUrl />
+  <linjushuliang>20</linjushuliang>
+  <shuzihua>false</shuzihua>
+  <neilian>false</neilian>
+  <sl>3</sl>
+  <pinyin>false</pinyin>
+  <dlms>false</dlms>
+  <sc1>true</sc1>
+  <sc2>false</sc2>
+  <scsl>3</scsl>
+  <titledl>true</titledl>
+  <titledl_chaoji>false</titledl_chaoji>
+  <titledl_chaoji_sl>10</titledl_chaoji_sl>
+  <titledl_chaoji_hx>&amp;|*|(|)|^|%|$</titledl_chaoji_hx>
+  <weizaozj>0</weizaozj>
+  <suijituijists>false</suijituijists>
+  <suijishuliang>3</suijishuliang>
+  <timer_html>10</timer_html>
+  <url_html>http://127.0.0.1:8033/</url_html>
+  <UrlFormat>http://www.aszw.com/book/{NovelId/1000}/{NovelId}/{NovelName_Pinyin}/</UrlFormat>
+  <UrlLJBD>0</UrlLJBD>
+  <wenjianpath>/book/{NovelId/1000}/{NovelId}/</wenjianpath>
+  <jieqitool>False</jieqitool>
+  <checkBox_txtdown>false</checkBox_txtdown>
+  <replace_sts>false</replace_sts>
+  <replace_shu>100</replace_shu>
+  <replace_nulltext>//////////////</replace_nulltext>
+  <jianjie_sts>false</jianjie_sts>
+  <jianjie_shu>100</jianjie_shu>
+  <ClearSuffix>图$|\[图\]$|t$|T$|Ｔ$|ｔ$</ClearSuffix>
+  <CmsName>jieqi</CmsName>
+  <CmsVersion>1.6</CmsVersion>
+  <ConnectionString>Data Source=127.0.0.1;Database=数据库名;User ID=用户名;Password=密码;port=3306;charset=gbk</ConnectionString>
+  <Debug>true</Debug>
+  <DefaultLagerSort>玄幻小说</DefaultLagerSort>
+  <DefaultLagerSortID>2</DefaultLagerSortID>
+  <DefaultSmallSort>其他</DefaultSmallSort>
+  <DefaultSmallSortID>8</DefaultSmallSortID>
+  <DefaultVolumeName>正文</DefaultVolumeName>
+  <DonotUserDefaultLagerSort>false</DonotUserDefaultLagerSort>
+  <DonotUserDefaultSmallSort>true</DonotUserDefaultSmallSort>
+  <HttpTimeOut>20</HttpTimeOut>
+  <HttpUserAgent>Baiduspider+(+http://www.baidu.com/search/spider.htm)</HttpUserAgent>
+  <LagerSortCorresponding>1|玄幻魔法=,玄幻,魔法,玄幻魔法,异陆,穿越,奇幻,奇幻-异界幻想,奇幻-仙侠情缘,奇幻-妖精灵怪,奇幻-西方魔幻,奇幻-吸血家族,玄幻小说,重生文学,奇幻小说,玄幻异界,奇幻魔法,穿越架空,♂2|武侠修真=,武侠,仙侠,武侠修真,修真,武侠-江湖风云,武侠-历史武侠,仙侠修真,武侠小说,修真小说,仙侠修真,仙侠幻情,种田重生,♂3|都市言情=,都市,言情,都市言情,都市-乡间情事,都市-豪门恩怨,都市-黑白两道,都市小说,女生小说,现代言情,都市重生,职场婚姻,豪门总裁,青春校园,纯爱耽美,古代言情,宫廷争斗,言情小本,女生小说,♂4|历史军事=,军事,战争,架空,历史,历史军事,历史小说,历史架空,军事战争,♂5|侦探推理=,侦探推理,悬疑-推理侦探,悬疑-冒险悬疑,♂6|网游动漫=,游戏,竞技,网游动漫,网游,科幻-虚拟网游,网游小说,网游竞技,♂7|科幻小说=,科幻,科幻小说,科幻-未来世界,科幻小说,♂8|恐怖灵异=,灵异,恐怖灵异,恐怖,悬疑-灵异神怪,恐怖悬疑,♂9|同人小说=,同人,竞技,散文诗词,美文散文,经典美文,美文-书评杂论,美文-诗词歌赋,美文-散文随笔,同人-网游同人,同人-动漫同人,同人-武侠同人,同人-小说同人,同人-影视同人,散文诗词,同人漫画,短篇文学,美文名著,同人漫画♂,♂10|其他类型=,名家,名著,其他类型,其他,其它,</LagerSortCorresponding>
+  <LogType>1</LogType>
+  <SerialServer>http://www.163.com//</SerialServer>
+  <SmallSortCorresponding>1|玄幻魔法=,玄幻魔法,♂2|武侠修真=,武侠修真,♂3|都市言情=,都市言情,♂4|科幻灵异=,科幻小说,恐怖悬疑,♂5|穿越架空=,历史架空,军事战争,♂6|网游动漫=,网游小说,同人漫画,♂7|女生小说=,女生小说,♂8|其他类型=,其他,,</SmallSortCorresponding>
+  <Suffix />
+  <Translate>false</Translate>
+  <UpdateDefaultUrls>
+    <string>http://www.369258.com/Admin20081223/Admin_Html.asp?action=Index</string>
+  </UpdateDefaultUrls>
+  <WebSiteCookies />
+  <WebSitePath>D:\</WebSitePath>
+  <page_test>4</page_test>
+  <page_sts>false</page_sts>
+  <zy_pinyin>zysoft_pinyin</zy_pinyin>
+  <mingancheck>false</mingancheck>
+  <minganfont>华文中宋|15</minganfont>
+  <mingantest>明天|一个|两个人好</mingantest>
+  <minganmb>&lt;img src='/png/{img}'  style="float:left1"/&gt;</minganmb>
+  <minganpy>10</minganpy>
+  <filename_zj />
+  <FromArgb>100, 0, 0, 0</FromArgb>
+  <wztitle>通天之路{%i%}章</wztitle>
+  <wztest>例子：xxxxxxxxxxxxxxx</wztest>
+</BaseConfigInfo>

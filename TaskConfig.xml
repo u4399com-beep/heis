@@ -1,0 +1,87 @@
+<?xml version="1.0"?>
+<TaskConfigInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <chapterFilterAuthor>true</chapterFilterAuthor>
+  <filterChapter>
+    <string>章节</string>
+    <string>章节1</string>
+    <string>章节2</string>
+  </filterChapter>
+  <AutoWaterMark>true</AutoWaterMark>
+  <ChapterFilter>false</ChapterFilter>
+  <ChapterFilterAuthor>true</ChapterFilterAuthor>
+  <ChapterFilterNum>0</ChapterFilterNum>
+  <ChapterUrlWait>0</ChapterUrlWait>
+  <CheckRepeat>true</CheckRepeat>
+  <CheckVolume>true</CheckVolume>
+  <ClearRectMark>false</ClearRectMark>
+  <ClearWaterMark>false</ClearWaterMark>
+  <ClearWaterMark3>false</ClearWaterMark3>
+  <ClearWaterMark4>false</ClearWaterMark4>
+  <CompulsoryDeleteChapter>false</CompulsoryDeleteChapter>
+  <DeleteChapter>false</DeleteChapter>
+  <DownImage>true</DownImage>
+  <DownImageError>0</DownImageError>
+  <EmptyChapter>2</EmptyChapter>
+  <EqualsChapter>0</EqualsChapter>
+  <FilterChapter>
+    <string>章节</string>
+    <string>章节1</string>
+    <string>章节2</string>
+  </FilterChapter>
+  <FilterFinish>true</FilterFinish>
+  <FilterNovel>
+    <string />
+  </FilterNovel>
+  <FilterNovelType>0</FilterNovelType>
+  <FilterVolume>
+    <string />
+  </FilterVolume>
+  <FindMaxChapterNum>10000</FindMaxChapterNum>
+  <Finish>true</Finish>
+  <Finishing>false</Finishing>
+  <GetListUrl>
+    <string>http://all.17k.com/</string>
+  </GetListUrl>
+  <GetOrderMaxId>2000000</GetOrderMaxId>
+  <GetOrderMinId>2</GetOrderMinId>
+  <GetSinceId>
+    <string>388</string>
+  </GetSinceId>
+  <ID>8846052F-E2A7-410E-BB73-9FA3B2A1B4DB</ID>
+  <IndexUrlWait>0</IndexUrlWait>
+  <Interval>6</Interval>
+  <Log>true</Log>
+  <MinChapterNum>0</MinChapterNum>
+  <MinChapterTextLength>0</MinChapterTextLength>
+  <NameAndAuthor>true</NameAndAuthor>
+  <NewBook>true</NewBook>
+  <NoPBar>false</NoPBar>
+  <NovelUrlWait>0</NovelUrlWait>
+  <OldBook>true</OldBook>
+  <OnlyClearRectColor>false</OnlyClearRectColor>
+  <OnlyText>false</OnlyText>
+  <OrderChapter>2</OrderChapter>
+  <OtherEncoding>gb2312</OtherEncoding>
+  <OtherListUrl>http://www.qidian.com/Book/NewVipBookChapterList.aspx</OtherListUrl>
+  <OtherRegex>bs\[\d*\] = new Book\('\d*','(.+?)','\d*'</OtherRegex>
+  <ProhibitionVolume>false</ProhibitionVolume>
+  <Proxy>false</Proxy>
+  <ProxyDomain />
+  <ProxyHost>216.244.73.211</ProxyHost>
+  <ProxyPassword />
+  <ProxyPort>808</ProxyPort>
+  <ProxyUser />
+  <PutOrderMaxId>0</PutOrderMaxId>
+  <PutOrderMinId>0</PutOrderMinId>
+  <PutSinceId>
+    <string />
+  </PutSinceId>
+  <RadioBy>GetListUrl</RadioBy>
+  <RepeatChapter>0</RepeatChapter>
+  <RepeatChapterType>1</RepeatChapterType>
+  <RuleFile>Rules\17K 改写.xml</RuleFile>
+  <Timing>true</Timing>
+  <Typesetting>true</Typesetting>
+  <UnDownUrl />
+  <UpdateDefault>false</UpdateDefault>
+</TaskConfigInfo>
