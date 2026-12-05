@@ -49,6 +49,12 @@ model Book {
   sourceRuleId  String?
   // 5-A: FK 关联规则删除时 onDelete: SetNull 自动置空, 防丟指针
   sourceRule    Rule?     @relation("BookSourceRule", fields: [sourceRuleId], references: [id], onDelete: SetNull)
+  // 多源重修: 备用规则 ID 列表(JSON 数组), 主源章节内容不合格时按序切备用源重采
+  alternateRuleIds String  @default("[]")
+  // 增量游标: 列表页 since ID(翻页续采), 重启不重复扫列表
+  sinceId       String    @default("")
+  // 增量断点: 最后采集的章节 idx, 下轮从此之后开始优先采
+  lastChapterIdx Int     @default(0)
   // db | txt
   storageMode   String    @default("db")
   collectedAt   DateTime?
@@ -87,11 +93,20 @@ model Chapter {
   filePath  String?  // txt模式文件路径
   wordCount Int      @default(0)
   fetched   Boolean  @default(false)
+  // 内容完整性校验(checktxt): ok | empty | truncated | failed
+  // ok=合格; empty=正文为空; truncated=字数低于阈值(疑似截断); failed=命中错误特征/被拦
+  // 增量轮次优先重采非 ok 章; 多源重修按 alternateRuleIds 换源重采
+  contentStatus String @default("ok")
+  // 实际正文长度(字符数), 用于完整性判定与统计
+  contentLength Int    @default(0)
+  // 采到本条的规则 ID(多源追踪: 主源 vs 备用源); 空 = 主源
+  sourceRuleId  String @default("")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([bookId, idx])
   @@index([bookId, url])
+  @@index([bookId, contentStatus])
   @@index([updatedAt])
 }
 

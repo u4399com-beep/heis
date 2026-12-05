@@ -80,6 +80,13 @@ export interface PageRule {
     /** 合并分隔符(内容页用) */
     joinWith?: string
   }
+  /** 内容页专用: 备用正文 URL 模板(对标关关 PubTextUrl)
+   *  主 content.fields.content.url 命中 errPattern 或返回空时, 自动切此 URL 取正文 */
+  altUrlTemplate?: string
+  /** 内容页专用: 正文错误特征正则(对标关关 PubContentErr)
+   *  正文页匹配到"文章不存在/被删/审核中"等错误特征时, 判该章采集失败,
+   *  进入待重修队列(多源重修按 alternateRuleIds 换源重采) */
+  errPattern?: string
 }
 
 /** 反反爬抓取配置 */
@@ -194,6 +201,9 @@ export interface CleanConfig {
   normalize: boolean
   /** 转换为纯文本(去掉所有标签只留换行) */
   plainText: boolean
+  /** 内容完整性校验: 最小正文字数阈值(对标关关 EmptyChapter)
+   *  低于此值的章节判为 truncated(疑似截断), 增量轮次优先重采; 0=不检测 */
+  minChapterTextLength?: number
 }
 
 /** 完整规则配置 */
@@ -419,6 +429,11 @@ export function sanitizePageRule(v: unknown): PageRule | undefined {
       ...(nextLink ? { nextLink } : {}),
     }
   }
+  // 内容页专用: 备用正文 URL + 错误检测正则(对标关关 PubTextUrl / PubContentErr)
+  const altUrl = safeStr(r.altUrlTemplate, 1000)
+  if (altUrl !== undefined) out.altUrlTemplate = altUrl
+  const errPat = safeStr(r.errPattern, 500)
+  if (errPat !== undefined) out.errPattern = errPat
   return out
 }
 
@@ -873,5 +888,8 @@ export function sanitizeCleanConfig(v: unknown): CleanConfig | undefined {
     normalize: safeBool(r.normalize) ?? true,
     plainText: safeBool(r.plainText) ?? false,
   }
+  // 内容完整性校验: 最小正文字数阈值(对标关关 EmptyChapter)
+  const minLen = safeNum(r.minChapterTextLength, 0, 100000)
+  if (minLen !== undefined) out.minChapterTextLength = minLen
   return out
 }

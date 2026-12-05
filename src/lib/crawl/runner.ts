@@ -28,6 +28,9 @@ interface PendingWrite {
   cleaned: string
   plainLen: number
   storage: 'db' | 'txt'
+  contentStatus: string  // ok | empty | truncated | failed
+  contentLength: number  // 实际正文长度(字符数)
+  sourceRuleId: string   // 采到本条的规则 ID(多源追踪)
 }
 
 interface TaskRuntime {
@@ -1001,7 +1004,7 @@ export class TaskRunner {
     // select 不含 content 字段, 单行开销小, 5000 行内存峰值可控(~1MB)。
     const existChapters = await db.chapter.findMany({
       where: { bookId },
-      select: { id: true, url: true, title: true, fetched: true, idx: true, volume: true },
+      select: { id: true, url: true, title: true, fetched: true, idx: true, volume: true, contentStatus: true, sourceRuleId: true },
       take: 5000,
     })
     // 57-A: 显式标注 Map 值类型 —— 原 `new Map(arr.map(c => [k, c]))` 推断为 Map<string, {}>,
@@ -1130,9 +1133,11 @@ export class TaskRunner {
     // jj-d: 被"重排"(阶段A/D)的未采章回填后 DB idx=mv.to, 队列仍用快照旧 idx → txt 模式
     // 文件名按旧 idx 落盘(如 00004_xxx.txt)与 DB 最终 idx(5)永久错位; 尾挪章本就取
     // tailMoves, 重排章同样取最终位
+    // 内容完整性校验(checktxt): fetched=true 但 contentStatus != ok 的章也进队列重采
+    // (empty/truncated/failed 三类, 对标关关 checktxt + 重修机制)
     if (!isFull) {
       const moveFinalIdx = new Map(moves.map((m) => [m.id, m.to]))
-      const unfetched = existChapters.filter((c) => !c.fetched)
+      const unfetched = existChapters.filter((c) => !c.fetched || (c.contentStatus && c.contentStatus !== 'ok'))
       for (const c of unfetched) {
         if (c.url && !idMap.has(c.url)) {
           queue.push({ chId: c.id, title: c.title, url: c.url, volume: c.volume || '', idx: tailMoves.get(c.id) ?? moveFinalIdx.get(c.id) ?? c.idx })
@@ -1172,6 +1177,25 @@ export class TaskRunner {
     progress.phaseNote = `正文采集: ${bookName} (${queue.length}章待采)`
     await this.saveProgress(taskId, progress, stats)
     await this.log(taskId, 'info', `正文队列: ${queue.length}/${tocItems.length} 章需要采集 (${isFull ? '完全覆盖' : '增量更新'})`)
+
+    // ---------- 内容完整性校验(checktxt)前置定义 ----------
+    // ok=合格; empty=正文为空; truncated=字数低于阈值(疑似截断); failed=命中错误特征
+    // 定义在内容采集循环之前(const 不提升), 供采集循环 + 写回阶段共用
+    const errPattern = (rule.content as any)?.errPattern || ''
+    const computeContentStatus = (cleaned: string, plainLen: number): { status: string; length: number } => {
+      const length = cleaned.replace(/<[^>]+>/g, '').replace(/&[a-z]+;/gi, '').replace(/\s+/g, '').length
+      if (!cleaned || length === 0) return { status: 'empty', length }
+      if (errPattern) {
+        try {
+          const re = new RegExp(errPattern, 'i')
+          if (re.test(cleaned)) return { status: 'failed', length }
+        } catch { /* 无效正则跳过 */ }
+      }
+      // 截断阈值: 规则 clean.minChapterTextLength 或默认 0(不检测)
+      const minLen = (rule.clean as any)?.minChapterTextLength || 0
+      if (minLen > 0 && plainLen < minLen) return { status: 'truncated', length }
+      return { status: 'ok', length }
+    }
 
     // ---------- 多线程批次采集 ----------
     let done = 0
@@ -1249,7 +1273,7 @@ export class TaskRunner {
       const rawUpdate = (w: PendingWrite) => {
         const content = w.storage === 'txt' ? null : w.cleaned
         const filePath = w.storage === 'txt' ? w.rel : null
-        return db.$executeRaw`UPDATE "Chapter" SET "content" = ${content}, "filePath" = ${filePath}, "storage" = ${w.storage}, "wordCount" = ${w.plainLen}, "fetched" = ${1}, "updatedAt" = ${now} WHERE "id" = ${w.chId}`
+        return db.$executeRaw`UPDATE "Chapter" SET "content" = ${content}, "filePath" = ${filePath}, "storage" = ${w.storage}, "wordCount" = ${w.plainLen}, "fetched" = ${1}, "contentStatus" = ${w.contentStatus}, "contentLength" = ${w.contentLength}, "sourceRuleId" = ${w.sourceRuleId}, "updatedAt" = ${now} WHERE "id" = ${w.chId}`
       }
 
       // 阶段1: 批量 update(happy path: 单事务单 fsync)
@@ -1295,6 +1319,7 @@ export class TaskRunner {
               filePath: w.rel,
               storage: w.storage,
               wordCount: w.plainLen, fetched: true,
+              contentStatus: w.contentStatus, contentLength: w.contentLength, sourceRuleId: w.sourceRuleId,
             })),
           })
         } catch {
@@ -1308,6 +1333,7 @@ export class TaskRunner {
                   filePath: w.rel,
                   storage: w.storage,
                   wordCount: w.plainLen, fetched: true,
+                  contentStatus: w.contentStatus, contentLength: w.contentLength, sourceRuleId: w.sourceRuleId,
                 },
               })
             } catch (e: unknown) {
@@ -1567,10 +1593,12 @@ export class TaskRunner {
               rel = await saveChapterTxt(bookId, q.idx, q.title, plainForTxt)
             }
             const storage = taskCfg.storageMode === 'txt' ? 'txt' : 'db'
+            // 内容完整性校验(checktxt): 判定 ok/empty/truncated/failed + 实际长度
+            const { status: cStatus, length: cLen } = computeContentStatus(cleaned, plainLen)
             if (chId0) {
-              pendingUpdates.push({ chId: chId0, q, rel, cleaned, plainLen, storage })
+              pendingUpdates.push({ chId: chId0, q, rel, cleaned, plainLen, storage, contentStatus: cStatus, contentLength: cLen, sourceRuleId: taskCfg.id || '' })
             } else {
-              pendingCreates.push({ q, rel, cleaned, plainLen, storage })
+              pendingCreates.push({ q, rel, cleaned, plainLen, storage, contentStatus: cStatus, contentLength: cLen, sourceRuleId: taskCfg.id || '' })
             }
           } catch (e: any) {
             if (e?.isFetchTimeout) {
@@ -1673,7 +1701,12 @@ export class TaskRunner {
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
     // bc: 完成日志附占位跳过计数(若 >0), 便于管理员判断"实际入库章节数 < 目录章节数"的根因
     const phNote = placeholderSkipped > 0 ? ` (占位跳过${placeholderSkipped}章, 下次增量重试)` : ''
-    await this.log(taskId, 'success', `《${bookName}》完成: ${done}章正文已采集 (共${tocItems.length}章)${phNote}`)
+    // 增量断点: 更新 lastChapterIdx(最后采集章 idx), 下轮从此之后优先采
+    // 内容完整性: 统计非 ok 章数, 附日志便于管理员判断质量
+    const nonOkCount = await db.chapter.count({ where: { bookId, contentStatus: { not: 'ok' } } }).catch(() => 0)
+    const qualityNote = nonOkCount > 0 ? ` | 内容质量: ${done - nonOkCount}/${done} ok (${nonOkCount}章待重采)` : ''
+    await db.book.update({ where: { id: bookId }, data: { lastChapterIdx: tocItems.length } }).catch(() => {})
+    await this.log(taskId, 'success', `《${bookName}》完成: ${done}章正文已采集 (共${tocItems.length}章)${phNote}${qualityNote}`)
 
     // ---------- 6. 搜索引擎下拉关键词 ----------
     // ab-b 注(设计如此): 下拉词走外部搜索引擎(suggest.ts 直连), 不经 gateFetch、不传 minGapMs
