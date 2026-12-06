@@ -80,11 +80,13 @@ export interface TaskRow {
   updatedAt: string
 }
 
-/** 运行器进度快照 (见 src/lib/crawl/runner.ts) */
+/** 运行器进度快照 (见 src/lib/crawl/runner.ts) — 两阶段并行: meta(元信息+目录) / content(正文) */
 export interface TaskProgress {
-  phase?: 'idle' | 'discovery' | 'book' | 'toc' | 'content' | 'done'
+  phase?: 'idle' | 'discovery' | 'meta' | 'content' | 'done'
   phaseNote?: string
   discovered?: number
+  metaDone?: number
+  metaTotal?: number
   booksDone?: number
   booksTotal?: number
   tocTotal?: number
@@ -348,10 +350,12 @@ export const DOWNLOAD_STATUS_META: Record<string, StatusMeta> = {
 export const PHASE_META: Record<string, string> = {
   idle: '空闲',
   discovery: '发现书籍',
+  meta: '元信息+目录并行',
+  content: '正文并行采集',
+  done: '完成',
+  // 兼容旧进度快照(历史任务残留 phase 值)
   book: '采集书籍信息',
   toc: '解析目录',
-  content: '采集正文',
-  done: '完成',
 }
 
 export const LOG_LEVEL_STYLE: Record<string, string> = {

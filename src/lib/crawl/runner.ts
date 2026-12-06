@@ -21,8 +21,11 @@ import { autoTranslateBook } from '@/lib/translate'
 
 type ControlAction = 'start' | 'pause' | 'stop'
 
-/** 59-A: 批量 DB 写 buffer 条目 —— 章节正文写入收集结构, 用于 $transaction 批量 flush */
+/** 59-A: 批量 DB 写 buffer 条目 —— 章节正文写入收集结构, 用于 $transaction 批量 flush
+ *  两阶段并行(Phase A 元信息+目录 / Phase B 正文)后, pending buffer 跨书聚合,
+ *  bookId 字段供 flushPending 的 createMany 路径定位归属书籍(原单本闭包变量已提为字段) */
 interface PendingWrite {
+  bookId: string          // 跨书 flush 时 createMany/降级 create 需要归属 bookId
   chId: string
   q: { chId?: string; title: string; url: string; volume: string; idx: number }
   rel: string | null
@@ -43,9 +46,12 @@ interface TaskRuntime {
 }
 
 interface TaskProgress {
-  phase: 'idle' | 'discovery' | 'book' | 'toc' | 'content' | 'done'
+  phase: 'idle' | 'discovery' | 'meta' | 'content' | 'done'
   phaseNote?: string
   discovered: number
+  /** Phase A 元信息+目录并行进度(对标关关多任务并行: 列表书籍批量抓元信息/封图/目录) */
+  metaDone: number
+  metaTotal: number
   booksDone: number
   booksTotal: number
   tocTotal: number
@@ -70,11 +76,63 @@ interface TaskStats {
 }
 
 function emptyProgress(): TaskProgress {
-  return { phase: 'idle', discovered: 0, booksDone: 0, booksTotal: 0, tocTotal: 0, contentDone: 0, contentTotal: 0 }
+  return { phase: 'idle', discovered: 0, metaDone: 0, metaTotal: 0, booksDone: 0, booksTotal: 0, tocTotal: 0, contentDone: 0, contentTotal: 0 }
 }
 function emptyStats(): TaskStats {
   return { booksCreated: 0, booksUpdated: 0, chaptersCreated: 0, chaptersUpdated: 0, coversSaved: 0, errors: 0, suggestWords: 0 }
 }
+
+// ================== 两阶段并行采集类型 ==================
+// 借鉴关关"多任务并行 + 单任务串行"模型:
+//   Phase A(元信息+目录并行): 列表书籍批量并行抓取书籍页(名称/作者/类别/状态/简介/封图) + 目录页,
+//     入库 book + chapter 行(含 A/B/C/D idx 重排), 产出每本书的 BookManifest(章节队列 + 去重状态).
+//   Phase B(正文并行): 跨书合并所有 manifest 的章节队列为全局 pool, worker pool 并行抓正文,
+//     全局 PendingWrite buffer 聚合 flush, per-book remaining 归零触发 finalizeBook.
+//   HostGate 按站限流天然跨书共享(同站排队/跨站并行), 任务级 cookieJar(scope=taskId)零回归.
+
+/** Phase A 产出 —— 单本书的元信息+目录采集结果, 含已建好的 chapter 行队列 + per-book 去重状态 */
+interface BookManifest {
+  bookId: string
+  bookName: string
+  bookUrl: string
+  tocItems: TocItem[]
+  queue: { chId?: string; title: string; url: string; volume: string; idx: number }[]
+  fetchCfg: Partial<FetchConfig>           // 含 refererUrl=tocUrl, pageFetch(章节请求面)
+  contentFetchCfg: Partial<FetchConfig>    // parseContent 用(含 pageFetch)
+  errPattern: string                       // computeContentStatus 用
+  rule: RuleConfig
+  taskCfg: { id: string; ruleId: string; recrawlMode: string; storageMode: string; smartCategory: boolean; smartComplete: boolean; autoSuggest: boolean }
+  listFields?: { name?: string; author?: string; intro?: string; category?: string }
+  adPats: string[] | undefined
+  detectedStatus: 'completed' | 'ongoing' | 'unknown'
+  // per-book 去重状态(对标关关 EqualsChapter 本书范围内比对)
+  contentHashCounts: Map<string, number>
+  dupRing: Set<string>[]
+  placeholderSkipped: number
+  filteredChapters: number
+  // Phase B 跟踪
+  remaining: number     // 待处理章节数, 归零触发 finalizeBook
+  chaptersDone: number  // 已成功采集章节数(不含 placeholder/no-url)
+  finalized: boolean
+}
+
+/** Phase B 跨书共享状态 —— 原 crawlOneBook 闭包内的熔断/加速/pending buffer 提为全局,
+ *  跨书并行 worker 共享同一份状态机 */
+interface SharedContentState {
+  consecutiveErrs: number
+  speedupLevel: number
+  successSinceLastSpeedup: number
+  pendingUpdates: PendingWrite[]
+  pendingCreates: Omit<PendingWrite, 'chId'>[]
+  done: number                       // 全局已采集计数(含 placeholder/no-url)
+  batchSeq: number
+  lastLoggedThread: number
+  lastLoggedInterval: number
+  lastLoggedSpeedupLevel: number
+}
+
+/** 单章采集结果 —— crawlChapterTask 返回, 供 runContentPool 统计/熔断/per-book remaining 跟踪 */
+type ChapterTaskResult = 'ok' | 'placeholder' | 'no-url' | 'timeout' | 'abort' | 'hostgate' | 'error'
 
 /** tt-c: 任务级连续错误熔断阈值 —— 连续 N 个真实章节失败(超时/抓取异常)即中止本书并上抛,
  *  任务转 error 终态(autoRefresh 自动重试自愈)。20 的量级: 正常抖动(单章偶败)远够不着,
@@ -558,66 +616,20 @@ export class TaskRunner {
       // 重复运行的任务 booksDone 只增不减), TaskMonitor 计数标签会出现"书籍 2/1"
       // (Dashboard 进度条有钳制掩盖, 计数标签仍露馅); 每轮都从 bookQueue[0] 重跑, 归零才是真语义
       progress.booksDone = 0
-      progress.phase = 'book'
-      await this.saveProgress(taskId, progress, stats)
-
-      // ---------- 逐本采集 ----------
-      for (let bi = 0; bi < bookQueue.length; bi++) {
-        const bookUrl = bookQueue[bi]
-        if (rt.stopped || isStale()) break
-        while (rt.paused && !rt.stopped && !isStale()) await sleep(600)
-        if (rt.stopped || isStale()) break
-
-        // 每本书重新读配置(支持在线调整)
+      // 两阶段并行采集(借鉴关关"多任务并行 + 单任务串行"模型):
+      //   Phase A: 列表书籍批量并行抓元信息(名称/作者/类别/状态/简介/封图) + 目录页, 入库 book+chapter 行
+      //   Phase B: 跨书合并 pool 并行抓正文(per-book remaining 归零触发 finalizeBook 收尾)
+      // HostGate 按站限流天然跨书共享(同站排队/跨站并行); 任务级 cookieJar(scope=taskId)零回归.
+      // 单本模式 manifests.length=1, 退化为一本书的 Phase A→Phase B 顺序(等价原单本路径).
+      if (!cfg) return
+      const manifests = await this.runMetaPool(taskId, bookQueue, listFields, rt, myEpoch, progress, stats, cfg)
+      // Phase B: 正文跨书并行
+      if (!rt.stopped && !isStale() && manifests.length > 0) {
+        // 重读最新配置(在线调参: Phase B 用最新 thread/interval)
         cfg = await this.loadConfig(taskId)
-        if (!cfg) break
-        const rule = cfg.rule
-
-        try {
-          progress.currentBook = bookUrl
-          progress.phaseNote = `采集书籍 (${bi + 1}/${bookQueue.length})`
-          await this.saveProgress(taskId, progress, stats)
-
-          const bookResult = await this.crawlOneBook(
-            taskId, bookUrl, rule, cfg.fetchOverride, cfg.task, rt, myEpoch, progress, stats, cfg.threads, cfg.interval, listFields.get(bookUrl)
-          )
-          if (bookResult === 'paused-return') {
-            // 暂停由外层循环处理
-          } else if (bookResult === 'blocked' || bookResult === 'empty-toc' || bookResult === 'skipped') {
-            // 跳过的书也计入已完成, 防 booksDone/booksTotal 进度条永远到不了头
-            progress.booksDone++
-          }
-        } catch (e: any) {
-          if (isStale()) {
-            // jj-d: 本轮已被新一轮 start 取代(epoch 漂移) —— 进度/计数权归新循环, 旧循环
-            // 在此只吞异常; 修前旧循环在途抓取抛错仍 saveProgress, 新一轮刚写入的进度被旧对象回滚
-          } else if (e?.isCircuitBreak) {
-            // tt-c: 熔断错误上抛到任务级 —— 多书任务同样立即终止(同站其余书籍必然同样失败,
-            // 逐书硬敲无意义), 由外层 catch 统一转 error 终态 + autoRefresh 重排自愈
-            throw e
-          } else if (e?.isFetchTimeout) {
-            // ee-d: 书籍页级 fetch 超时 —— 计失败+可见日志(与列表页路径口径一致),
-            // 书籍保持未完成态, 稍后增量重试可恢复
-            stats.errors++
-            await this.log(taskId, 'error', `书籍抓取超时(源站在 timeout 内未响应, 书籍保持未完成): ${bookUrl.slice(0, 120)}`)
-            await this.saveProgress(taskId, progress, stats)
-          } else if (e?.name === 'AbortError' || e?.code === 'ABORT_ERR') {
-            // 修复(x-a): stop/换代(abortAll)造成的在途中止不再计入失败 —— 原先点一次停止
-            // 批量刷"书籍采集失败:抓取已中止(signal)"错误日志+errors 虚高; 中止语义由
-            // 任务状态机接管, 章节保持 fetched=false 语义不变, 下次增量照常优先重采
-            await this.saveProgress(taskId, progress, stats)
-          } else if (e?.name === 'HostGateTimeout') {
-            // bb-d: 同站闸门槽满等待超时(hostGate 限流保护, 非源站故障) — 与中止同口径
-            // 不计 errors, 书籍保持未完成态, 稍后增量重试可恢复
-            await this.log(taskId, 'warn', `书籍采集等待同站并发闸门超时(host:${hostGateKeyOf(bookUrl) || '未知'}, 该站在飞已达上限): ${bookUrl}; 书籍保持未完成, 稍后增量重试可恢复`)
-            await this.saveProgress(taskId, progress, stats)
-          } else {
-            stats.errors++
-            await this.log(taskId, 'error', `书籍采集失败 ${bookUrl}: ${e?.message}`)
-            await this.saveProgress(taskId, progress, stats)
-          }
+        if (cfg) {
+          await this.runContentPool(taskId, manifests, rt, myEpoch, progress, stats, cfg.threads, cfg.interval)
         }
-        await sleepGap(cfg.interval(), rt, myEpoch)
       }
 
       // ---------- 结束 ----------
@@ -741,8 +753,94 @@ export class TaskRunner {
     }
   }
 
-  // ================== 单本书采集 ==================
-  private async crawlOneBook(
+  // ================== Phase A: 元信息+目录并行池 ==================
+  /**
+   * Phase A —— 列表书籍批量并行抓取书籍页(名称/作者/类别/状态/简介/封图) + 目录页,
+   * 入库 book + chapter 行(含 idx 重排), 产出 BookManifest[] 供 Phase B 正文并行消费.
+   * 并发度钳 4(元信息+目录请求量少, HostGate 按站限流保护同站; 跨站天然并行).
+   * 借鉴关关多任务并行模型: 任务间强隔离(scope=taskId cookieJar) + 单本内串行(book→toc 顺序).
+   */
+  private async runMetaPool(
+    taskId: string,
+    bookQueue: string[],
+    listFields: Map<string, { name?: string; author?: string; intro?: string; category?: string }>,
+    rt: TaskRuntime,
+    myEpoch: number,
+    progress: TaskProgress,
+    stats: TaskStats,
+    cfg: { rule: RuleConfig; fetchOverride: Partial<FetchConfig>; task: any; threads: () => number; interval: () => number },
+  ): Promise<BookManifest[]> {
+    const concurrency = Math.max(1, Math.min(cfg.threads(), 4))
+    const manifests: BookManifest[] = []
+    progress.phase = 'meta'
+    progress.metaDone = 0
+    progress.metaTotal = bookQueue.length
+    progress.phaseNote = `元信息+目录并行 (${concurrency} 并发)`
+    await this.saveProgress(taskId, progress, stats)
+    await this.log(taskId, 'info', `Phase A 元信息+目录并行: ${bookQueue.length} 本书 (${concurrency} 并发, HostGate 按站限流)`)
+
+    const queue = [...bookQueue]
+    let idx = 0
+    const workers: Promise<void>[] = []
+    for (let w = 0; w < concurrency; w++) {
+      workers.push((async () => {
+        while (queue.length > 0) {
+          if (rt.stopped || rt.epoch !== myEpoch) break
+          while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
+          if (rt.stopped || rt.epoch !== myEpoch) break
+          const bookUrl = queue.shift()
+          if (!bookUrl) break
+          const myIdx = idx++
+          try {
+            // 每本书重读配置(支持在线调整)
+            const liveCfg = await this.loadConfig(taskId)
+            if (!liveCfg) break
+            progress.currentBook = bookUrl
+            progress.phaseNote = `元信息+目录 (${myIdx + 1}/${bookQueue.length})`
+            await this.saveProgress(taskId, progress, stats)
+            const r = await this.collectBookMeta(
+              taskId, bookUrl, liveCfg.rule, liveCfg.fetchOverride, liveCfg.task,
+              rt, myEpoch, stats, liveCfg.threads, liveCfg.interval, listFields.get(bookUrl)
+            )
+            if (r === 'stopped') break
+            if (r !== 'blocked' && r !== 'empty-toc' && r !== 'skipped') {
+              manifests.push(r)
+            }
+          } catch (e: any) {
+            if (rt.epoch !== myEpoch) {
+              // 漂移: 吞异常, 进度权归新循环
+            } else if (e?.isCircuitBreak) {
+              throw e
+            } else if (e?.isFetchTimeout) {
+              stats.errors++
+              await this.log(taskId, 'error', `书籍抓取超时(源站在 timeout 内未响应, 书籍保持未完成): ${bookUrl.slice(0, 120)}`)
+            } else if (e?.name === 'AbortError' || e?.code === 'ABORT_ERR') {
+              // 中止不计失败(控制信号非源站故障)
+            } else if (e?.name === 'HostGateTimeout') {
+              await this.log(taskId, 'warn', `书籍采集等待同站并发闸门超时(host:${hostGateKeyOf(bookUrl) || '未知'}): ${bookUrl}; 稍后增量重试可恢复`)
+            } else {
+              stats.errors++
+              await this.log(taskId, 'error', `书籍元信息采集失败 ${bookUrl}: ${e?.message}`)
+            }
+          } finally {
+            progress.metaDone++
+            await this.saveProgress(taskId, progress, stats)
+          }
+        }
+      })())
+    }
+    await Promise.all(workers)
+    await this.log(taskId, 'success', `Phase A 完成: ${manifests.length}/${bookQueue.length} 本书元信息+目录就绪`)
+    return manifests
+  }
+
+  // ================== Phase A: 单本书元信息+目录采集 ==================
+  /**
+   * Phase A worker —— 抓书籍页(名称/作者/类别/状态/简介/封图) + 目录页, 入库 book + chapter 行
+   * (含 A/B/C/D idx 重排 + 增量优先非 ok 章), 产出 BookManifest 供 Phase B 正文并行消费.
+   * 返回: BookManifest | 'stopped' | 'blocked' | 'empty-toc' | 'skipped'
+   */
+  private async collectBookMeta(
     taskId: string,
     bookUrl: string,
     rule: RuleConfig,
@@ -750,32 +848,20 @@ export class TaskRunner {
     taskCfg: { id: string; ruleId: string; recrawlMode: string; storageMode: string; smartCategory: boolean; smartComplete: boolean; autoSuggest: boolean },
     rt: TaskRuntime,
     myEpoch: number,
-    progress: TaskProgress,
     stats: TaskStats,
     nextThreads: () => number,
     nextInterval: () => number,
     listFields?: { name?: string; author?: string; intro?: string; category?: string }
-  ): Promise<string> {
-    // jj-d: myEpoch 改由调用方(executeTask)传入 —— 修前在此重新捕获 rt.epoch, stop→start
-    // 恰落在 executeTask 捕获点与本函数调用点之间的 await 窗口(loadConfig/saveProgress,
-    // 数毫秒)时, 旧循环会绑定【新一轮】epoch 而永不检出漂移, 双循环并发采集同一任务,
-    // 且旧循环结束块 isStale()=false 可误写 done 终态; 传入绑定从根上关闭该窗口
+  ): Promise<BookManifest | 'stopped' | 'blocked' | 'empty-toc' | 'skipped'> {
     const waitIfPaused = async () => {
-      // epoch 漂移: 本轮已被新一轮 start 取代, 立即退出暂停等待(防旧循环复活)
       while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
     }
 
     // ---------- 1. 书籍信息页 ----------
     await waitIfPaused()
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
-    // ab-b: 书籍页同为采集目标站请求, 同款传当次随机 interval 作同 host 准入最小间隔
-    // (逐次重新取值, 在线调参语义与章节批次/列表页一致; 关闭 zz-b 遗留"不传=0 瞬时解除节流"缺口)
     const bookRes = await this.gateFetch(taskId, bookUrl, { ...buildFetch(rule, fetchOverride, taskId) }, { minGapMs: nextInterval() })
-    // 纯JSON API站适配: fetcher 的"极短内容判拦"是 HTML 挑战壳启发式, 会把百来字节的
-    // 书籍API JSON(bqg713 /api/book ≈150字符)误判为 blocked —— 响应体是合法JSON时
-    // 必然是API数据而非挑战页(挑战页永远是HTML), JSON有效即放行
     const bookBlocked = bookRes.blocked && parseJsonBody(bookRes.html) === undefined
-    // 被拦(验证码/挑战壳)的 HTML 解析出来全是垃圾, 直接跳过本书(计入错误, 下次重试), 避免入库脏书
     if (bookBlocked) {
       stats.errors++
       await this.log(taskId, 'error', `书籍页疑似被拦截(验证码/JS挑战), 跳过本书: ${bookUrl}`)
@@ -783,17 +869,13 @@ export class TaskRunner {
     }
     await this.log(taskId, 'info', `书籍页: ${bookUrl} (引擎:${bookRes.engine}, ${bookRes.html.length}字节)`)
     const parsed = parseBook(bookRes.html, bookUrl, rule.book)
-    // 数据清洗范围: 所有采集获取到的数据 —— rule.clean.adPatterns 透传至全部文本字段
-    // (书名/作者/分类/简介/章节标题/最新章节), 与章节正文(cleanContentHtml)同口径, 不止
-    // 正文走广告正则。listFields(列表页预提字段)同样透传, detail 端点空数据兜底链零回归
     const adPats = rule.clean?.adPatterns
-    // ll-c2: 字段兑底链 detail解析 → 列表页字段(detail端点空数据时不丢书名) → URL片段 → 未知
     const bookName = cleanTextField(parsed.name, 120, adPats) || cleanTextField(listFields?.name, 120, adPats)
       || new URL(bookUrl).pathname.slice(1, 30) || '未知书名'
     const intro = cleanIntro(parsed.intro, 2000, adPats) || cleanIntro(listFields?.intro || '', 2000, adPats)
     const author = cleanTextField(parsed.author, 60, adPats) || cleanTextField(listFields?.author, 60, adPats) || '佚名'
 
-    // 书级过滤(对标关关 FilterNovel + FilterFinish): 命中即跳过整本书(不计错误, 计 skipped)
+    // 书级过滤(对标关关 FilterNovel + FilterFinish)
     const filterNames: string[] = (rule.clean as any)?.filterNovelNames || []
     if (filterNames.length > 0 && filterNames.some((f) => f && bookName.includes(f))) {
       await this.log(taskId, 'info', `书级过滤(FilterNovel): 《${bookName}》命中过滤词, 跳过`)
@@ -820,15 +902,11 @@ export class TaskRunner {
     }
     let categoryId: string | null = null
     if (categoryName) {
-      const cat = await db.category.upsert({
-        where: { name: categoryName },
-        create: { name: categoryName },
-        update: {},
-      })
+      const cat = await db.category.upsert({ where: { name: categoryName }, create: { name: categoryName }, update: {} })
       categoryId = cat.id
     }
 
-    // 智能完结(先存unknown, 目录采完后最终判定)
+    // 智能完结初判
     let detectedStatus: 'completed' | 'ongoing' | 'unknown' = 'unknown'
     if (taskCfg.smartComplete) {
       const det = smartCompleteDetect({ statusField: parsed.status, intro, bookName, latestChapterTitle: parsed.latestChapter })
@@ -836,28 +914,15 @@ export class TaskRunner {
       await this.log(taskId, 'info', `智能完结初判: ${det.status}(${det.reason})`)
     }
 
-    // ---------- 2. 建库/更新书籍 (先入库, 封面后台下载) ----------
-    // 61: 封面下载改为 fire-and-forget —— 原实现 await 封面下载完成后才建库/进 TOC/采章节,
-    // 封面 CDN 慢(1-3s/本)时多本任务的关键路径被串行阻塞; 封面非关键数据(书名/目录/正文
-    // 不依赖它), 改为先入库(cover 留空/清空), 后台异步下载完成后回填 book.cover。
-    // ab-b 注(设计如此, 保留): 封面 fetchBinary 直连外部 CDN(封面常不在目标站域), 不经
-    // gateFetch 同站闸门、不传 minGapMs; 透传 proxyUrl 与采集主链路出口 IP 一致(反 IP 关联指纹)
+    // ---------- 2. 建库/更新书籍(封面 fire-and-forget) ----------
     const existing = await db.book.findFirst({ where: { OR: [{ sourceUrl: bookUrl }, { name: bookName, author }] } })
     let bookId: string
     const bookData = {
-      name: bookName,
-      author,
-      categoryId,
-      intro,
-      status: detectedStatus,
-      sourceUrl: bookUrl,
-      sourceRuleId: taskCfg.ruleId,
-      storageMode: taskCfg.storageMode,
-      collectedAt: new Date(),
+      name: bookName, author, categoryId, intro, status: detectedStatus,
+      sourceUrl: bookUrl, sourceRuleId: taskCfg.ruleId, storageMode: taskCfg.storageMode, collectedAt: new Date(),
     }
     if (existing) {
       if (taskCfg.recrawlMode === 'full') {
-        // 完全覆盖: 删除旧章节(及txt文件), 重置封面(后台下载完成后回填新封面)
         await db.chapter.deleteMany({ where: { bookId: existing.id } })
         if (existing.storageMode === 'txt') await deleteBookTxt(existing.id)
         await db.book.update({ where: { id: existing.id }, data: { ...bookData, cover: '', wordCount: 0, latestChapter: '' } })
@@ -867,15 +932,8 @@ export class TaskRunner {
         if (detectedStatus !== 'unknown') {
           upd.status = detectedStatus
         } else {
-          // zz-d 修复(完结状态静默回退): bookData 展开已携带 status: detectedStatus
-          // ('unknown'), 原条件只在"检测成功"时覆写, 检测无结论时 unknown 照样落库 ——
-          // 增量刷新把既有 completed/ongoing 书籍状态重置为 unknown(smartComplete 关闭时
-          // 每次增量必现; 开启时初判+终判均无结论的书同样中招)。无结论时不写 status 字段,
-          // 保留库中原值(完全覆盖路径不动: 全量重建本就重置一切, 且目录采完后终判仍可回填)
           delete upd.status
         }
-        // 61: 封面 fire-and-forget —— 增量路径不在此处写 cover 字段(保留库中原值),
-        // 后台下载成功后单独 update cover; 下载失败时保留原封面(优于原实现下载失败清空)
         await db.book.update({ where: { id: existing.id }, data: upd })
       }
       stats.booksUpdated++
@@ -888,31 +946,17 @@ export class TaskRunner {
       await this.log(taskId, 'success', `新建书籍: 《${bookName}》`)
     }
 
-    // 61: 封面后台下载(fire-and-forget) —— 不阻塞 TOC/章节采集关键路径。
-    // 下载 + 转 webp + 回填 book.cover 全部异步; 失败静默(cover 非关键, 下载失败保留原封面/空封面)。
-    // 不经 gateFetch(封面 CDN 非目标站域), 透传 proxyUrl 与采集主链路出口 IP 一致
     if (parsed.cover) {
       this.downloadCoverInBackground(taskId, bookId, parsed.cover, rule, fetchOverride, stats, rt, myEpoch).catch(() => {})
     }
 
-    // ---------- 4. 目录页(预留分页 + 乱序重排 + 去重) ----------
+    // ---------- 3. 目录页(预留分页 + 乱序重排 + 去重) ----------
     await waitIfPaused()
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
     const fetchCfgBase = buildFetch(rule, fetchOverride, taskId)
-    // ff-b②: Referer 链伪造(规则 fetch.refererChain=true 时生效) —— 目录/章节请求携带
-    // 书籍页 URL 作 Referer(真实"上一级页面"同链路语义, 很多站校验 Referer 同域/同链路);
-    // 未启用时不注入字段, 行为与原先完全一致(零回归)
     const fetchCfg: Partial<FetchConfig> = fetchCfgBase.refererChain
       ? { ...fetchCfgBase, refererUrl: bookUrl }
       : fetchCfgBase
-
-    // 翻页请求过闸注入(bb-d): parseToc/parseContent 内部翻页"下一页"抓取原直连 fetchPage
-    // (aa-f 已知边界), 现经 FetchConfig.pageFetch 回调接入同款 acquire/release 闸门语义,
-    // 与章节抓取/多任务并行同 host 共享同一账本; rules/test 测试路由不注入保持直连语义。
-    // ll-c: Referer 链翻页 —— parser 翻页第2页起回传上一页 URL, 启用 refererChain 时
-    // Referer 从"恒书籍页"升级为"翻页链逐页回溯"(真实浏览器翻页导航语义, 第1页仍书籍页);
-    // 未启用链时 prevUrl 被忽略(fetchCfg 无 refererUrl), 行为零变化
-    // ab-b: 翻页请求同为采集目标站请求, 同款传当次随机 interval 作 minGapMs(逐次取值)
     const pageFetchGated = (u: string, prevUrl?: string) =>
       this.gateFetch(
         taskId, u,
@@ -922,31 +966,20 @@ export class TaskRunner {
     const tocFetchCfg: Partial<FetchConfig> = { ...fetchCfg, pageFetch: pageFetchGated }
     const contentFetchCfg: Partial<FetchConfig> = { ...fetchCfg, pageFetch: pageFetchGated }
 
-    /** 解析目录页HTML: tocLink规则 → 书籍页本身 → 目录链接自动嗅探兜底
-     *  37-A: 返回结构增 tocUrl —— 章节请求的 Referer 应是【目录页 URL】(真实浏览器从
-     *  目录页点击章节链接, Referer=目录页), 不是书籍页 URL; tocLink 规则下目录页 URL !=
-     *  bookUrl 时尤其明显(refererChain=true 时章节 Referer 修前固定 bookUrl 是指纹矛盾) */
     const extractToc = async (html: string, baseUrl: string): Promise<{ items: TocItem[]; pages: number; tocUrl: string }> => {
-      // 1) 规则显式配置了 tocLink: 从书籍页提取目录页地址
       if (rule.toc.tocLink?.expression) {
         try {
-          // const 模板 tocLink 需要 {q.*}/{字段} 占位符取值表(如 bqg713: /api/booklist?id={q.id})
           const { extractField, urlVars } = await import('./parser')
           const ch = await import('cheerio')
           const $ = ch.load(html)
           const link = extractField(html, $, null, null, rule.toc.tocLink, { vars: urlVars(baseUrl) })
           const abs = absolutize(link, baseUrl)
           if (abs && /^https?:\/\//.test(abs) && abs !== baseUrl) {
-            // 瞬态韧性: 目录页抓取失败(限流/瞬时 403)退避后重试一次
             let page: Awaited<ReturnType<typeof fetchPage>>
             try {
-              page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() }) // ab-b
+              page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() })
             } catch (firstErr) {
-              // P1 反反爬(26-C #4): 固定 800ms 无抖动 → 多任务并发同时重试形成 thundering
-              // herd。源站 429 时 800ms 远短于 Retry-After, 重试必再 429。改 800-1200ms
-              // 随机抖动, 错开并发任务的重试节奏, 同站 head-of-line 阻塞缓解。
               await new Promise((r) => setTimeout(r, 800 + Math.random() * 400))
-              // 二次仍失败则向上抛, 走书籍页回退; ab-b: 重试同样逐次取随机 interval 作 minGapMs
               page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() })
             }
             await this.log(taskId, 'info', `目录页(tocLink): ${abs} (${page.html.length}字节)`)
@@ -957,12 +990,10 @@ export class TaskRunner {
           await this.log(taskId, 'warn', `tocLink 解析失败: ${e?.message?.slice(0, 80)}`)
         }
       }
-      // 2) 书籍页即目录页
       const r2 = await parseToc(baseUrl, html, rule.toc, tocFetchCfg, async (page, found) => {
         if (page % 5 === 0) await this.log(taskId, 'info', `目录解析中… 第${page}页 已发现${found}章`)
       })
       if (r2.items.length) return { items: r2.items, pages: r2.pages, tocUrl: baseUrl }
-      // 3) 兜底: 自动嗅探"目录"链接
       try {
         const ch = await import('cheerio')
         const $ = ch.load(html)
@@ -976,7 +1007,7 @@ export class TaskRunner {
         })
         const abs = absolutize(guess, baseUrl)
         if (abs && /^https?:\/\//.test(abs) && abs !== baseUrl) {
-          const page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() }) // ab-b
+          const page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() })
           await this.log(taskId, 'info', `目录链接自动嗅探: ${abs}`)
           const r3 = await parseToc(abs, page.html, rule.toc, tocFetchCfg)
           return { items: r3.items, pages: r3.pages, tocUrl: abs }
@@ -991,24 +1022,17 @@ export class TaskRunner {
     let tocItems = reorderToc(tocRes.items)
     await this.log(taskId, 'success', `目录解析完成: ${tocItems.length} 章(含翻页${tocRes.pages}页, 乱序重排+去重后)`)
 
-    // 检查点: extractToc 内含多次 fetchPage(tocLink/翻页, 可达数十秒), 暂停/停止/新轮启动要及时生效
     await waitIfPaused()
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
 
-    // 反反爬增强: HTTP 引擎拿到的书籍页对 AJAX 目录站(ixdzs/101kks 系)只含部分章节甚至为空,
-    // 且页面本身不触发拦截特征 → auto 链路不会自动切浏览器; browser 引擎规则也可能因瞬时
-    // 限流拿到"渲染成功但 AJAX 目录未注入"的页面。目录为空/异常少时强制重取书籍页再走一遍
-    // tocLink→本页→嗅探 流程(只重试一次, 防慢站拖垮任务)
     const httpTocCount = tocItems.length
     if (httpTocCount < 5 && (await checkBrowser())) {
       await this.log(taskId, 'warn', `目录仅${httpTocCount}章(疑似AJAX异步加载/瞬时拦截), 浏览器渲染重取书籍页…`)
       try {
-        // ab-b: 浏览器重取书籍页同款传当次随机 interval 作 minGapMs(语义同书籍页首取)
         const bPage = await this.gateFetch(taskId, bookUrl, { ...fetchCfg, engine: 'browser', waitMs: Math.max(fetchCfg.waitMs || 0, 2500) }, { minGapMs: nextInterval() })
         const bToc = await extractToc(bPage.html, bookUrl)
         if (bToc.items.length > httpTocCount) {
           tocItems = reorderToc(bToc.items)
-          // 37-A: 浏览器重取采纳后同步更新 tocUrl(章节 Referer 跟随采纳的目录页 URL)
           tocRes.tocUrl = bToc.tocUrl
           await this.log(taskId, 'success', `浏览器渲染目录解析完成: ${tocItems.length} 章(此前仅${httpTocCount}章)`)
         }
@@ -1016,16 +1040,9 @@ export class TaskRunner {
         await this.log(taskId, 'warn', `浏览器目录重取失败: ${e?.message?.slice(0, 100)}`)
       }
     }
-    // 检查点: 浏览器重取同为长操作(渲染+稳定采样可达 40s+), 采纳结果/入库前再查一次
     await waitIfPaused()
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
 
-    // 37-A: Referer 链修正(refererChain=true 时章节请求的 Referer 应是【目录页 URL】, 不是书籍页):
-    // 真实浏览器从目录页点击章节链接, Referer=目录页 URL; 修前固定 bookUrl 是指纹矛盾(tocLink
-    // 规则下 tocUrl != bookUrl 时尤其明显)。tocUrl=bookUrl 时(书籍页即目录页)零变化。
-    // 仅在 fetchCfg.refererChain 启用且 tocUrl 与 bookUrl 不同时更新; fetchCfg 在上方为
-    // { ...fetchCfgBase, refererUrl: bookUrl }(新对象), 直接 mutate 字段不影响 fetchCfgBase。
-    // 此更新发生在所有 TOC 抓取之后(包括浏览器重取), 仅影响章节抓取与章节翻页的 Referer
     if (fetchCfgBase.refererChain && tocRes.tocUrl && tocRes.tocUrl !== bookUrl) {
       fetchCfg.refererUrl = tocRes.tocUrl
     }
@@ -1035,7 +1052,6 @@ export class TaskRunner {
       return 'empty-toc'
     }
 
-    // 最终完结判定(目录末章)
     if (taskCfg.smartComplete && detectedStatus === 'unknown') {
       const det = smartCompleteDetect({ lastChapterTitle: tocItems[tocItems.length - 1]?.title, latestChapterTitle: parsed.latestChapter, bookName })
       if (det.status !== 'unknown') {
@@ -1045,89 +1061,60 @@ export class TaskRunner {
       }
     }
 
-    // ---------- 5. 章节入库(增量/全量) + 正文多线程采集 ----------
+    // ---------- 4. 章节入库(idx 重排 A/B/C/D + 增量优先非 ok 章) ----------
     const isFull = taskCfg.recrawlMode === 'full'
-    // P1 bug(26-C #14): 加 take: 5000 钳制 —— 原无 take 限制, 2 万章书 = 2 万行进内存,
-    // 多任务并行采大书时尖峰。5000 覆盖绝大多数书的章节量(<5000 章), 超大书需后续
-    // 改流式分块(本场景需全部进 moves/tailMoves 计算, 难分块, take 帽 + 监控更现实)。
-    // select 不含 content 字段, 单行开销小, 5000 行内存峰值可控(~1MB)。
+    // existChapters 完整快照: idx 重排(A/B/C/D)依赖完整 existChapters, take 截断会导致
+    // creates 的 idx 与未取回的存量行冲突(@@unique([bookId, idx]) P2002)。原 take:5000 在
+    // 单本串行下多数书够用, 但两阶段并行后遇到大书(7000+章)即暴露。改 take:100000 覆盖
+    // 绝大多数书(select 不含 content, 10万行 ~20MB, 单次可接受); 超大书仍需流式分块(后续优化).
     const existChapters = await db.chapter.findMany({
       where: { bookId },
       select: { id: true, url: true, title: true, fetched: true, idx: true, volume: true, contentStatus: true, sourceRuleId: true },
-      take: 5000,
+      take: 100000,
     })
-    // 57-A: 显式标注 Map 值类型 —— 原 `new Map(arr.map(c => [k, c]))` 推断为 Map<string, {}>,
-    // 后续 .get() 返回 {} | undefined, 访问 .idx/.id/.volume 报 TS2339(6 处预存错误)
     const existUrlMap = new Map<string, typeof existChapters[number]>(existChapters.filter((c) => c.url).map((c) => [c.url, c] as const))
     const existTitleMap = new Map<string, typeof existChapters[number]>(existChapters.map((c) => [c.title, c] as const))
 
-    // 修复(高危): 章节表有 @@unique([bookId, idx]) —— 源站中途插入新章时, 新章最终 idx 会与
-    // 尚未移位的旧章冲突, 原 create 直接抛错导致整本书采集失败。改为三阶段重排:
-    //   A) 冲突旧章挪到唯一负数临时位(不可能与正数目标位冲突)
-    //   B) 被挤掉的陈旧章(已不在当前目录中)挪到尾部大序号位
-    //   C) 新章按最终 idx 建行(此时正数位已无冲突)
-    //   D) 旧章回填最终 idx(目标位一一对应, 无其他占用者)
     const queue: { chId?: string; title: string; url: string; volume: string; idx: number }[] = []
     const creates: { title: string; url: string; volume: string; idx: number }[] = []
-    const createUrls = new Set<string>() // 59-A: creates URL 去重(SQLite 不支持 createMany skipDuplicates)
+    const createUrls = new Set<string>()
     const moves: { id: string; to: number }[] = []
     const volumeBackfill: { id: string; volume: string }[] = []
-    // 章节标题过滤(对标关关 FilterChapter): 命中即整章丢弃(不采/不入库)
     const filterTitles: string[] = (rule.clean as any)?.filterChapterTitles || []
-    // 每书最大章节数(对标关关 FindMaxChapterNum): 超出截断不采
     const maxChapters: number = (rule.clean as any)?.maxChapters || 0
     let filteredChapters = 0
     for (let i = 0; i < tocItems.length; i++) {
-      // maxChapters 截断(超出部分不采, 保留前 N 章)
       if (maxChapters > 0 && i >= maxChapters) break
       const item = tocItems[i]
       const title = cleanChapterTitle(item.title, bookName, adPats)
       const url = item.url
-      // FilterChapter: 标题命中过滤词 → 整章跳过(与 adPatterns 清洗标题不同, 这里直接丢弃)
       if (filterTitles.length > 0 && title) {
         const hit = filterTitles.some((f) => f && title.includes(f))
         if (hit) { filteredChapters++; continue }
       }
-      // kk-a: 分卷名随章落库 —— 同样走 cleanTextField + 规则 adPatterns(数据清洗范围:
-      // 所有采集获取到的数据, 分卷名亦为采集字段, 可能夹带站点尾巴/广告词)
       const volume = cleanTextField(item.volume, 120, adPats)
       const old = url ? existUrlMap.get(url) : existTitleMap.get(title)
       if (isFull || !old) {
-        // 全量: 全部重建 / 增量: 只采不存在的
         const q = { title, url, volume, idx: i + 1 }
         queue.push(q)
-        // 59-A: URL 去重(防 tocItems 自身含重复 URL 时 createMany 触发后续 findMany idMap
-        // 取回重复行只填首条 → 队列内同 URL 不同 idx 的后一条 update 走错 chId; SQLite 不支持
-        // createMany skipDuplicates, 此处显式去重兜底, 同 url 仅入首条)
         if (url && !createUrls.has(url)) {
           creates.push(q)
           createUrls.add(url)
         }
       } else if (old.idx !== i + 1) {
-        // 已存在但序号变了: 记录重排计划(阶段A/D 执行)
         moves.push({ id: old.id, to: i + 1 })
-        // kk-a: 重排回填时顺带补分卷名(规则新增 volume 提取后, 旧章 volume 为空)
         if (volume && !old.volume) volumeBackfill.push({ id: old.id, volume })
       } else if (volume && !old.volume) {
-        // kk-a: 位置不变的已存在章, 同样补空缺分卷名
         volumeBackfill.push({ id: old.id, volume })
       }
     }
     // 阶段A: 冲突旧章 → 负数临时位
-    // tt-c 修复: 原固定分配 -(mi+1)(-1,-2,...) 假设负数位全部空闲 —— 但若上一轮重排中途被杀
-    // (进程重启/部署), 阶段A→D 之间的临时负位会残留(P2002 撞车 → catch 吞掉 → 该章未挪动,
-    // 后续阶段C建行/阶段D回填连锁失败 + 残留章永久卡负位)。改为动态基线: 临时位全部压到
-    // 当前全书最小 idx 之下(含残留负位), 与任何存量行(含崩溃残留)严格无交。
     const minExistIdx = existChapters.reduce((mn, c) => Math.min(mn, c.idx), 0)
     const tempBase = minExistIdx - moves.length - 1
     for (let mi = 0; mi < moves.length; mi++) {
       await db.chapter.update({ where: { id: moves[mi].id }, data: { idx: tempBase + mi } }).catch(() => {})
     }
-    // 阶段B: 与新行 idx 冲突、但已不在当前目录中的陈旧章 → 挪到尾部(保留可读顺序, 不参与正文采集)
-    // 修复(x-a高危): 目标位保留集只含 creates 不含 moves —— 陈旧章(已从目录消失)恰好占住
-    // 某个重排目标位时, 阶段D回填撞 @@unique([bookId,idx]) 且被 catch 吞掉, 该章永久卡在
-    // -1 负数临时位(目录头挂负序号/章节丢失); 补 for(m of moves) newTargetIdx.add(m.to)
-    // 让阶段B把占位陈旧章挪尾腾位
+    // 阶段B: 陈旧章挪尾
     const movedIds = new Set(moves.map((m) => m.id))
     const newTargetIdx = new Set(creates.map((c) => c.idx))
     for (const m of moves) newTargetIdx.add(m.to)
@@ -1135,67 +1122,43 @@ export class TaskRunner {
     let tailIdx = Math.max(tocItems.length, existChapters.reduce((mx, c) => Math.max(mx, c.idx), 0), 0)
     for (const c of existChapters) {
       if (movedIds.has(c.id)) continue
-      // tt-c 增强: 负 idx 残留章(历史重排中途被杀遗留)也是非法位(章序必须 ≥1), 一并治愈摎尾,
-      // 防止永久卡在负数位(前台排序置顶/导出错位)
       if (newTargetIdx.has(c.idx) || c.idx < 0) {
         tailIdx += 1
         tailMoves.set(c.id, tailIdx)
         await db.chapter.update({ where: { id: c.id }, data: { idx: tailIdx } }).catch(() => {})
       }
     }
-    // 阶段C: 新章批量建行(57-A 效率优化) —— 原 for 循环逐章 create, 800 章书 = 800 次
-    // DB roundtrip(SQLite 单写串行下显著拖慢启动阶段)。改为 createMany 一次性插入 +
-    // findMany 按 url 取回 ID 填充 idMap(createMany 不返回 ID, url 有 @@index([bookId, url])
-    // 查回高效)。
-    // 59-A 修复(TS2322 + SQLite 语义): Prisma 的 SQLite createMany 类型不含 skipDuplicates
-    // 字段(显式标 never), 且 SQLite 运行时也不支持 skipDuplicates。阶段A/B 已保证新章 idx
-    // 与现存行无交(临时负位 + 挪尾); 此处 createUrls 去重再兜一层防 tocItems 自身 URL 重复
-    // (URL 仅为 @@index 非 @@unique, 重复 URL 不会撞约束但 idMap 只取回首条致后续 update 走错)。
-    // 批量失败(真 DB 故障/约束撞车)降级回原逐章 create 兜底, 行为与原实现完全一致。
+    // 阶段C: 新章批量建行
     const idMap = new Map<string, string>()
     if (creates.length > 0) {
       try {
         await db.chapter.createMany({
-          data: creates.map((q) => ({
-            bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume,
-            storage: taskCfg.storageMode, fetched: false,
-          })),
+          data: creates.map((q) => ({ bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume, storage: taskCfg.storageMode, fetched: false })),
         })
         stats.chaptersCreated += creates.length
-        // 按 url 取回全部新章 ID, 填充 idMap
         const urls = creates.map((q) => q.url).filter(Boolean)
         if (urls.length > 0) {
-          const created = await db.chapter.findMany({
-            where: { bookId, url: { in: urls } },
-            select: { id: true, url: true },
-          })
-          for (const c of created) {
-            if (c.url) idMap.set(c.url, c.id)
-          }
+          const created = await db.chapter.findMany({ where: { bookId, url: { in: urls } }, select: { id: true, url: true } })
+          for (const c of created) { if (c.url) idMap.set(c.url, c.id) }
         }
       } catch (e: any) {
-        // 降级: 逐章 create 兜底(真 DB 故障/Prisma 版本不兼容 createMany 等边缘场景)
         await this.log(taskId, 'warn', `批量建章失败, 降级逐章创建: ${e?.message?.slice(0, 80)}`)
         for (const q of creates) {
           try {
-            const created = await db.chapter.create({
-              data: { bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume, storage: taskCfg.storageMode, fetched: false },
-            })
+            const created = await db.chapter.create({ data: { bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume, storage: taskCfg.storageMode, fetched: false } })
             idMap.set(q.url, created.id)
             stats.chaptersCreated++
           } catch (e2: any) {
+            // P2002(unique 冲突): 章节已存在(take 截断边界/并发竞态), 静默跳过不计 error;
+            // 已存在的章节会在下方"增量优先非 ok 章回 queue"路径按 url/existTitleMap 匹配处理
+            if (e2?.code === 'P2002') continue
             stats.errors++
             await this.log(taskId, 'error', `章节记录创建失败 ${q.title}: ${e2?.message?.slice(0, 80)}`)
           }
         }
       }
     }
-    // 已存在但未fetched的旧章节也进队列(挪过尾部位的用新序号, 保证txt文件名与DB一致)
-    // jj-d: 被"重排"(阶段A/D)的未采章回填后 DB idx=mv.to, 队列仍用快照旧 idx → txt 模式
-    // 文件名按旧 idx 落盘(如 00004_xxx.txt)与 DB 最终 idx(5)永久错位; 尾挪章本就取
-    // tailMoves, 重排章同样取最终位
-    // 内容完整性校验(checktxt): fetched=true 但 contentStatus != ok 的章也进队列重采
-    // (empty/truncated/failed 三类, 对标关关 checktxt + 重修机制)
+    // 增量优先: 非 ok 章回 queue 重采(对标关关 checktxt)
     if (!isFull) {
       const moveFinalIdx = new Map(moves.map((m) => [m.id, m.to]))
       const unfetched = existChapters.filter((c) => !c.fetched || (c.contentStatus && c.contentStatus !== 'ok'))
@@ -1206,173 +1169,282 @@ export class TaskRunner {
         }
       }
     }
-    // 阶段D: 旧章回填最终 idx(序号映射一一对应, 目标位已无其他占用者, 可安全回填)
+    // 阶段D: 旧章回填最终 idx
     for (const mv of moves) {
       await db.chapter.update({ where: { id: mv.id }, data: { idx: mv.to } }).catch(() => {})
     }
-    // kk-a: 分卷名回填(只补空缺, 不覆盖已有值; 批量逐条, 失败不影响采集)
     for (const vb of volumeBackfill) {
       await db.chapter.update({ where: { id: vb.id }, data: { volume: vb.volume } }).catch(() => {})
     }
-
-    // bd: 章节队列按 idx 升序排序 —— 原队列构造顺序是 [creates(新章按 idx 1..N) → unfetched
-    // 既有章(按 existChapters.findMany 行序, 无 orderBy)]。增量模式下若既有章散落分布(如 idx
-    // 5/23/47 三章未采, 同时新章 idx 100/101), 原队列顺序为 [100, 101, 5, 23, 47] —— 章节按
-    // 乱序请求, 三处代价:
-    //   ① 源站侧: 真实读者从目录页逐章点开是严格升序(idx 1,2,3...), 同 host 连续请求邻章
-    //      命中源站缓存(nginx proxy_cache / CDN edge cache)概率高; 乱序请求每章都打到上游
-    //      origin, 源站负载与被识别为爬虫的概率都更高
-    //   ② 任务日志: "批次 #3 完成 idx 100/101/5/23/47"读起来混乱, 管理员排查"卡在第几章"困难
-    //   ③ 进度展示: contentDone 计数正确但实际章节顺序与目录顺序错位, 视觉上像"跳着采"
-    // 排序后 [5, 23, 47, 100, 101] —— 严格升序, 与目录页点击顺序一致, 上述三处代价消除。
-    // 安全性: queue 条目的 idx 字段已是【最终 idx】(creates 是 i+1, 既有章是 tailMoves/
-    // moveFinalIdx/c.idx 三段兜底后的最终位), 排序不破坏任何 idx 语义; batch splice 仍按
-    // batchSize 切片, 只是切片内/切片间顺序变升序; 同 idx 唯一(@@unique([bookId, idx]))无并列。
+    // 队列按 idx 升序(源站缓存命中 + 日志可读)
     queue.sort((a, b) => a.idx - b.idx)
 
-    progress.phase = 'content'
-    progress.tocTotal = tocItems.length
-    progress.contentDone = 0
-    progress.contentTotal = queue.length
-    progress.currentBook = bookName
-    progress.phaseNote = `正文采集: ${bookName} (${queue.length}章待采)`
-    await this.saveProgress(taskId, progress, stats)
-    await this.log(taskId, 'info', `正文队列: ${queue.length}/${tocItems.length} 章需要采集 (${isFull ? '完全覆盖' : '增量更新'})`)
-
-    // ---------- 内容完整性校验(checktxt)前置定义 ----------
-    // ok=合格; empty=正文为空; truncated=字数低于阈值(疑似截断); failed=命中错误特征
-    // 定义在内容采集循环之前(const 不提升), 供采集循环 + 写回阶段共用
     const errPattern = (rule.content as any)?.errPattern || ''
-    const computeContentStatus = (cleaned: string, plainLen: number): { status: string; length: number } => {
-      const length = cleaned.replace(/<[^>]+>/g, '').replace(/&[a-z]+;/gi, '').replace(/\s+/g, '').length
-      if (!cleaned || length === 0) return { status: 'empty', length }
-      if (errPattern) {
-        try {
-          const re = new RegExp(errPattern, 'i')
-          if (re.test(cleaned)) return { status: 'failed', length }
-        } catch { /* 无效正则跳过 */ }
+
+    const manifest: BookManifest = {
+      bookId, bookName, bookUrl, tocItems, queue,
+      fetchCfg, contentFetchCfg, errPattern,
+      rule, taskCfg, listFields, adPats, detectedStatus,
+      contentHashCounts: new Map(), dupRing: [],
+      placeholderSkipped: 0, filteredChapters,
+      remaining: queue.length, chaptersDone: 0, finalized: false,
+    }
+    await this.log(taskId, 'success', `《${bookName}》元信息+目录就绪: ${tocItems.length}章目录, ${queue.length}章待采正文 (${isFull ? '完全覆盖' : '增量更新'})`)
+    return manifest
+  }
+
+  // ================== Phase B: 单章正文采集 ==================
+  /**
+   * Phase B worker —— 从全局 pool 取单个章节任务, 抓正文+清洗+去重+push 到 shared pending buffer.
+   * 无状态(per-book 去重状态在 manifest, 全局 pending/熔断在 shared), 跨书并行安全.
+   * 返回 ChapterTaskResult 供 runContentPool 统计/熔断/per-book remaining 跟踪.
+   */
+  private async crawlChapterTask(
+    taskId: string,
+    manifest: BookManifest,
+    q: { chId?: string; title: string; url: string; volume: string; idx: number },
+    interval: number,
+    shared: SharedContentState,
+    rt: TaskRuntime,
+    myEpoch: number,
+    stats: TaskStats,
+  ): Promise<ChapterTaskResult> {
+    const { fetchCfg, contentFetchCfg, rule, bookId, taskCfg, errPattern, adPats } = manifest
+    void adPats
+    try {
+      if (!q.url) {
+        stats.errors++
+        await this.log(taskId, 'warn', `章节无有效链接, 跳过: ${q.title.slice(0, 60)}`)
+        return 'no-url'
       }
-      // 截断阈值: 规则 clean.minChapterTextLength 或默认 0(不检测)
-      const minLen = (rule.clean as any)?.minChapterTextLength || 0
-      if (minLen > 0 && plainLen < minLen) return { status: 'truncated', length }
-      return { status: 'ok', length }
+
+      let pageRes: FetchResult
+      try {
+        pageRes = await this.gateFetch(taskId, q.url, fetchCfg, { minGapMs: interval })
+        if (pageRes.blocked && parseJsonBody(pageRes.html) === undefined) {
+          throw new Error('章节页疑似被拦截(验证码/JS挑战)')
+        }
+      } catch (firstErr: any) {
+        if (firstErr?.name === 'AbortError' || firstErr?.code === 'ABORT_ERR') throw firstErr
+        if (firstErr?.name === 'HostGateTimeout') throw firstErr
+        const firstStatus = firstErr?.status || 0
+        const firstMsg = String(firstErr?.message || '')
+        const isChallenge =
+          firstStatus === 403 || firstStatus === 412 || firstStatus === 503
+          || /拦截|挑战|blocked|challenge/i.test(firstMsg)
+        const isTransient =
+          firstErr?.isFetchTimeout
+          || firstStatus === 429
+          || firstStatus === 500 || firstStatus === 502 || firstStatus === 504
+        if (!isChallenge || isTransient) {
+          throw firstErr
+        }
+        try {
+          pageRes = await this.gateFetch(
+            taskId, q.url,
+            { ...fetchCfg, engine: 'browser', waitMs: Math.max(fetchCfg.waitMs || 0, 2500) },
+            { minGapMs: interval },
+          )
+          if (pageRes.blocked) {
+            throw new Error('章节页浏览器渲染后仍疑似被拦截(验证码/JS挑战)')
+          }
+        } catch (secondErr: any) {
+          if (secondErr?.name === 'AbortError' || secondErr?.code === 'ABORT_ERR') throw secondErr
+          if (secondErr?.name === 'HostGateTimeout') throw secondErr
+          throw firstErr
+        }
+      }
+      const parsedC = await parseContent(q.url, pageRes.html, rule.content, contentFetchCfg)
+      let cleaned = cleanContentHtml(parsedC.content, rule.clean)
+      // 正文图片本地化(对标关关 PubContentImages + DownImage)
+      if ((rule.clean as any)?.downloadContentImages && /<img\b/i.test(cleaned)) {
+        const imgSrcs = [...cleaned.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)].map((m) => m[1])
+        let rewritten = 0
+        for (const src of imgSrcs.slice(0, 20)) {
+          const abs = absolutize(src, q.url)
+          if (!/^https?:\/\//i.test(abs)) continue
+          try {
+            const ires = await fetchBinary(abs, contentFetchCfg)
+            if (!ires?.buf) continue
+            const savedName = await saveContentImage(ires.buf, abs)
+            if (savedName) {
+              cleaned = cleaned.split(src).join(`/api/public/cover?file=${encodeURIComponent(savedName)}`)
+              rewritten++
+            }
+          } catch { /* 单图失败不断章 */ }
+        }
+        if (rewritten > 0) stats.imagesSaved = (stats.imagesSaved || 0) + rewritten
+      }
+      // 单遍剥壳
+      const isPlainText = rule.clean?.plainText === true
+      let plainLen: number
+      let plainForTxt: string
+      if (isPlainText) {
+        plainLen = cleaned.length
+        plainForTxt = /\n{3,}/.test(cleaned) ? cleaned.replace(/\n{3,}/g, '\n\n') : cleaned
+      } else {
+        const stripped = cleaned.replace(/<[^>]+>/g, '')
+        plainLen = stripped.length
+        plainForTxt = /\n{3,}/.test(stripped) ? stripped.replace(/\n{3,}/g, '\n\n') : stripped
+      }
+      const chId0 = q.chId
+      let rel: string | null = null
+      // 内容哈希去重 + 近重复检测(per-book manifest)
+      const CONTENT_HASH_DEDUP_THRESHOLD = 3
+      const CONTENT_HASH_MIN_LEN = 200
+      if (cleaned.length >= CONTENT_HASH_MIN_LEN) {
+        const hash = fnv1aHash32(cleaned)
+        const count = (manifest.contentHashCounts.get(hash) || 0) + 1
+        manifest.contentHashCounts.set(hash, count)
+        if (count >= CONTENT_HASH_DEDUP_THRESHOLD) {
+          manifest.placeholderSkipped++
+          if (manifest.placeholderSkipped === 1 || manifest.placeholderSkipped % 10 === 0) {
+            await this.log(taskId, 'warn', `bc: 疑似占位正文跳过 (内容哈希 ${hash} 在本书已出现 ${count} 次): ${q.title.slice(0, 60)}; 章节保持未采集, 下次增量重试`)
+          }
+          return 'placeholder'
+        }
+        const DUP_SIM_THRESHOLD: number = (rule.clean as any)?.duplicateSimilarity || 0
+        if (DUP_SIM_THRESHOLD > 0) {
+          const sh = shingles(cleaned)
+          let nearDup = false
+          for (const prev of manifest.dupRing) {
+            if (jaccard(sh, prev) >= DUP_SIM_THRESHOLD) { nearDup = true; break }
+          }
+          if (nearDup) {
+            manifest.placeholderSkipped++
+            if (manifest.placeholderSkipped === 1 || manifest.placeholderSkipped % 10 === 0) {
+              await this.log(taskId, 'warn', `bc: 疑似近重复占位跳过 (相似度≥${DUP_SIM_THRESHOLD}): ${q.title.slice(0, 60)}; 章节保持未采集`)
+            }
+            return 'placeholder'
+          }
+          manifest.dupRing.push(sh)
+          if (manifest.dupRing.length > 20) manifest.dupRing.shift()
+        }
+      }
+      // txt 落盘
+      if (taskCfg.storageMode === 'txt') {
+        rel = await saveChapterTxt(bookId, q.idx, q.title, plainForTxt)
+      }
+      const storage = taskCfg.storageMode === 'txt' ? 'txt' : 'db'
+      // 内容完整性校验(checktxt): empty → failed(errPattern) → truncated(minLen) → ok
+      const length = cleaned.replace(/<[^>]+>/g, '').replace(/&[a-z]+;/gi, '').replace(/\s+/g, '').length
+      let cStatus = 'ok'
+      const cLen = length
+      if (!cleaned || length === 0) {
+        cStatus = 'empty'
+      } else {
+        if (errPattern) {
+          try { if (new RegExp(errPattern, 'i').test(cleaned)) cStatus = 'failed' } catch { /* 无效正则 */ }
+        }
+        if (cStatus === 'ok') {
+          const minLen = (rule.clean as any)?.minChapterTextLength || 0
+          if (minLen > 0 && plainLen < minLen) cStatus = 'truncated'
+        }
+      }
+      const sourceRuleId = taskCfg.id || ''
+      if (chId0) {
+        shared.pendingUpdates.push({ bookId, chId: chId0, q, rel, cleaned, plainLen, storage, contentStatus: cStatus, contentLength: cLen, sourceRuleId })
+      } else {
+        shared.pendingCreates.push({ bookId, q, rel, cleaned, plainLen, storage, contentStatus: cStatus, contentLength: cLen, sourceRuleId })
+      }
+      return 'ok'
+    } catch (e: any) {
+      if (e?.isFetchTimeout) {
+        stats.errors++
+        shared.consecutiveErrs++
+        shared.speedupLevel = 0
+        shared.successSinceLastSpeedup = 0
+        await this.log(taskId, 'error', `章节失败(源站超时) ${q.title.slice(0, 60)}: ${q.url.slice(0, 120)}`)
+        return 'timeout'
+      }
+      if (e?.name === 'AbortError' || e?.code === 'ABORT_ERR') {
+        return 'abort'
+      }
+      if (e?.name === 'HostGateTimeout') {
+        await this.log(taskId, 'warn', `章节 ${q.title.slice(0, 60)} 同站并发闸门等待超时(host:${hostGateKeyOf(q.url) || '未知'}), 章节保持未采集; 稍后增量重试可恢复`)
+        return 'hostgate'
+      }
+      stats.errors++
+      shared.consecutiveErrs++
+      shared.speedupLevel = 0
+      shared.successSinceLastSpeedup = 0
+      await this.log(taskId, 'error', `章节失败 ${q.title}: ${e?.message?.slice(0, 100)}`)
+      return 'error'
+    }
+  }
+
+  // ================== Phase B: 跨书正文并行池 ==================
+  /**
+   * Phase B —— 跨书合并所有 manifest 的章节队列为全局 pool, worker pool 并行抓正文.
+   * 全局 SharedContentState 聚合熔断/加速/pending buffer, per-book remaining 归零触发 finalizeBook.
+   * HostGate 按站限流天然跨书共享(同站排队/跨站并行), batchSize 公式沿用单本模型(threads×4 钳 24).
+   */
+  private async runContentPool(
+    taskId: string,
+    manifests: BookManifest[],
+    rt: TaskRuntime,
+    myEpoch: number,
+    progress: TaskProgress,
+    stats: TaskStats,
+    nextThreads: () => number,
+    nextInterval: () => number,
+  ): Promise<void> {
+    // 全局 pool: 跨书合并所有 manifest 的章节队列(书间按 manifest 顺序, 书内 idx 升序)
+    type PoolItem = { manifest: BookManifest; q: BookManifest['queue'][number] }
+    const pool: PoolItem[] = []
+    for (const m of manifests) {
+      for (const q of m.queue) pool.push({ manifest: m, q })
+    }
+    const manifestOrder = new Map(manifests.map((m, i) => [m, i]))
+    pool.sort((a, b) => {
+      const oi = manifestOrder.get(a.manifest) ?? 0
+      const oj = manifestOrder.get(b.manifest) ?? 0
+      if (oi !== oj) return oi - oj
+      return a.q.idx - b.q.idx
+    })
+
+    const shared: SharedContentState = {
+      consecutiveErrs: 0, speedupLevel: 0, successSinceLastSpeedup: 0,
+      pendingUpdates: [], pendingCreates: [],
+      done: 0, batchSeq: 0, lastLoggedThread: -1, lastLoggedInterval: -1, lastLoggedSpeedupLevel: -1,
     }
 
-    // ---------- 多线程批次采集 ----------
-    let done = 0
-    // tt-c: 任务级连续错误熔断 —— 连续真实章节失败(源站超时/抓取异常, 不含无链接/HostGate限流/停止中止)
-    // 达阈值即中止本书后续请求: 防止站点改版/被反爬拦截时引擎无休止硬敲(烧站点+烧出口IP),
-    // 同时把任务推向 error 终态(autoRefresh 任务会按计划自动重试, 站点恢复后自愈)
-    let consecutiveErrs = 0
-    // 66: 自适应加速状态 —— successSinceLastSpeedup 累计本档无错章节数, 达 SPEEDUP_SUCCESS_THRESHOLD
-    // 升一档(speedupLevel++); 任意章节失败立即 speedupLevel=0 + 计数清零(慢加急退)。
-    // 档位以 SPEEDUP_MULTIPLIERS 索引取倍率, 与 61 退避 backoffMultiplier 乘积共同决定 effective interval。
-    let successSinceLastSpeedup = 0
-    let speedupLevel = 0
-    let lastLoggedSpeedupLevel = 0
-    // 57-A: 批次计数器 —— 每 5 批打一次批次日志(原每批一条, 800 章@threads=3 = 267 条日志
-    // 在 taskLog 表里既是噪音又摊薄 5-A 的 50 条摊销 trim 检查); 线程/间隔变化时立即打一条
-    let batchSeq = 0
-    let lastLoggedThread = -1
-    let lastLoggedInterval = -1
-    // bc: 内容哈希去重 — 部分源站对未授权/不存在章节返回相同占位正文(如"本章未开放"),
-    // 同一本书多个章节返回字节级完全相同内容(实锤: 番茄/七猫部分章节 VIP 锁返回同一 HTML
-    // 壳页)。本书范围内跟踪 cleaned 内容的 FNV-1a 32 位哈希 → 出现次数 Map; 同一哈希出现
-    // ≥3 次时视为占位正文, 跳过 DB 写入(章节保持 fetched=false, 下次增量重试; 阈值 3 避免
-    // 误杀相似但合法的章节如"作者的话")。
-    // FNV-1a: 快于 crypto SHA(无同步开销/无依赖), 32 位空间对单本书(≤万章)冲突率可忽略;
-    // 仅对 cleaned 长度 ≥ 200 的内容启用(短内容 hash 碰撞概率高 + 合法短章不该被误杀)。
-    const CONTENT_HASH_DEDUP_THRESHOLD = 3
-    const CONTENT_HASH_MIN_LEN = 200
-    const contentHashCounts = new Map<string, number>()
-    // 近重复检测(对标关关 EqualsChapter): 环形缓冲近 N 章的 shingle 集, 新章与之 Jaccard 比对
-    // 精确 hash 只抓完全相同占位; 源站占位壳常有微差(空格/标点/随机后缀)需相似度判定
-    const DUP_SIM_THRESHOLD: number = (rule.clean as any)?.duplicateSimilarity || 0
-    const DUP_RING_SIZE = 20
-    const dupRing: Set<string>[] = []
-    let placeholderSkipped = 0
-    let lastPlaceholderLogAt = 0
-    /** bc: FNV-1a 32 位哈希(快, 无依赖, 单本书范围内冲突率可忽略) */
-    const fnv1aHash32 = (s: string): string => {
-      let h = 0x811c9dc5
-      for (let i = 0; i < s.length; i++) {
-        h ^= s.charCodeAt(i)
-        h = Math.imul(h, 0x01000193)
-      }
-      return (h >>> 0).toString(16)
-    }
-    // 59-A: 批量 DB 写 buffer —— 收集本批所有章节正文写入, Promise.all 结束后用 $transaction
-    // 批量 flush(单次 fsync 替代逐章 fsync, SQLite delete 模式下采集耗时大幅降低).
-    // 每批 while 循环迭代末尾清空, 生命周期严格与本批对齐.
-    const pendingUpdates: PendingWrite[] = []
-    const pendingCreates: Omit<PendingWrite, 'chId'>[] = []
-    // 66: 自适应加速归零辅助 —— 任意源站失败路径(isFetchTimeout/章节抓取异常/create 失败)
-    // 共用同一动作: speedupLevel=0 + successSinceLastSpeedup=0(慢加急退, 站点抖动一秒回基线)。
-    // AbortError/HostGateTimeout 路径不计源站失败, 不调用本函数(保持当前加速档)。
-    const resetAdaptiveSpeedup = (): void => {
-      speedupLevel = 0
-      successSinceLastSpeedup = 0
-    }
-    // ba: 写入 flush 阈值 —— happy path 累积至 ~2 批(24 章, 12/批 ×2)再 flush, 把
-    // $transaction 的 fsync 次数从"每批 1 次"降到"每 ~2 批 1 次"(800 章 67 批 → ~33 次
-    // fsync, SQLite WAL/delete journal 每次 fsync ~5-10ms, 节省 ~200-350ms 采集尾延).
-    // 章节正文 buffer 在内存(每章 ~5KB cleaned, 24 章 ~120KB 峰值可控); 失败路径立即
-    // flush(见 while 内 shouldFlush)保熔断精度, happy path 才享受累积收益.
+    progress.phase = 'content'
+    progress.tocTotal = manifests.reduce((s, m) => s + m.tocItems.length, 0)
+    progress.contentDone = 0
+    progress.contentTotal = pool.length
+    progress.phaseNote = `正文并行采集: ${manifests.length} 本书 ${pool.length} 章`
+    await this.saveProgress(taskId, progress, stats)
+    await this.log(taskId, 'info', `Phase B 正文并行: ${pool.length} 章 (${manifests.length} 本书, 跨书合并 pool)`)
+
     const WRITE_FLUSH_THRESHOLD = 24
-    // ba: 提取 flush 为闭包 —— while 内条件调用 + 循环外末次 drain 共用同一逻辑.
-    // 捕获 pendingUpdates/pendingCreates(done/consecutiveErrs/speedupLevel 等 let 变量
-    // 按引用, 闭包内 ++/=0 直接反映到外层). rawUpdate/p2025 降级/统计回填/加速累计
-    // 全部内聚于此, 与原 59-A 内联块逐行等价(零行为回归, 仅调用时机由"每批"变"阈值/失败/末批").
     const flushPending = async (): Promise<void> => {
-      if (pendingUpdates.length === 0 && pendingCreates.length === 0) return
-      // bc: 单条参数化 UPDATE SQL 构造(供阶段1 事务批量 + 降级逐条复用)。
-      // 改用 $executeRaw 替代 db.chapter.update 的原因:
-      //  ① Prisma update() 在 SQLite 下 UPDATE 后额外 SELECT 回读更新行(我们不消费返回值,
-      //     SELECT 白跑), 800 章 × ~0.1ms SELECT ≈ 80ms 纯浪费; raw SQL 跳过此回读。
-      //  ② Prisma runtime 每次update() 走模型校验 + SQL 生成 ~0.1-0.2ms, 800 章 ≈ 80-160ms;
-      //     raw SQL SQL 字符串恒定, SQLite prepared statement 缓存命中, 仅参数绑定开销。
-      //  ③ updatedAt 必须显式写入(@updatedAt 注解只在 Prisma update() 路径自动触发, raw SQL
-      //     不拦截); 缺省会让 @@index([updatedAt]) 消费的查询(如"最近更新章节")拿到旧时间戳。
-      //  ④ Prisma tagged template 自动参数化(无注入风险); null/Date/number/string 均正确绑定。
-      // P2025 等价: $executeRaw 返回受影响行数(0=行不存在, 等价 Prisma P2025)→ 降级 create。
+      if (shared.pendingUpdates.length === 0 && shared.pendingCreates.length === 0) return
       const now = new Date()
       const rawUpdate = (w: PendingWrite) => {
         const content = w.storage === 'txt' ? null : w.cleaned
         const filePath = w.storage === 'txt' ? w.rel : null
         return db.$executeRaw`UPDATE "Chapter" SET "content" = ${content}, "filePath" = ${filePath}, "storage" = ${w.storage}, "wordCount" = ${w.plainLen}, "fetched" = ${1}, "contentStatus" = ${w.contentStatus}, "contentLength" = ${w.contentLength}, "sourceRuleId" = ${w.sourceRuleId}, "updatedAt" = ${now} WHERE "id" = ${w.chId}`
       }
-
-      // 阶段1: 批量 update(happy path: 单事务单 fsync)
       const p2025Fallens: PendingWrite[] = []
-      if (pendingUpdates.length > 0) {
+      if (shared.pendingUpdates.length > 0) {
         try {
-          const results = await db.$transaction(pendingUpdates.map((w) => rawUpdate(w)))
-          // $executeRaw 返回受影响行数(number); 0 = 行不存在(P2025 等价)→ 降级 create
-          pendingUpdates.forEach((w, i) => {
+          const results = await db.$transaction(shared.pendingUpdates.map((w) => rawUpdate(w)))
+          shared.pendingUpdates.forEach((w, i) => {
             const r = results[i]
             if (typeof r !== 'number' || r === 0) p2025Fallens.push(w)
           })
         } catch {
-          // 事务失败(大概率 P2025 某章被并发删除致整体回滚) → 降级逐条 raw update
-          const results = await Promise.allSettled(pendingUpdates.map((w) => rawUpdate(w)))
-          pendingUpdates.forEach((w, i) => {
+          const results = await Promise.allSettled(shared.pendingUpdates.map((w) => rawUpdate(w)))
+          shared.pendingUpdates.forEach((w, i) => {
             const r = results[i]
-            if (r.status === 'rejected') {
-              p2025Fallens.push(w)
-            } else if (r.value === 0) {
-              p2025Fallens.push(w)
-            }
+            if (r.status === 'rejected') p2025Fallens.push(w)
+            else if (r.value === 0) p2025Fallens.push(w)
           })
         }
       }
-
-      // 阶段2: 创建新章(无 chId 的 + P2025 降级的)
-      // 效率优化: 批量 createMany 替代逐章 create(与书首建章 L1086 同模式)。SQLite 每独立
-      // write 触发 journal+fsync, 逐章 create 在 flush 积累 ~24 章时 = 24 次 fsync; createMany
-      // 单事务单 fsync。批量失败(P2025 某章 idx 冲突/真 DB 故障)降级回逐章 create 兜底,
-      // 失败章计入 createFailures 走原 zz-d 语义(error+连败+加速归零), 行为与原实现逐章一致。
       const allCreates: PendingWrite[] = [
-        ...pendingCreates.map((c) => ({ ...c, chId: '' })),
+        ...shared.pendingCreates.map((c) => ({ ...c, chId: '' })),
         ...p2025Fallens,
       ]
       let createFailures = 0
@@ -1380,86 +1452,69 @@ export class TaskRunner {
         try {
           await db.chapter.createMany({
             data: allCreates.map((w) => ({
-              bookId, idx: w.q.idx, title: w.q.title, url: w.q.url, volume: w.q.volume,
+              bookId: w.bookId, idx: w.q.idx, title: w.q.title, url: w.q.url, volume: w.q.volume,
               content: w.storage === 'txt' ? null : w.cleaned,
-              filePath: w.rel,
-              storage: w.storage,
+              filePath: w.rel, storage: w.storage,
               wordCount: w.plainLen, fetched: true,
               contentStatus: w.contentStatus, contentLength: w.contentLength, sourceRuleId: w.sourceRuleId,
             })),
           })
         } catch {
-          // 批量失败(大概率某章 idx 撞 @@unique([bookId, idx]) 或 P2025 书被删) → 降级逐章 create
           for (const w of allCreates) {
             try {
               await db.chapter.create({
                 data: {
-                  bookId, idx: w.q.idx, title: w.q.title, url: w.q.url, volume: w.q.volume,
+                  bookId: w.bookId, idx: w.q.idx, title: w.q.title, url: w.q.url, volume: w.q.volume,
                   content: w.storage === 'txt' ? null : w.cleaned,
-                  filePath: w.rel,
-                  storage: w.storage,
+                  filePath: w.rel, storage: w.storage,
                   wordCount: w.plainLen, fetched: true,
                   contentStatus: w.contentStatus, contentLength: w.contentLength, sourceRuleId: w.sourceRuleId,
                 },
               })
             } catch (e: unknown) {
-              // zz-d: create 失败(P2025 书被删/真 DB 故障)必须计 error + 连败熔断推进
               createFailures++
               stats.errors++
-              consecutiveErrs++
-              // 66: create 失败属源站故障的下游表现 → 加速档归零
-              resetAdaptiveSpeedup()
+              shared.consecutiveErrs++
+              shared.speedupLevel = 0
+              shared.successSinceLastSpeedup = 0
               const createErrMsg = e instanceof Error ? e.message : String(e)
               await this.log(taskId, 'error', `章节创建失败 ${w.q.title}: ${createErrMsg.slice(0, 100)}`)
             }
           }
         }
       }
-
-      // 阶段3: 统计回填(成功 update 数 + 成功 create 数)
-      const successCount = (pendingUpdates.length - p2025Fallens.length) + (allCreates.length - createFailures)
+      const successCount = (shared.pendingUpdates.length - p2025Fallens.length) + (allCreates.length - createFailures)
       stats.chaptersUpdated += successCount
-      done += successCount
-      progress.contentDone = done
-      // 有成功章即重置连败计数(批内任意成功 = 站点部分可用, 不应触发熔断)
-      if (successCount > 0) consecutiveErrs = 0
-      // 66: 自适应加速累计 —— 本批 successCount 个无错章节累入, 达阈值升一档。
-      if (successCount > 0 && speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
-        successSinceLastSpeedup += successCount
-        while (successSinceLastSpeedup >= SPEEDUP_SUCCESS_THRESHOLD && speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
-          successSinceLastSpeedup -= SPEEDUP_SUCCESS_THRESHOLD
-          speedupLevel++
-          await this.log(taskId, 'info', `⚡ 自适应加速: 站点稳定, 采集间隔降至 ×${SPEEDUP_MULTIPLIERS[speedupLevel]} (档位 ${speedupLevel}/${SPEEDUP_MULTIPLIERS.length - 1})`)
+      shared.done += successCount
+      progress.contentDone = shared.done
+      if (successCount > 0) shared.consecutiveErrs = 0
+      if (successCount > 0 && shared.speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
+        shared.successSinceLastSpeedup += successCount
+        while (shared.successSinceLastSpeedup >= SPEEDUP_SUCCESS_THRESHOLD && shared.speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
+          shared.successSinceLastSpeedup -= SPEEDUP_SUCCESS_THRESHOLD
+          shared.speedupLevel++
+          await this.log(taskId, 'info', `⚡ 自适应加速: 站点稳定, 采集间隔降至 ×${SPEEDUP_MULTIPLIERS[shared.speedupLevel]} (档位 ${shared.speedupLevel}/${SPEEDUP_MULTIPLIERS.length - 1})`)
         }
       }
-      // 清空 buffer(下批/末次复用)
-      pendingUpdates.length = 0
-      pendingCreates.length = 0
-      // 每批次保存进度(刷新 updatedAt, 防 recoverOnBoot 误判为僵尸)
-      // 原 done>0 门控导致 flush 前 done=0 不保存, updatedAt 停留在启动时刻, HMR 后被误回收
+      shared.pendingUpdates.length = 0
+      shared.pendingCreates.length = 0
       await this.saveProgress(taskId, progress, stats)
     }
-    while (queue.length > 0) {
+
+    while (pool.length > 0) {
       if (rt.stopped || rt.epoch !== myEpoch) break
       while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
       if (rt.stopped || rt.epoch !== myEpoch) break
 
-      // 在线调参即时生效: 每批次实时读任务行(原来用书首快照, 大部头中途调线程/间隔要等下一本书才生效)
-      // 效率优化: DB 读降频至每 3 批一次(原每批一次, 800 章@batchSize=12 ≈ 67 次 DB roundtrip
-      // 纯为在线调参; 调参是低频操作, 3 批延迟 ≈ 12-36s 可接受)。status 守卫(stopped/paused)
-      // 是 rt.stopped/rt.epoch 主控路径的备份安全网(recoverOnBoot/直改 DB 场景), 3 批延迟不影响
-      // 正常 UI 控制路径(controlInner 直接改 rt)。非读批用书首快照 nextThreads/nextInterval 兜底。
       let threads = nextThreads()
       let baseInterval = nextInterval()
-      if (batchSeq === 0 || batchSeq % 3 === 0) {
+      if (shared.batchSeq === 0 || shared.batchSeq % 3 === 0) {
         try {
           const live = await db.task.findUnique({
             where: { id: taskId },
             select: { threadMin: true, threadMax: true, intervalMin: true, intervalMax: true, status: true },
           })
           if (live) {
-            // DB 状态守卫: 外部把任务改 paused/stopped(recoverOnBoot/管理操作)时, 内存循环同步停下,
-            // 防止"内存运行中/DB已暂停"的僵尸状态各自为政
             if (live.status === 'stopped') { rt.stopped = true; rt.paused = false; break }
             if (live.status === 'paused') {
               if (!rt.paused) {
@@ -1471,359 +1526,111 @@ export class TaskRunner {
             threads = randInt(clampMin(live.threadMin, live.threadMax), live.threadMax)
             baseInterval = randInt(clampMin(live.intervalMin, live.intervalMax), live.intervalMax)
           }
-        } catch { /* 读取失败沿用书首快照 */ }
+        } catch { /* 读取失败沿用快照 */ }
       }
-      // 61: 自适应退避(反反爬) —— 连续章节失败时自动放大 minGapMs, 防止硬敲被限流/被拦
-      // 站点触发 IP 封禁。连续失败 <3 不退避(正常抖动); ≥3 开始退避, 每多 2 次翻一档,
-      // 上限 8x(1000ms→8000ms)。任意成功章在批末重置 consecutiveErrs=0(下方既有逻辑),
-      // 退避自然衰减。退避只影响 minGapMs(同 host 准入间隔)与 batchSize/hostGate 队列深度,
-      // 不改用户配置的 intervalMin/Max(在线调参语义不变, DB 值不被覆盖)。
-      const backoffMultiplier = consecutiveErrs >= 3
-        ? Math.min(8, Math.pow(2, Math.floor((consecutiveErrs - 3) / 2) + 1))
+      const backoffMultiplier = shared.consecutiveErrs >= 3
+        ? Math.min(8, Math.pow(2, Math.floor((shared.consecutiveErrs - 3) / 2) + 1))
         : 1
-      // 66: 自适应加速倍率(站点健康时主动降速) —— speedupLevel 取自 SUCCESS 链累计,
-      // 与 backoffMultiplier 乘积决定 effective interval。退避生效时(consecutiveErrs>0)
-      // speedupLevel 已被失败路径归零(下方 catch 内重置), 此处乘 1.0 不影响退避放大。
-      const speedupMultiplier = SPEEDUP_MULTIPLIERS[speedupLevel]
-      const interval = Math.max(
-        SPEEDUP_FLOOR_MS,
-        Math.round(baseInterval * backoffMultiplier * speedupMultiplier),
-      )
-      // 57-A 效率优化: 批次深度 threads×4 预取 —— gateFetch 的 acquireHostGate(limit=threads,
-      // minGapMs=interval) 是真实限速闸门, 批次内多章排队等 acquire 即可; 取 4 倍深度填满
-      // hostGate 等待队列, 杜绝"批次内 3 章跑完→Promise.all resolve→下一批 splice 重组"的
-      // 毫秒级空转。守 HOST_GATE_WAIT_TIMEOUT_MS=30s: 第 N 章排队等待 ~(N-1)*minGapMs,
-      // 12 章@1s 间隔 ≈ 11s 安全; 间隔 2s 时 4 倍=12 章 ≈ 22s 仍安全, 间隔 3s+ 时自动收回到
-      // threads(不放大)避免触 30s 超时。原行为(批次=threads)在 minGapMs 已限速前提下吞吐不变,
-      // 此优化纯粹消除批次间空闲间隙 + 减少 while 循环迭代次数(267 次→67 次)降低调度开销
-      // 硬上限 24: 低间隔(加速档 3, interval≈600ms)时 4 倍预取 = threads×4 可达 24+, 但吞吐
-      // 仍由 minGapMs 把控(1/interval), 多余深度只增队列内存与 flush 粒度无吞吐收益。钳 24
-      // 兼顾预取收益(填满 hostGate 等待队列)与内存边界(每章 ~5KB cleaned + DB pending 行)
-      const batchSize = Math.min(
-        interval >= 3000 ? threads : Math.max(threads, threads * 4),
-        24,
-      )
-      const batch = queue.splice(0, batchSize)
+      const speedupMultiplier = SPEEDUP_MULTIPLIERS[shared.speedupLevel]
+      const interval = Math.max(SPEEDUP_FLOOR_MS, Math.round(baseInterval * backoffMultiplier * speedupMultiplier))
+      const batchSize = Math.min(interval >= 3000 ? threads : Math.max(threads, threads * 4), 24)
+      const batch = pool.splice(0, batchSize)
       progress.lastThread = threads
       progress.lastInterval = interval
-      batchSeq++
-      // 57-A: 批次日志降频 —— 每 5 批或线程/间隔变化时打一条, 避免大书采集时刷屏
-      // 61: 退避生效时(backoffMultiplier>1)也立即打一条, 让用户感知自适应降速
-      // 66: 加速档位变化时(speedupLevel !== lastLoggedSpeedupLevel)也立即打一条, 让用户感知自适应加速
-      if (batchSeq === 1 || batchSeq % 5 === 0 || threads !== lastLoggedThread || interval !== lastLoggedInterval || backoffMultiplier > 1 || speedupLevel !== lastLoggedSpeedupLevel) {
-        const backoffNote = backoffMultiplier > 1 ? ` ⚠自适应退避${backoffMultiplier}x(连续${consecutiveErrs}章失败)` : ''
-        const speedupNote = speedupLevel > 0 ? ` ⚡自适应加速${speedupLevel}档(间隔×${SPEEDUP_MULTIPLIERS[speedupLevel]})` : ''
-        await this.log(taskId, 'info', `⚙ 线程批次 #${batchSeq}: ${threads} 线程 × ${batch.length} 章 (累计已采${done}/${progress.contentTotal})${backoffNote}${speedupNote}`)
-        lastLoggedThread = threads
-        lastLoggedInterval = interval
-        lastLoggedSpeedupLevel = speedupLevel
+      shared.batchSeq++
+      if (shared.batchSeq === 1 || shared.batchSeq % 5 === 0 || threads !== shared.lastLoggedThread || interval !== shared.lastLoggedInterval || backoffMultiplier > 1 || shared.speedupLevel !== shared.lastLoggedSpeedupLevel) {
+        const backoffNote = backoffMultiplier > 1 ? ` ⚠自适应退避${backoffMultiplier}x(连续${shared.consecutiveErrs}章失败)` : ''
+        const speedupNote = shared.speedupLevel > 0 ? ` ⚡自适应加速${shared.speedupLevel}档(间隔×${SPEEDUP_MULTIPLIERS[shared.speedupLevel]})` : ''
+        await this.log(taskId, 'info', `⚙ 线程批次 #${shared.batchSeq}: ${threads} 线程 × ${batch.length} 章 (累计已采${shared.done}/${progress.contentTotal})${backoffNote}${speedupNote}`)
+        shared.lastLoggedThread = threads
+        shared.lastLoggedInterval = interval
+        shared.lastLoggedSpeedupLevel = shared.speedupLevel
       }
 
-      await Promise.all(
-        batch.map(async (q) => {
-          try {
-            // 无URL章节(纯标题项/javascript:链接被 absolutize 置空): 无法抓取,
-            // 保持未采集状态即可 —— 原实现照样 fetchPage('') 每批报 "Obscura: 无效 URL" 噪音错误
-            if (!q.url) {
-              stats.errors++
-              await this.log(taskId, 'warn', `章节无有效链接, 跳过: ${q.title.slice(0, 60)}`)
-              done++
-              progress.contentDone = done
-              return
-            }
-            // ff-b② 接线补全(gg-d): 章节请求同样携带 refererUrl=bookUrl —— 原先用
-            // buildFetch(rule, fetchOverride) 原面, refererChain:true 时章节(数量最大的
-            // 请求面)Referer 回退站点 origin, "目录/章节请求全链路"存档口径只有目录生效
-            // (修前实证 verify-gg-d-referer-chain A3b); fetchCfg 未启用链时 === 原面(零回归)
-            // zz-b: 当批随机间隔既作批次间 sleepGap 又作同 host 准入最小间隔 —— 同批多章
-            // 请求同一 host 时按 minGapMs 排队节奏出门(在线调参改 intervalMin/Max 立即生效:
-            // 本批 interval 变量已被上方 live 读取覆盖), 不再背靠背轰出去
-            //
-            // P1 反反爬(26-C #3): 章节首次失败时, 单次重试用 browser 引擎绕过挑战壳拦截。
-            // HTTP/auto 引擎在 cf/JS 挑战壳下被拦, browser 渲染可绕过 —— 仅重试一次, 不
-            // 改循环结构, 不在重试中再降级(避免 thundering herd); 控制流类异常(停止/
-            // 换代 AbortError、hostGate 槽满 HostGateTimeout)非源站拦截直接外抛不重试,
-            // 重试无意义且拖累停止响应。二次仍败 → 抛首次错误走外层 catch 按原口径分类
-            // (isFetchTimeout/AbortError/HostGateTimeout/else 计 error/熔断/豁免)
-            //
-            // 效率优化(浏览器重试闸门): 原实现任意失败(除 Abort/HostGateTimeout)都触发浏览器
-            // 重试, 但瞬态错误(超时/429/5xx/网络抖动)浏览器帮不上忙, 每次白等 2-6s。800 章
-            // 5xx 风暴 = 100-300s 纯浏览器空转。改为仅对挑战信号(403/412/503 + "拦截/挑战"
-            // 消息)重试浏览器, 瞬态错误直接外抛走外层 catch 的退避/熔断路径。预估省 50-90%
-            // 浏览器重试调用, 兼顾反反爬能力(真正的挑战壳仍由浏览器突破)。
-            let pageRes: FetchResult
-            try {
-              pageRes = await this.gateFetch(taskId, q.url, fetchCfg, { minGapMs: interval })
-              // 疑似被拦不入库: 保持 fetched=false, 下次增量自动重试; 合法JSON体是API数据非挑战页, 放行
-              if (pageRes.blocked && parseJsonBody(pageRes.html) === undefined) {
-                throw new Error('章节页疑似被拦截(验证码/JS挑战)')
-              }
-            } catch (firstErr: any) {
-              if (firstErr?.name === 'AbortError' || firstErr?.code === 'ABORT_ERR') throw firstErr
-              if (firstErr?.name === 'HostGateTimeout') throw firstErr
-              // 浏览器重试闸门: 仅对挑战壳类失败重试浏览器(浏览器渲染 2-6s/次, 瞬态错误重试纯浪费)。
-              // 命中以下任一视为挑战信号 → 值得浏览器重试:
-              //   - HTTP 403/412/503(典型 WAF/CF 挑战状态码)
-              //   - 错误消息含"拦截"/"挑战"/"blocked"/"challenge"(含上方显式抛出的拦截错误 + fetcher
-              //     内部"内容疑似被拦截"break 路径 + "浏览器渲染均失败"——后者意味着 auto 链内部已
-              //     试过浏览器, 但长 waitMs 重试可能突破瞬时浏览器启动失败)
-              // 命中以下任一视为瞬态信号 → 跳过浏览器重试(浏览器帮不上忙, 只拖慢采集):
-              //   - isFetchTimeout(源站超时: 浏览器同样会超时)
-              //   - HTTP 429(限流: 浏览器同样被限, 且 hostGate 已触发 30s 冷却)
-              //   - HTTP 500/502/504(源站故障: 浏览器无能为力)
-              //   - 网络层错误(无 status, 非 timeout): 浏览器 TLS 不同偶尔能过, 但收益低且实测
-              //     多数是 DNS/连接重置 → 保守跳过, 让外层 catch 计 error 走熔断/退避
-              const firstStatus = firstErr?.status || 0
-              const firstMsg = String(firstErr?.message || '')
-              const isChallenge =
-                firstStatus === 403 || firstStatus === 412 || firstStatus === 503
-                || /拦截|挑战|blocked|challenge/i.test(firstMsg)
-              const isTransient =
-                firstErr?.isFetchTimeout
-                || firstStatus === 429
-                || firstStatus === 500 || firstStatus === 502 || firstStatus === 504
-              if (!isChallenge || isTransient) {
-                // 瞬态错误或非挑战信号: 跳过浏览器重试, 直接外抛走外层 catch 分类
-                throw firstErr
-              }
-              // 单次 browser 引擎重试: waitMs 提升到至少 2500ms 给挑战页注入充足时间
-              try {
-                pageRes = await this.gateFetch(
-                  taskId, q.url,
-                  { ...fetchCfg, engine: 'browser', waitMs: Math.max(fetchCfg.waitMs || 0, 2500) },
-                  { minGapMs: interval },
-                )
-                // 浏览器响应恒为 HTML(非 JSON API), parseJsonBody 必返回 undefined —— 跳过该
-                // 探测直接判 blocked, 省 一次 JSON.parse 开销
-                if (pageRes.blocked) {
-                  throw new Error('章节页浏览器渲染后仍疑似被拦截(验证码/JS挑战)')
-                }
-              } catch (secondErr: any) {
-                if (secondErr?.name === 'AbortError' || secondErr?.code === 'ABORT_ERR') throw secondErr
-                if (secondErr?.name === 'HostGateTimeout') throw secondErr
-                throw firstErr
-              }
-            }
-            const parsedC = await parseContent(q.url, pageRes.html, rule.content, contentFetchCfg)
-            let cleaned = cleanContentHtml(parsedC.content, rule.clean)
-            // 正文内嵌图片本地化(对标关关 PubContentImages + DownImage):
-            // downloadContentImages=true 时下载正文 <img src> 转 webp 存 covers/, 重写为站内路径
-            if ((rule.clean as any)?.downloadContentImages && /<img\b/i.test(cleaned)) {
-              const imgSrcs = [...cleaned.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)].map((m) => m[1])
-              let rewritten = 0
-              for (const src of imgSrcs.slice(0, 20)) { // 每章上限 20 图, 防图墙刷流量
-                const abs = absolutize(src, q.url)
-                if (!/^https?:\/\//i.test(abs)) continue
-                try {
-                  const ires = await fetchBinary(abs, contentFetchCfg)
-                  if (!ires?.buf) continue
-                  const savedName = await saveContentImage(ires.buf, abs)
-                  if (savedName) {
-                    cleaned = cleaned.split(src).join(`/api/public/cover?file=${encodeURIComponent(savedName)}`)
-                    rewritten++
-                  }
-                } catch { /* 单图失败不断章, 保留外链 */ }
-              }
-              if (rewritten > 0) stats.imagesSaved = (stats.imagesSaved || 0) + rewritten
-            }
-            // 63: 单遍剥壳优化 —— 原实现 HTML 模式下 cleaned.replace(/<[^>]+>/g,'') 跑两遍
-            // (一次算 plainLen, 一次给 saveChapterTxt), 800 章@~5KB cleaned ≈ 4MB 正则扫描
-            // 被白跑一遍; plainText 模式下 cleanContentHtml 出口已是纯文本无标签, 原实现仍跑
-            // 一次 <[^>]+> 正则(匹配 0 次但仍全串扫描), 同样浪费。改为单遍:
-            //  - plainText 模式: cleaned.length 即纯文本长度(零正则); txt 入库只做 \n{3,} 折叠
-            //  - HTML 模式: 单次剥壳得到 stripped, plainLen=stripped.length, txt 入库复用 stripped
-            // 行为零回归: 两模式产出与原 <[^>]+>.length + .replace(/\n{3,}/g,'\n\n') 逐字节一致
-            const isPlainText = rule.clean?.plainText === true
-            let plainLen: number
-            let plainForTxt: string
-            if (isPlainText) {
-              plainLen = cleaned.length
-              // plainText 出口段落已 \n\n 连接; 广告清洗/控制字符剥离后偶发 3+ 连续换行, 折叠到 2
-              plainForTxt = /\n{3,}/.test(cleaned) ? cleaned.replace(/\n{3,}/g, '\n\n') : cleaned
-            } else {
-              const stripped = cleaned.replace(/<[^>]+>/g, '')
-              plainLen = stripped.length
-              plainForTxt = /\n{3,}/.test(stripped) ? stripped.replace(/\n{3,}/g, '\n\n') : stripped
-            }
-            const chId0 = q.chId || idMap.get(q.url)
-            let rel: string | null = null
-            // bc: 内容哈希去重检测 —— 在 txt 落盘/DB push 之前检查, 命中即跳过本章全部写入
-            // (txt 文件也不落盘, DB 不 push, 章节保持 fetched=false)。仅在 cleaned 长度 ≥
-            // CONTENT_HASH_MIN_LEN 时启用: 短内容(如空章/极短章)hash 碰撞概率高且合法短章
-            // 不该被误杀。同一本书内同一 hash 出现 ≥3 次判定为占位正文(阈值 3: 1-2 次巧合
-            // 可能, ≥3 次几乎必然是站点占位壳)。跳过的章节计入 done(进度条前进) +
-            // placeholderSkipped(统计), 不计入 errors/不触发熔断(占位非源站故障)。
-            if (cleaned.length >= CONTENT_HASH_MIN_LEN) {
-              const hash = fnv1aHash32(cleaned)
-              const count = (contentHashCounts.get(hash) || 0) + 1
-              contentHashCounts.set(hash, count)
-              if (count >= CONTENT_HASH_DEDUP_THRESHOLD) {
-                placeholderSkipped++
-                done++
-                progress.contentDone = done
-                // 节流日志: 首次跳过 + 此后每 10 次打一条, 避免刷屏
-                if (placeholderSkipped === 1 || placeholderSkipped - lastPlaceholderLogAt >= 10) {
-                  await this.log(taskId, 'warn', `bc: 疑似占位正文跳过 (内容哈希 ${hash} 在本书已出现 ${count} 次): ${q.title.slice(0, 60)}; 章节保持未采集, 下次增量重试`)
-                  lastPlaceholderLogAt = placeholderSkipped
-                }
-                return
-              }
-              // 近重复检测(对标关关 EqualsChapter): 与环形缓冲近 N 章 Jaccard 比对
-              // 精确 hash 漏网的微差占位壳(空格/标点/随机后缀)在此拦截
-              if (DUP_SIM_THRESHOLD > 0) {
-                const sh = shingles(cleaned)
-                let nearDup = false
-                for (const prev of dupRing) {
-                  if (jaccard(sh, prev) >= DUP_SIM_THRESHOLD) { nearDup = true; break }
-                }
-                if (nearDup) {
-                  placeholderSkipped++
-                  done++
-                  progress.contentDone = done
-                  if (placeholderSkipped === 1 || placeholderSkipped - lastPlaceholderLogAt >= 10) {
-                    await this.log(taskId, 'warn', `bc: 疑似近重复占位跳过 (相似度≥${DUP_SIM_THRESHOLD}): ${q.title.slice(0, 60)}; 章节保持未采集`)
-                    lastPlaceholderLogAt = placeholderSkipped
-                  }
-                  return
-                }
-                // 入环(保持最近 N 章)
-                dupRing.push(sh)
-                if (dupRing.length > DUP_RING_SIZE) dupRing.shift()
-              }
-            }
-            // 59-A: 批量 DB 写优化 —— 正文内容不再逐章 update, 而是收集到 pendingWrites
-            // 在 Promise.all 结束后用 $transaction 批量 flush(SQLite delete 模式下每独立
-            // write 都触发 journal+fsync, 800 章=800 次 fsync; 事务批量化降至每批 1 次 fsync).
-            // txt 模式文件写盘(saveChapterTxt)仍即时执行(I/O 并行, 不走 DB 事务).
-            // oo-① P2025 兜底语义保留: 批量事务因某章被并发删除而整体回滚时, 降级到逐条
-            // update + create 兜底, 与原实现逐章 .catch(()=>false)+create 行为完全一致.
-            if (taskCfg.storageMode === 'txt') {
-              rel = await saveChapterTxt(bookId, q.idx, q.title, plainForTxt)
-            }
-            const storage = taskCfg.storageMode === 'txt' ? 'txt' : 'db'
-            // 内容完整性校验(checktxt): 判定 ok/empty/truncated/failed + 实际长度
-            const { status: cStatus, length: cLen } = computeContentStatus(cleaned, plainLen)
-            if (chId0) {
-              pendingUpdates.push({ chId: chId0, q, rel, cleaned, plainLen, storage, contentStatus: cStatus, contentLength: cLen, sourceRuleId: taskCfg.id || '' })
-            } else {
-              pendingCreates.push({ q, rel, cleaned, plainLen, storage, contentStatus: cStatus, contentLength: cLen, sourceRuleId: taskCfg.id || '' })
-            }
-          } catch (e: any) {
-            if (e?.isFetchTimeout) {
-              // ee-d: 源站超时不再被 x-a 停止豁免分支静默吞掉(修前: 零日志/不计 errors/
-              // 慢站对 hostGate 不可见) —— 计失败+可见日志(与列表页/浏览器链 TimeoutError 口径一致),
-              // 章节保持 fetched=false, 增量重试照常优先; hostGate 连败已由 gateFetch 统一喂
-              stats.errors++
-              consecutiveErrs++
-              // 66: 源站超时是站点承压信号 → 自适应加速立即归零(慢加急退)
-              resetAdaptiveSpeedup()
-              await this.log(taskId, 'error', `章节失败(源站超时) ${q.title.slice(0, 60)}: ${q.url.slice(0, 120)}`)
-            } else if (e?.name === 'AbortError' || e?.code === 'ABORT_ERR') {
-              // 修复(x-a): 停止/换代造成的中止不计章节失败(防停止时批量刷错误+errors虚高)
-              // 章节保持 fetched=false, 下次增量照常优先重采
-              // 66: 中止是控制信号非源站故障, 不归零加速档(下次同等健康度可继续加速)
-            } else if (e?.name === 'HostGateTimeout') {
-              // bb-d: 同站并发闸门槽满等待超时 — hostGate 限流保护(引擎侧)而非源站故障,
-              // 不计 errors/不计源站连续失败; 章节保持 fetched=false, 稍后增量重试可恢复
-              // 66: hostGate 槽满是引擎侧限流非源站故障, 不归零加速档
-              await this.log(taskId, 'warn', `章节 ${q.title.slice(0, 60)} 同站并发闸门等待超时(host:${hostGateKeyOf(q.url) || '未知'}, 该站并发已达上限), 章节保持未采集; 稍后增量重试可恢复`)
-            } else {
-              stats.errors++
-              consecutiveErrs++
-              // 66: 章节抓取异常(挑战壳/网络层错误等) → 自适应加速立即归零
-              resetAdaptiveSpeedup()
-              await this.log(taskId, 'error', `章节失败 ${q.title}: ${e?.message?.slice(0, 100)}`)
-            }
-          }
+      const results = await Promise.all(
+        batch.map(async (item) => {
+          const { manifest, q } = item
+          const r = await this.crawlChapterTask(taskId, manifest, q, interval, shared, rt, myEpoch, stats)
+          return { manifest, q, r }
         })
       )
 
-      // ba: 累积写入 flush —— 59-A 原每批必 flush; 现改为 happy path 累积至
-      // WRITE_FLUSH_THRESHOLD(~2 批)或末批(queue 空)再 flush, 把 fsync 次数砍半.
-      // 关键: consecutiveErrs>0 时立即 flush —— 连败计数仅在 flush 时按 successCount
-      // 重置(line 1250), 推迟 flush 会令失败批次间的成功无法及时清零, 误触
-      // CIRCUIT_ERROR_LIMIT(20). 故"任何失败 → 当批即 flush"保熔断精度, happy path
-      // 才享受累积收益. flushPending 内部已 guard 空 buffer, 此处条件可直接调用.
-      const pendingCount = pendingUpdates.length + pendingCreates.length
-      if (pendingCount > 0 && (pendingCount >= WRITE_FLUSH_THRESHOLD || consecutiveErrs > 0 || queue.length === 0)) {
+      // per-book remaining 跟踪(串行在主循环, 避免并发竞态)
+      for (const { manifest, r } of results) {
+        manifest.remaining--
+        if (r === 'ok') manifest.chaptersDone++
+      }
+      // 触发已归零的书 finalize(串行)
+      for (const m of manifests) {
+        if (!m.finalized && m.remaining <= 0) {
+          m.finalized = true
+          await this.finalizeBook(taskId, m, rt, myEpoch, progress, stats)
+        }
+      }
+
+      const pendingCount = shared.pendingUpdates.length + shared.pendingCreates.length
+      if (pendingCount > 0 && (pendingCount >= WRITE_FLUSH_THRESHOLD || shared.consecutiveErrs > 0 || pool.length === 0)) {
         await flushPending()
       }
-      // tt-c: 连续错误熔断检查(每批次末) —— 达阈值即刻中止, 不再继续敲站点
-      if (consecutiveErrs >= CIRCUIT_ERROR_LIMIT) {
-        await this.log(taskId, 'error', `🔴 熔断中止: 连续 ${consecutiveErrs} 章采集失败(上游站点异常/被反爬拦截), 停止继续请求以保护站点与出口 IP; autoRefresh 任务将按计划自动重试`)
+      if (shared.consecutiveErrs >= CIRCUIT_ERROR_LIMIT) {
+        await this.log(taskId, 'error', `🔴 熔断中止: 连续 ${shared.consecutiveErrs} 章采集失败(上游站点异常/被反爬拦截), 停止继续请求以保护站点与出口 IP; autoRefresh 任务将按计划自动重试`)
         await this.saveProgress(taskId, progress, stats)
-        const cbErr = new Error(`连续 ${consecutiveErrs} 章采集失败, 触发连续错误熔断(阈值 ${CIRCUIT_ERROR_LIMIT})`)
+        const cbErr = new Error(`连续 ${shared.consecutiveErrs} 章采集失败, 触发连续错误熔断(阈值 ${CIRCUIT_ERROR_LIMIT})`)
         ;(cbErr as any).isCircuitBreak = true
         throw cbErr
       }
-      // 57-A: 移除批次间 sleepGap(interval) —— gateFetch 的 acquireHostGate 已通过
-      // minGapMs=interval 限速(同 host 相邻准入最小间隔), 批次间再 sleepGap 等于双重
-      // 节流, 800 章@1000ms 间隔实测耗时翻倍(批次背靠背衔接后吞吐贴近 1/minGapMs 理论上限)。
-      // 节奏完全由 minGapMs 把控(用户配 intervalMin/Max 即限速语义, 不变); 暂停/停止/换代
-      // 检查点仍在 while 循环头部每批复查(批次深度 threads×4, 单批耗时 ≤12s 可接受)。
-      // 注: 列表页/书籍页之间的 sleepGap 保留 —— 那些是单次请求间的礼貌间隔, 无 gateFetch 限速。
     }
-    // ba: 循环外末次 flush —— while 内 happy path 累积未达阈值/无失败的 pending 在此 drain.
-    // 必须在 agg 聚合(line 1486, 按 fetched=true 统 wordCount)之前 flush, 否则刚抓到的章节
-    // fetched 仍为 false 不进统计; break(停止/漂移)路径同样执行: 把已抓正文落库, 下次增量
-    // 不重采. flushPending guard 空 buffer, 无 pending 时零开销(单次 length 判断).
+    // 末次 flush drain
     await flushPending()
-    // 收尾保存: 原先仅靠 done===contentTotal 触发, contentTotal 因队列追加/失败章偏低时进度会停在旧值
-    // jj-d: epoch 漂移(被新一轮 start 取代)时跳过 —— 进度权归新循环, 旧循环的过期对象不得回滚其刚写进度
+    // 剩余未 finalize 的书(停止/漂移/break 路径, 部分 remaining>0)
+    for (const m of manifests) {
+      if (!m.finalized) {
+        m.finalized = true
+        await this.finalizeBook(taskId, m, rt, myEpoch, progress, stats)
+      }
+    }
     if (rt.epoch === myEpoch) await this.saveProgress(taskId, progress, stats)
+  }
 
-    // 更新书籍统计(停止/漂移同样执行: wordCount/latestChapter 反映已采实况, 对恢复采集有益)
-    const agg = await db.chapter.aggregate({ where: { bookId, fetched: true }, _sum: { wordCount: true }, _count: true })
-    // 数据清洗范围: 最新章节字段同样走 cleanChapterTitle + 规则 adPatterns(与章节表
-    // Chapter.title 入库同口径), 不再裸存 tocItems 原始标题(可能残留站点尾巴/广告词)。
-    // cleanChapterTitle 对空标题返回"未命名章节", 此处还原为空串保持 latestChapter 语义
+  // ================== Phase B: 单本书收尾 ==================
+  /**
+   * per-book completion —— Phase B 中某书所有章节处理完后触发:
+   * wordCount/latestChapter 回写 + WAL checkpoint + 完成日志 + 下拉词 + autoTranslate + booksDone++.
+   * 停止/漂移路径同样调用(回写已采实况), 但完成日志/suggest/autoTranslate/booksDone++ 短路(归新循环).
+   */
+  private async finalizeBook(
+    taskId: string,
+    manifest: BookManifest,
+    rt: TaskRuntime,
+    myEpoch: number,
+    progress: TaskProgress,
+    stats: TaskStats,
+  ): Promise<void> {
+    const { bookId, bookName, tocItems, adPats, taskCfg } = manifest
+    // 聚合 wordCount(已采章节)
+    const agg = await db.chapter.aggregate({ where: { bookId, fetched: true }, _sum: { wordCount: true }, _count: true }).catch(() => ({ _sum: { wordCount: 0 }, _count: 0 }))
     const lastTocTitle = tocItems[tocItems.length - 1]?.title
     const lastChapterCleaned = lastTocTitle ? cleanChapterTitle(lastTocTitle, bookName, adPats) : ''
-    const latestChapter = lastChapterCleaned && lastChapterCleaned !== '未命名章节'
-      ? lastChapterCleaned.slice(0, 100)
-      : ''
+    const latestChapter = lastChapterCleaned && lastChapterCleaned !== '未命名章节' ? lastChapterCleaned.slice(0, 100) : ''
     await db.book.update({
       where: { id: bookId },
-      data: {
-        wordCount: agg._sum.wordCount || 0,
-        latestChapter,
-      },
+      data: { wordCount: (agg as any)._sum.wordCount || 0, latestChapter },
     }).catch(() => {})
-
-    // bd: SQLite WAL checkpoint(PASSIVE) per-book —— 长跑采集下 chapter 表海量写入使 WAL 文件
-    // 持续增长(无显式 checkpoint 时由 SQLite 自治在 1000 页阈值后触发, 但 PASSIVE 模式下可能
-    // 因忙 reader 跳过实际合并, WAL 文件可膨胀到数百 MB). 大 WAL 三处代价:
-    //   ① 每次写事务 commit 时 fsync WAL 末尾页面耗时随 WAL 大小线性增长(实测 100MB WAL 比
-    //      1MB WAL commit 慢 3-5x)
-    //   ② 进程崩溃/异常退出后下次启动 SQLite 自动 checkpoint 整个 WAL, 启动延迟与 WAL 大小成正比
-    //   ③ WAL 文件占据额外磁盘空间(prisma SQLite 默认 journal_mode=WAL, 与 .db 同目录的 .db-wal)
-    // 每本书写完后(此时本 batch 已无在途写)主动 PASSIVE checkpoint: 把 WAL 中已完成事务合并
-    // 回主 db 文件, WAL 截短到活跃段。PASSIVE 不会阻塞 reader/不等待 busy 退出, 失败静默(无
-    // 副作用, 下本结尾再试)。$executeRaw 返回 0(PRAGMA 不影响行)忽略返回值。同样适用停止/
-    // 漂移路径: 这些路径仍写了 chapter 行, checkpoint 收益相同。
+    // WAL checkpoint per-book
     await db.$executeRaw`PRAGMA wal_checkpoint(PASSIVE)`.catch(() => {})
 
-    // jj-d: 停止/漂移后短路 —— "完成"日志/下拉词网络抓取/booksDone 计数属"本轮推进"语义:
-    // 修前停止一册未采完的书仍会(1)误记"《书》完成"(2)发下拉词引擎网络请求(最长8s, 拖住
-    // 停止收尾)(3)booksDone 虚增(书未采完)(4)旧进度回写; 漂移时同理且全部归新循环所有
-    if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
-    // bc: 完成日志附占位跳过计数(若 >0), 便于管理员判断"实际入库章节数 < 目录章节数"的根因
-    const phNote = placeholderSkipped > 0 ? ` (占位跳过${placeholderSkipped}章, 下次增量重试)` : ''
-    const filterNote = filteredChapters > 0 ? ` (标题过滤${filteredChapters}章)` : ''
-    // 增量断点: 更新 lastChapterIdx(最后采集章 idx), 下轮从此之后优先采
-    // 内容完整性: 统计非 ok 章数, 附日志便于管理员判断质量
+    if (rt.stopped || rt.epoch !== myEpoch) return
+    const phNote = manifest.placeholderSkipped > 0 ? ` (占位跳过${manifest.placeholderSkipped}章, 下次增量重试)` : ''
+    const filterNote = manifest.filteredChapters > 0 ? ` (标题过滤${manifest.filteredChapters}章)` : ''
     const nonOkCount = await db.chapter.count({ where: { bookId, contentStatus: { not: 'ok' } } }).catch(() => 0)
-    const qualityNote = nonOkCount > 0 ? ` | 内容质量: ${done - nonOkCount}/${done} ok (${nonOkCount}章待重采)` : ''
+    const qualityNote = nonOkCount > 0 ? ` | 内容质量: ${manifest.chaptersDone - nonOkCount}/${manifest.chaptersDone} ok (${nonOkCount}章待重采)` : ''
     await db.book.update({ where: { id: bookId }, data: { lastChapterIdx: tocItems.length } }).catch(() => {})
-    await this.log(taskId, 'success', `《${bookName}》完成: ${done}章正文已采集 (共${tocItems.length}章)${phNote}${filterNote}${qualityNote}`)
+    await this.log(taskId, 'success', `《${bookName}》完成: ${manifest.chaptersDone}章正文已采集 (共${tocItems.length}章)${phNote}${filterNote}${qualityNote}`)
 
-    // ---------- 6. 搜索引擎下拉关键词 ----------
-    // ab-b 注(设计如此): 下拉词走外部搜索引擎(suggest.ts 直连), 不经 gateFetch、不传 minGapMs
-    // P1 反反爬(26-C #9): 透传规则 fetchConfig.proxyUrl 给 fetchSuggestKeywords —— 5 个
-    // 搜索引擎请求经代理出口 IP, 避免单 IP 高频被搜索引擎限速封禁
+    // 下拉词(对标关关搜索引擎关键词扩展)
     if (taskCfg.autoSuggest && bookName) {
       try {
-        const sug = await fetchSuggestKeywords(bookName, 12, fetchCfg.proxyUrl)
+        const sug = await fetchSuggestKeywords(bookName, 12, manifest.fetchCfg.proxyUrl)
         const words = mergeSuggestWords(bookName, sug, 25)
         let added = 0
         for (const w of words) {
@@ -1840,17 +1647,13 @@ export class TaskRunner {
         await this.log(taskId, 'warn', `下拉关键词失败: ${e?.message?.slice(0, 80)}`)
       }
     }
-
-    // ---------- 7. 后台自动翻译(采集收尾 fire-and-forget) ----------
-    // 翻译服务可用时(ENABLE_TRANSLATE=1 且 translate-service 已启动), 自动把本书入翻译队列。
-    // 队列内部逐本串行翻译(CPU MT 单核跑), 不阻塞采集循环; 断点续译: 已译章节自动跳过。
-    // 翻译服务不可用时静默跳过(零开销, 不报错); 繁体即时转换不受影响(OpenCC 进程内)。
+    // autoTranslate fire-and-forget
     void autoTranslateBook(bookId, bookName)
 
     progress.booksDone++
     await this.saveProgress(taskId, progress, stats)
-    return 'ok'
   }
+
 
   private async saveProgress(taskId: string, progress: TaskProgress, stats: TaskStats) {
     // P2025 噪音修复(dd-b, bb-g 存档竞态): 任务被删除后 stop 收尾的 saveProgress 对已删行
@@ -1928,6 +1731,15 @@ function randInt(min: number, max: number): number {
   min = Math.max(1, min || 1)
   max = Math.max(min, max || min)
   return Math.floor(Math.random() * (max - min + 1)) + min
+}
+/** bc: FNV-1a 32 位哈希(快, 无依赖, 单本书范围内冲突率可忽略) —— 提为模块函数供 crawlChapterTask 复用 */
+function fnv1aHash32(s: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return (h >>> 0).toString(16)
 }
 function clampMin(a: number, b: number): number {
   return Math.min(a || 1, b || 1)
