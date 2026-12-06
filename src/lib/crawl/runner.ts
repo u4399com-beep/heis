@@ -1133,7 +1133,9 @@ export class TaskRunner {
     if (creates.length > 0) {
       try {
         await db.chapter.createMany({
-          data: creates.map((q) => ({ bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume, storage: taskCfg.storageMode, fetched: false })),
+          // contentStatus='empty'(fetched=false 时内容为空, 非默认 'ok'): scanBookCompleteness
+          // 查 contentStatus != 'ok' 能正确识别未采章节; 否则默认 'ok' 会漏查(仅靠 fetched=false 兜底)
+          data: creates.map((q) => ({ bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume, storage: taskCfg.storageMode, fetched: false, contentStatus: 'empty' })),
         })
         stats.chaptersCreated += creates.length
         const urls = creates.map((q) => q.url).filter(Boolean)
@@ -1145,7 +1147,7 @@ export class TaskRunner {
         await this.log(taskId, 'warn', `批量建章失败, 降级逐章创建: ${e?.message?.slice(0, 80)}`)
         for (const q of creates) {
           try {
-            const created = await db.chapter.create({ data: { bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume, storage: taskCfg.storageMode, fetched: false } })
+            const created = await db.chapter.create({ data: { bookId, idx: q.idx, title: q.title, url: q.url, volume: q.volume, storage: taskCfg.storageMode, fetched: false, contentStatus: 'empty' } })
             idMap.set(q.url, created.id)
             stats.chaptersCreated++
           } catch (e2: any) {
@@ -1178,6 +1180,13 @@ export class TaskRunner {
     }
     // 队列按 idx 升序(源站缓存命中 + 日志可读)
     queue.sort((a, b) => a.idx - b.idx)
+    // 回填新章 chId: createMany 建行后 idMap 有 url->id, 但 queue 里新章的 chId 仍为 undefined;
+    // crawlChapterTask 用 q.chId 决定走 update(有 chId) 还是 create(无 chId) 路径 —— 不回填会导致
+    // 新章走 create 路径, createMany 因 idx 已存在 P2002 跳过, content 永远写不进去(fetched=false 永驻).
+    // 原 crawlOneBook 用 idMap.get(q.url) 兜底, 重构后 idMap 不跨方法, 此处回填到 queue.
+    for (const q of queue) {
+      if (!q.chId && q.url) q.chId = idMap.get(q.url)
+    }
 
     const errPattern = (rule.content as any)?.errPattern || ''
 
