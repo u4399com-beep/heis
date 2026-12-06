@@ -131,7 +131,7 @@ interface SharedContentState {
   lastLoggedSpeedupLevel: number
 }
 
-/** 单章采集结果 —— crawlChapterTask 返回, 供 runContentPool 统计/熔断/per-book remaining 跟踪 */
+/** 单章采集结果 —— crawlChapterTask 返回, 供 crawlBookContent 统计/熔断/per-book 跟踪 */
 type ChapterTaskResult = 'ok' | 'placeholder' | 'no-url' | 'timeout' | 'abort' | 'hostgate' | 'error'
 
 /** tt-c: 任务级连续错误熔断阈值 —— 连续 N 个真实章节失败(超时/抓取异常)即中止本书并上抛,
@@ -628,7 +628,7 @@ export class TaskRunner {
         // 重读最新配置(在线调参: Phase B 用最新 thread/interval)
         cfg = await this.loadConfig(taskId)
         if (cfg) {
-          await this.runContentPool(taskId, manifests, rt, myEpoch, progress, stats, cfg.threads, cfg.interval)
+          await this.runBooksParallel(taskId, manifests, rt, myEpoch, progress, stats, cfg.threads, cfg.interval)
         }
       }
 
@@ -1197,7 +1197,7 @@ export class TaskRunner {
   /**
    * Phase B worker —— 从全局 pool 取单个章节任务, 抓正文+清洗+去重+push 到 shared pending buffer.
    * 无状态(per-book 去重状态在 manifest, 全局 pending/熔断在 shared), 跨书并行安全.
-   * 返回 ChapterTaskResult 供 runContentPool 统计/熔断/per-book remaining 跟踪.
+   * 返回 ChapterTaskResult 供 crawlBookContent 统计/熔断/per-book 跟踪.
    */
   private async crawlChapterTask(
     taskId: string,
@@ -1373,15 +1373,16 @@ export class TaskRunner {
     }
   }
 
-  // ================== Phase B: 跨书正文并行池 ==================
+  // ================== Phase B: 单本书正文采集(按单本方式) ==================
   /**
-   * Phase B —— 跨书合并所有 manifest 的章节队列为全局 pool, worker pool 并行抓正文.
-   * 全局 SharedContentState 聚合熔断/加速/pending buffer, per-book remaining 归零触发 finalizeBook.
-   * HostGate 按站限流天然跨书共享(同站排队/跨站并行), batchSize 公式沿用单本模型(threads×4 钳 24).
+   * 单本书正文批次循环 —— per-book SharedContentState(熔断/加速/pending buffer 独立),
+   * 从 manifest.queue splice 批次, Promise.all(crawlChapterTask), flushPending.
+   * 不调 finalizeBook(由 scanBookCompleteness 在补采完成后调用).
+   * 单本模式专注一本书; 范围模式每本书独立走此流程(多本并行由 runBooksParallel 编排).
    */
-  private async runContentPool(
+  private async crawlBookContent(
     taskId: string,
-    manifests: BookManifest[],
+    manifest: BookManifest,
     rt: TaskRuntime,
     myEpoch: number,
     progress: TaskProgress,
@@ -1389,33 +1390,14 @@ export class TaskRunner {
     nextThreads: () => number,
     nextInterval: () => number,
   ): Promise<void> {
-    // 全局 pool: 跨书合并所有 manifest 的章节队列(书间按 manifest 顺序, 书内 idx 升序)
-    type PoolItem = { manifest: BookManifest; q: BookManifest['queue'][number] }
-    const pool: PoolItem[] = []
-    for (const m of manifests) {
-      for (const q of m.queue) pool.push({ manifest: m, q })
-    }
-    const manifestOrder = new Map(manifests.map((m, i) => [m, i]))
-    pool.sort((a, b) => {
-      const oi = manifestOrder.get(a.manifest) ?? 0
-      const oj = manifestOrder.get(b.manifest) ?? 0
-      if (oi !== oj) return oi - oj
-      return a.q.idx - b.q.idx
-    })
-
+    if (manifest.queue.length === 0) return
+    // per-book shared state(熔断/加速/pending buffer 独立, 不跨书污染)
     const shared: SharedContentState = {
       consecutiveErrs: 0, speedupLevel: 0, successSinceLastSpeedup: 0,
       pendingUpdates: [], pendingCreates: [],
       done: 0, batchSeq: 0, lastLoggedThread: -1, lastLoggedInterval: -1, lastLoggedSpeedupLevel: -1,
     }
-
-    progress.phase = 'content'
-    progress.tocTotal = manifests.reduce((s, m) => s + m.tocItems.length, 0)
-    progress.contentDone = 0
-    progress.contentTotal = pool.length
-    progress.phaseNote = `正文并行采集: ${manifests.length} 本书 ${pool.length} 章`
-    await this.saveProgress(taskId, progress, stats)
-    await this.log(taskId, 'info', `Phase B 正文并行: ${pool.length} 章 (${manifests.length} 本书, 跨书合并 pool)`)
+    await this.log(taskId, 'info', `《${manifest.bookName}》正文采集: ${manifest.queue.length}章`)
 
     const WRITE_FLUSH_THRESHOLD = 24
     const flushPending = async (): Promise<void> => {
@@ -1472,6 +1454,7 @@ export class TaskRunner {
                 },
               })
             } catch (e: unknown) {
+              if (e instanceof Error && (e as any).code === 'P2002') continue
               createFailures++
               stats.errors++
               shared.consecutiveErrs++
@@ -1486,14 +1469,14 @@ export class TaskRunner {
       const successCount = (shared.pendingUpdates.length - p2025Fallens.length) + (allCreates.length - createFailures)
       stats.chaptersUpdated += successCount
       shared.done += successCount
-      progress.contentDone = shared.done
+      progress.contentDone = (progress.contentDone || 0) + successCount  // 全局累加(跨书并行安全: JS 单线程 await 协作式)
       if (successCount > 0) shared.consecutiveErrs = 0
       if (successCount > 0 && shared.speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
         shared.successSinceLastSpeedup += successCount
         while (shared.successSinceLastSpeedup >= SPEEDUP_SUCCESS_THRESHOLD && shared.speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
           shared.successSinceLastSpeedup -= SPEEDUP_SUCCESS_THRESHOLD
           shared.speedupLevel++
-          await this.log(taskId, 'info', `⚡ 自适应加速: 站点稳定, 采集间隔降至 ×${SPEEDUP_MULTIPLIERS[shared.speedupLevel]} (档位 ${shared.speedupLevel}/${SPEEDUP_MULTIPLIERS.length - 1})`)
+          await this.log(taskId, 'info', `⚡ 《${manifest.bookName}》自适应加速: 站点稳定, 间隔降至 ×${SPEEDUP_MULTIPLIERS[shared.speedupLevel]} (档位 ${shared.speedupLevel}/${SPEEDUP_MULTIPLIERS.length - 1})`)
         }
       }
       shared.pendingUpdates.length = 0
@@ -1501,7 +1484,7 @@ export class TaskRunner {
       await this.saveProgress(taskId, progress, stats)
     }
 
-    while (pool.length > 0) {
+    while (manifest.queue.length > 0) {
       if (rt.stopped || rt.epoch !== myEpoch) break
       while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
       if (rt.stopped || rt.epoch !== myEpoch) break
@@ -1534,63 +1517,136 @@ export class TaskRunner {
       const speedupMultiplier = SPEEDUP_MULTIPLIERS[shared.speedupLevel]
       const interval = Math.max(SPEEDUP_FLOOR_MS, Math.round(baseInterval * backoffMultiplier * speedupMultiplier))
       const batchSize = Math.min(interval >= 3000 ? threads : Math.max(threads, threads * 4), 24)
-      const batch = pool.splice(0, batchSize)
+      const batch = manifest.queue.splice(0, batchSize)
       progress.lastThread = threads
       progress.lastInterval = interval
       shared.batchSeq++
       if (shared.batchSeq === 1 || shared.batchSeq % 5 === 0 || threads !== shared.lastLoggedThread || interval !== shared.lastLoggedInterval || backoffMultiplier > 1 || shared.speedupLevel !== shared.lastLoggedSpeedupLevel) {
-        const backoffNote = backoffMultiplier > 1 ? ` ⚠自适应退避${backoffMultiplier}x(连续${shared.consecutiveErrs}章失败)` : ''
-        const speedupNote = shared.speedupLevel > 0 ? ` ⚡自适应加速${shared.speedupLevel}档(间隔×${SPEEDUP_MULTIPLIERS[shared.speedupLevel]})` : ''
-        await this.log(taskId, 'info', `⚙ 线程批次 #${shared.batchSeq}: ${threads} 线程 × ${batch.length} 章 (累计已采${shared.done}/${progress.contentTotal})${backoffNote}${speedupNote}`)
+        const backoffNote = backoffMultiplier > 1 ? ` ⚠退避${backoffMultiplier}x(连续${shared.consecutiveErrs}章失败)` : ''
+        const speedupNote = shared.speedupLevel > 0 ? ` ⚡加速${shared.speedupLevel}档(×${SPEEDUP_MULTIPLIERS[shared.speedupLevel]})` : ''
+        await this.log(taskId, 'info', `⚙ 《${manifest.bookName}》批次 #${shared.batchSeq}: ${threads}线程 × ${batch.length}章 (已采${shared.done}/剩余${manifest.queue.length})${backoffNote}${speedupNote}`)
         shared.lastLoggedThread = threads
         shared.lastLoggedInterval = interval
         shared.lastLoggedSpeedupLevel = shared.speedupLevel
       }
 
-      const results = await Promise.all(
-        batch.map(async (item) => {
-          const { manifest, q } = item
-          const r = await this.crawlChapterTask(taskId, manifest, q, interval, shared, rt, myEpoch, stats)
-          return { manifest, q, r }
+      await Promise.all(
+        batch.map(async (q) => {
+          await this.crawlChapterTask(taskId, manifest, q, interval, shared, rt, myEpoch, stats)
         })
       )
 
-      // per-book remaining 跟踪(串行在主循环, 避免并发竞态)
-      for (const { manifest, r } of results) {
-        manifest.remaining--
-        if (r === 'ok') manifest.chaptersDone++
-      }
-      // 触发已归零的书 finalize(串行)
-      for (const m of manifests) {
-        if (!m.finalized && m.remaining <= 0) {
-          m.finalized = true
-          await this.finalizeBook(taskId, m, rt, myEpoch, progress, stats)
-        }
-      }
-
       const pendingCount = shared.pendingUpdates.length + shared.pendingCreates.length
-      if (pendingCount > 0 && (pendingCount >= WRITE_FLUSH_THRESHOLD || shared.consecutiveErrs > 0 || pool.length === 0)) {
+      if (pendingCount > 0 && (pendingCount >= WRITE_FLUSH_THRESHOLD || shared.consecutiveErrs > 0 || manifest.queue.length === 0)) {
         await flushPending()
       }
       if (shared.consecutiveErrs >= CIRCUIT_ERROR_LIMIT) {
-        await this.log(taskId, 'error', `🔴 熔断中止: 连续 ${shared.consecutiveErrs} 章采集失败(上游站点异常/被反爬拦截), 停止继续请求以保护站点与出口 IP; autoRefresh 任务将按计划自动重试`)
+        await this.log(taskId, 'error', `🔴 《${manifest.bookName}》熔断中止: 连续 ${shared.consecutiveErrs} 章失败(上游异常/被反爬), 停止继续请求; autoRefresh 任务将自动重试`)
         await this.saveProgress(taskId, progress, stats)
         const cbErr = new Error(`连续 ${shared.consecutiveErrs} 章采集失败, 触发连续错误熔断(阈值 ${CIRCUIT_ERROR_LIMIT})`)
         ;(cbErr as any).isCircuitBreak = true
         throw cbErr
       }
     }
-    // 末次 flush drain
     await flushPending()
-    // 剩余未 finalize 的书(停止/漂移/break 路径, 部分 remaining>0)
-    for (const m of manifests) {
-      if (!m.finalized) {
-        m.finalized = true
-        await this.finalizeBook(taskId, m, rt, myEpoch, progress, stats)
+  }
+
+  // ================== Phase B: 单本书扫描补漏(增量直到完整) ==================
+  /**
+   * 扫描该书 contentStatus != 'ok' 或 fetched=false 的章节, 重建 queue 调 crawlBookContent 补采,
+   * 循环直到全部 ok 或达 MAX_ROUNDS(3轮). 完成后调 finalizeBook(回写 wordCount/latestChapter/WAL/suggest).
+   * 对标关关 checktxt 完整性校验 + 重修机制: 每本书采完后扫描遗漏, 增量补采直到完整.
+   */
+  private async scanBookCompleteness(
+    taskId: string,
+    manifest: BookManifest,
+    rt: TaskRuntime,
+    myEpoch: number,
+    progress: TaskProgress,
+    stats: TaskStats,
+    nextThreads: () => number,
+    nextInterval: () => number,
+  ): Promise<void> {
+    const MAX_ROUNDS = 3
+    for (let round = 1; round <= MAX_ROUNDS; round++) {
+      if (rt.stopped || rt.epoch !== myEpoch) return
+      // 查询未完整章节: fetched=false(从未采) 或 contentStatus != 'ok'(empty/truncated/failed)
+      const missing = await db.chapter.findMany({
+        where: { bookId: manifest.bookId, OR: [{ fetched: false }, { contentStatus: { not: 'ok' } }] },
+        select: { id: true, url: true, title: true, volume: true, idx: true },
+        take: 100000,
+      })
+      if (missing.length === 0) {
+        if (round > 1) await this.log(taskId, 'success', `《${manifest.bookName}》扫描补漏完成: 全部章节内容完整(ok)`)
+        break
       }
+      await this.log(taskId, round === 1 ? 'info' : 'warn',
+        `《${manifest.bookName}》扫描补漏第${round}轮: 发现 ${missing.length} 章未完整(未采/empty/truncated/failed), 增量补采`)
+      manifest.queue = missing.map((c) => ({ chId: c.id, title: c.title, url: c.url, volume: c.volume || '', idx: c.idx }))
+      manifest.remaining = manifest.queue.length
+      await this.crawlBookContent(taskId, manifest, rt, myEpoch, progress, stats, nextThreads, nextInterval)
     }
+    await this.finalizeBook(taskId, manifest, rt, myEpoch, progress, stats)
+  }
+
+  // ================== Phase B: 多本并行(按单本方式逐本采集+扫描补漏) ==================
+  /**
+   * 对每本 manifest 并行调 crawlBookContent → scanBookCompleteness(每本独立完整流程).
+   * 并发度钳 4(HostGate 按站限流保护同站; 跨站天然并行). 单本模式 manifests.length=1
+   * 退化为专注一本书. 每本书采集完成后扫描补漏(contentStatus != ok 增量补采直到完整).
+   * 单本失败不中断其他书(该书保持未完成, 下次增量重试).
+   */
+  private async runBooksParallel(
+    taskId: string,
+    manifests: BookManifest[],
+    rt: TaskRuntime,
+    myEpoch: number,
+    progress: TaskProgress,
+    stats: TaskStats,
+    nextThreads: () => number,
+    nextInterval: () => number,
+  ): Promise<void> {
+    const concurrency = Math.max(1, Math.min(nextThreads(), 4))
+    progress.phase = 'content'
+    progress.tocTotal = manifests.reduce((s, m) => s + m.tocItems.length, 0)
+    progress.contentDone = 0
+    progress.contentTotal = manifests.reduce((s, m) => s + m.queue.length, 0)
+    progress.phaseNote = `正文按单本方式并行: ${manifests.length} 本书 (${concurrency} 并发, 每本采集+扫描补漏)`
+    await this.saveProgress(taskId, progress, stats)
+    await this.log(taskId, 'info', `Phase B 正文按单本方式: ${manifests.length} 本书 (${concurrency} 并发, 每本独立采集+扫描补漏直到完整)`)
+
+    const queue = [...manifests]
+    const workers: Promise<void>[] = []
+    for (let w = 0; w < concurrency; w++) {
+      workers.push((async () => {
+        while (queue.length > 0) {
+          if (rt.stopped || rt.epoch !== myEpoch) break
+          while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
+          if (rt.stopped || rt.epoch !== myEpoch) break
+          const m = queue.shift()
+          if (!m) break
+          try {
+            // 按单本方式: 先正文采集, 再扫描补漏(增量直到完整), 补采完成调 finalizeBook
+            await this.crawlBookContent(taskId, m, rt, myEpoch, progress, stats, nextThreads, nextInterval)
+            await this.scanBookCompleteness(taskId, m, rt, myEpoch, progress, stats, nextThreads, nextInterval)
+          } catch (e: any) {
+            if (e?.isCircuitBreak) throw e
+            // 单本失败不中断其他书(该书保持未完成, 下次增量重试)
+            stats.errors++
+            await this.log(taskId, 'error', `《${m.bookName}》采集失败: ${e?.message?.slice(0, 100)}`)
+            // 仍尝试 finalize(回写已采实况, 短路完成日志若停止/漂移)
+            if (!m.finalized) {
+              m.finalized = true
+              await this.finalizeBook(taskId, m, rt, myEpoch, progress, stats).catch(() => {})
+            }
+          }
+        }
+      })())
+    }
+    await Promise.all(workers)
     if (rt.epoch === myEpoch) await this.saveProgress(taskId, progress, stats)
   }
+
 
   // ================== Phase B: 单本书收尾 ==================
   /**
