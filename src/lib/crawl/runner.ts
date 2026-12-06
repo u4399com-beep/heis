@@ -896,6 +896,13 @@ export class TaskRunner {
         return 'skipped'
       }
     }
+    // 无封面图过滤: SEO 站常把同一本书用长尾词变体重复生成, 变体往往无封面或用占位图;
+    // 凡是没有具体封图的一律不采集(用户需求: 辨别同一本书只采有真实封面的版本)
+    const coverRaw = String(parsed.cover || '').trim()
+    if (!coverRaw) {
+      await this.log(taskId, 'info', `无封面图, 过滤跳过: 《${rawBookName}》`)
+      return 'skipped'
+    }
 
     // 智能分类
     let categoryName: string | null = cleanTextField(parsed.category, 30, adPats) || cleanTextField(listFields?.category, 30, adPats) || null
