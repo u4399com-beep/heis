@@ -207,3 +207,45 @@ export async function openDownloadTxtWriter(name: string): Promise<DownloadTxtWr
     },
   }
 }
+
+// ============================================================
+// 正文内嵌图片本地化(对标关关 PubContentImages + DownImage)
+// 下载正文 <img src>, 转 webp 存 data/covers/c_<hash>.webp, 返回可经
+// /api/public/cover?file=c_xxx.webp 访问的站内相对路径
+// ============================================================
+import { createHash } from 'crypto'
+
+/** 正文图片保存: 原图转 webp(最长边 1200, 不放大), 返回 covers 相对文件名; 失败返回 null */
+export async function saveContentImage(buf: Buffer, srcUrl: string): Promise<string | null> {
+  try {
+    await ensureDirs()
+    if (!buf || buf.length === 0 || buf.length > 10 * 1024 * 1024) return null
+    // 文件名按 URL 内容哈希: 同图去重(多章引用同图只存一份)
+    const hash = createHash('sha1').update(srcUrl).digest('hex').slice(0, 16)
+    const fileName = `c_${hash}.webp`
+    const filePath = path.join(COVERS_DIR, fileName)
+    // 已存在即跳过(去重 + 断点续采幂等)
+    try {
+      const st = await fs.stat(filePath)
+      if (st.size > 0) return fileName
+    } catch { /* 不存在, 继续 */ }
+    try {
+      await sharp(buf)
+        .resize(1200, 1200, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 85 })
+        .toFile(filePath)
+    } catch {
+      try {
+        await sharp(buf, { failOn: 'none' })
+          .resize(1200, 1200, { fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 85 })
+          .toFile(filePath)
+      } catch {
+        return null // 损坏图放弃(不像封面回存原字节: 正文图无白名单文件名约束)
+      }
+    }
+    return fileName
+  } catch {
+    return null
+  }
+}

@@ -213,6 +213,13 @@ export interface CleanConfig {
   /** 近重复检测阈值(对标关关 EqualsChapter): 0~1, 两章正文相似度 ≥ 此值判为近重复占位
    *  (如 0.9); 仅对 ≥200 字的正文启用; 0=关闭检测 */
   duplicateSimilarity?: number
+  /** 正文内嵌图片下载(对标关关 PubContentImages + DownImage):
+   *  true=下载正文 <img src> 到本地 data/covers/ 并重写 src; false=保留外链(默认) */
+  downloadContentImages?: boolean
+  /** 书级过滤: 跳过已完结书籍(对标关关 FilterFinish), 默认 false=采所有状态 */
+  filterFinished?: boolean
+  /** 书级过滤: 跳过指定书名(对标关关 FilterNovel), 子串匹配, 命中即跳过该书 */
+  filterNovelNames?: string[]
 }
 
 /** 完整规则配置 */
@@ -223,6 +230,23 @@ export interface RuleConfig {
   content: PageRule // 章节内容页(预留分页设置)
   fetch: FetchConfig
   clean: CleanConfig
+  /** 按书名搜源站发现书籍(对标关关 NovelSearchUrl/Data/GetNovelKey)
+   *  单本模式 task.bookUrl 为空、只知书名时: 用 urlTemplate(含 {keyword} 占位)发起搜索,
+   *  从结果页提取首条书籍链接作为 bookUrl 继续采集 */
+  search?: SearchRule
+}
+
+/** 书名搜索规则(对标关关 NovelSearchUrl + NovelSearch_GetNovelKey) */
+export interface SearchRule {
+  /** 是否启用 */
+  enabled: boolean
+  /** 搜索页 URL 模板, 含 {keyword} 占位(自动 encodeURIComponent); 如:
+   *  https://www.example.com/search?q={keyword} */
+  urlTemplate: string
+  /** 从搜索结果页提取书籍 URL 的规则(取首个命中) */
+  resultUrl: FieldRule
+  /** 从搜索结果页提取书名的规则(可选, 用于按书名精确匹配首选结果) */
+  resultTitle?: FieldRule
 }
 
 /** 目录项 */
@@ -314,6 +338,7 @@ export function parseRuleConfig(raw: string | null | undefined): RuleConfig {
     const sBook = sanitizePageRule(cfg.book)
     const sToc = sanitizePageRule(cfg.toc)
     const sContent = sanitizePageRule(cfg.content)
+    const sSearch = sanitizeSearchRule(cfg.search)
     return {
       ...base,
       fetch: { ...base.fetch, ...sFetch },
@@ -322,10 +347,25 @@ export function parseRuleConfig(raw: string | null | undefined): RuleConfig {
       book: sBook ?? base.book,
       toc: sToc ?? base.toc,
       content: sContent ?? base.content,
+      ...(sSearch ? { search: sSearch } : {}),
     }
   } catch {
     return base
   }
+}
+
+/** SearchRule 消毒: 白名单重建(对标关关 NovelSearchUrl/Data/GetNovelKey) */
+export function sanitizeSearchRule(v: unknown): SearchRule | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const r = v as Record<string, unknown>
+  const enabled = safeBool(r.enabled) ?? false
+  const urlTemplate = safeStr(r.urlTemplate, 2000)
+  const resultUrl = sanitizeFieldRule(r.resultUrl)
+  if (!urlTemplate || !resultUrl) return undefined
+  const out: SearchRule = { enabled, urlTemplate, resultUrl }
+  const resultTitle = sanitizeFieldRule(r.resultTitle)
+  if (resultTitle) out.resultTitle = resultTitle
+  return out
 }
 
 // ============================================================
@@ -909,5 +949,14 @@ export function sanitizeCleanConfig(v: unknown): CleanConfig | undefined {
   // 近重复检测阈值(对标关关 EqualsChapter): 0~1
   const dupSim = safeNum(r.duplicateSimilarity, 0, 1)
   if (dupSim !== undefined) out.duplicateSimilarity = dupSim
+  // 正文图片下载(对标关关 PubContentImages + DownImage)
+  const dlImg = safeBool(r.downloadContentImages)
+  if (dlImg !== undefined) out.downloadContentImages = dlImg
+  // 书级过滤: 跳过完结书(对标关关 FilterFinish)
+  const fFin = safeBool(r.filterFinished)
+  if (fFin !== undefined) out.filterFinished = fFin
+  // 书级过滤: 跳过指定书名(对标关关 FilterNovel)
+  const fNames = safeStrArr(r.filterNovelNames, 100, 200)
+  if (fNames && fNames.length) out.filterNovelNames = fNames
   return out
 }

@@ -14,7 +14,7 @@ import { parseList, parseBook, parseToc, parseContent, parseJsonBody, absolutize
 import { cleanContentHtml, cleanIntro, cleanChapterTitle, cleanTextField } from './cleaner'
 import { shingles, jaccard } from './compare'
 import { reorderToc } from './sorter'
-import { saveChapterTxt, saveCoverWebp, deleteBookTxt, ensureDirs } from './storage'
+import { saveChapterTxt, saveCoverWebp, saveContentImage, deleteBookTxt, ensureDirs } from './storage'
 import { smartCategory, smartCompleteDetect } from './smart'
 import { fetchSuggestKeywords, mergeSuggestWords } from './suggest'
 import { autoTranslateBook } from '@/lib/translate'
@@ -65,6 +65,8 @@ interface TaskStats {
   coversSaved: number
   errors: number
   suggestWords: number
+  /** 正文内嵌图片本地化计数(对标关关 DownImage) */
+  imagesSaved?: number
 }
 
 function emptyProgress(): TaskProgress {
@@ -464,9 +466,38 @@ export class TaskRunner {
       // 落到 URL 片段书名(修前入库《api/detail》); single 模式无列表字段, 兜底链零回归
       const listFields = new Map<string, { name?: string; author?: string; intro?: string; category?: string }>()
       if (cfg.task.mode === 'single') {
-        bookQueue = [cfg.task.bookUrl]
+        let singleUrl = cfg.task.bookUrl
+        // 对标关关 NovelSearchUrl: 单本模式只知书名(bookUrl 空)时, 用规则 search 段搜源站发现书籍URL
+        // bookUrl 字段兼容书名输入 —— 无 http 前缀即视为书名发起搜索
+        const looksLikeName = !!singleUrl && !/^https?:\/\//i.test(singleUrl)
+        if ((!singleUrl || looksLikeName) && cfg.rule.search?.enabled && cfg.rule.search.urlTemplate) {
+          const keyword = (singleUrl || '').trim()
+          if (keyword) {
+            const searchUrl = cfg.rule.search.urlTemplate.replace('{keyword}', encodeURIComponent(keyword))
+            await this.log(taskId, 'info', `单本模式按书名搜索源站: ${keyword} → ${searchUrl.slice(0, 120)}`)
+            try {
+              const sres = await fetchPage(searchUrl, buildFetch(cfg.rule, cfg.fetchOverride))
+              if (!sres.blocked && sres.html) {
+                const parsedSearch = parseList(sres.html, searchUrl, {
+                  enabled: true,
+                  fields: { url: cfg.rule.search.resultUrl, ...(cfg.rule.search.resultTitle ? { title: cfg.rule.search.resultTitle } : {}) },
+                } as any, ['url'])
+                const hits = parsedSearch.items.map((it) => ({ url: it.fields.url || '', title: it.fields.title || '' })).filter((it) => it.url)
+                if (hits.length > 0) {
+                  // 有 resultTitle 时按书名精确匹配首选, 否则取首条
+                  const exact = hits.find((it) => it.title && it.title.trim() === keyword)
+                  singleUrl = absolutize((exact ?? hits[0]).url, searchUrl)
+                  await this.log(taskId, 'success', `搜索命中 ${hits.length} 条, 选中: ${(exact ?? hits[0]).title || singleUrl}`)
+                }
+              }
+            } catch (e: any) {
+              await this.log(taskId, 'warn', `书名搜索失败: ${String(e?.message || e).slice(0, 100)}; 回退 bookUrl 原值`)
+            }
+          }
+        }
+        bookQueue = [singleUrl]
         progress.discovered = 1
-        await this.log(taskId, 'info', `单本模式: ${cfg.task.bookUrl}`)
+        await this.log(taskId, 'info', `单本模式: ${singleUrl}`)
       } else {
         progress.phase = 'discovery'
         progress.phaseNote = '正在解析列表页…'
@@ -552,7 +583,7 @@ export class TaskRunner {
           )
           if (bookResult === 'paused-return') {
             // 暂停由外层循环处理
-          } else if (bookResult === 'blocked' || bookResult === 'empty-toc') {
+          } else if (bookResult === 'blocked' || bookResult === 'empty-toc' || bookResult === 'skipped') {
             // 跳过的书也计入已完成, 防 booksDone/booksTotal 进度条永远到不了头
             progress.booksDone++
           }
@@ -600,7 +631,8 @@ export class TaskRunner {
       } else {
         progress.phase = 'done'
         progress.phaseNote = '任务完成'
-        await this.log(taskId, 'success', `✅ 任务完成: 新书${stats.booksCreated} 更新${stats.booksUpdated} | 新章节${stats.chaptersCreated} 更新${stats.chaptersUpdated} | 封面${stats.coversSaved} | 下拉词${stats.suggestWords} | 错误${stats.errors}`)
+        const imgNote = stats.imagesSaved ? ` | 正文图${stats.imagesSaved}` : ''
+        await this.log(taskId, 'success', `✅ 任务完成: 新书${stats.booksCreated} 更新${stats.booksUpdated} | 新章节${stats.chaptersCreated} 更新${stats.chaptersUpdated} | 封面${stats.coversSaved}${imgNote} | 下拉词${stats.suggestWords} | 错误${stats.errors}`)
         // zz-d 修复(终态覆写竞态): 完成日志与 done 状态写之间存在 await(saveProgress/log),
         // 期间用户 stop(写 status stopped+cancelAutoRefresh)或新一轮 start(epoch++)落地的
         // 话, 原实现仍无条件写 done 并按旧配置重排 autoRefresh —— 用户的"停止"被完成态
@@ -760,6 +792,22 @@ export class TaskRunner {
       || new URL(bookUrl).pathname.slice(1, 30) || '未知书名'
     const intro = cleanIntro(parsed.intro, 2000, adPats) || cleanIntro(listFields?.intro || '', 2000, adPats)
     const author = cleanTextField(parsed.author, 60, adPats) || cleanTextField(listFields?.author, 60, adPats) || '佚名'
+
+    // 书级过滤(对标关关 FilterNovel + FilterFinish): 命中即跳过整本书(不计错误, 计 skipped)
+    const filterNames: string[] = (rule.clean as any)?.filterNovelNames || []
+    if (filterNames.length > 0 && filterNames.some((f) => f && bookName.includes(f))) {
+      await this.log(taskId, 'info', `书级过滤(FilterNovel): 《${bookName}》命中过滤词, 跳过`)
+      return 'skipped'
+    }
+    const filterFinished: boolean = (rule.clean as any)?.filterFinished || false
+    if (filterFinished) {
+      const st = String(parsed.status || '')
+      const isCompleted = st.toLowerCase().includes('complet') || st.includes('完本') || st.includes('完结') || st.includes('已完成')
+      if (isCompleted) {
+        await this.log(taskId, 'info', `书级过滤(FilterFinish): 《${bookName}》已完结(${st.slice(0, 20)}), 跳过`)
+        return 'skipped'
+      }
+    }
 
     // 智能分类
     let categoryName: string | null = cleanTextField(parsed.category, 30, adPats) || cleanTextField(listFields?.category, 30, adPats) || null
@@ -1557,7 +1605,27 @@ export class TaskRunner {
               }
             }
             const parsedC = await parseContent(q.url, pageRes.html, rule.content, contentFetchCfg)
-            const cleaned = cleanContentHtml(parsedC.content, rule.clean)
+            let cleaned = cleanContentHtml(parsedC.content, rule.clean)
+            // 正文内嵌图片本地化(对标关关 PubContentImages + DownImage):
+            // downloadContentImages=true 时下载正文 <img src> 转 webp 存 covers/, 重写为站内路径
+            if ((rule.clean as any)?.downloadContentImages && /<img\b/i.test(cleaned)) {
+              const imgSrcs = [...cleaned.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)].map((m) => m[1])
+              let rewritten = 0
+              for (const src of imgSrcs.slice(0, 20)) { // 每章上限 20 图, 防图墙刷流量
+                const abs = absolutize(src, q.url)
+                if (!/^https?:\/\//i.test(abs)) continue
+                try {
+                  const ires = await fetchBinary(abs, contentFetchCfg)
+                  if (!ires?.buf) continue
+                  const savedName = await saveContentImage(ires.buf, abs)
+                  if (savedName) {
+                    cleaned = cleaned.split(src).join(`/api/public/cover?file=${encodeURIComponent(savedName)}`)
+                    rewritten++
+                  }
+                } catch { /* 单图失败不断章, 保留外链 */ }
+              }
+              if (rewritten > 0) stats.imagesSaved = (stats.imagesSaved || 0) + rewritten
+            }
             // 63: 单遍剥壳优化 —— 原实现 HTML 模式下 cleaned.replace(/<[^>]+>/g,'') 跑两遍
             // (一次算 plainLen, 一次给 saveChapterTxt), 800 章@~5KB cleaned ≈ 4MB 正则扫描
             // 被白跑一遍; plainText 模式下 cleanContentHtml 出口已是纯文本无标签, 原实现仍跑
