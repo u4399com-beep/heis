@@ -870,8 +870,14 @@ export class TaskRunner {
     await this.log(taskId, 'info', `书籍页: ${bookUrl} (引擎:${bookRes.engine}, ${bookRes.html.length}字节)`)
     const parsed = parseBook(bookRes.html, bookUrl, rule.book)
     const adPats = rule.clean?.adPatterns
-    const bookName = cleanTextField(parsed.name, 120, adPats) || cleanTextField(listFields?.name, 120, adPats)
+    const rawBookName = cleanTextField(parsed.name, 120, adPats) || cleanTextField(listFields?.name, 120, adPats)
       || new URL(bookUrl).pathname.slice(1, 30) || '未知书名'
+    // 反 SEO 长尾词: 站点为 SEO 把同一本书用"真实书名+长尾词"变体重复生成多本
+    // (全文阅读/最新章节/笔趣阁/txt下载...), 清洗末尾后缀恢复真实书名, 入库用真实书名
+    const bookName = cleanSeoBookName(rawBookName)
+    if (bookName !== rawBookName) {
+      await this.log(taskId, 'info', `书名清洗(反SEO): 《${rawBookName}》→《${bookName}》`)
+    }
     const intro = cleanIntro(parsed.intro, 2000, adPats) || cleanIntro(listFields?.intro || '', 2000, adPats)
     const author = cleanTextField(parsed.author, 60, adPats) || cleanTextField(listFields?.author, 60, adPats) || '佚名'
 
@@ -915,7 +921,20 @@ export class TaskRunner {
     }
 
     // ---------- 2. 建库/更新书籍(封面 fire-and-forget) ----------
-    const existing = await db.book.findFirst({ where: { OR: [{ sourceUrl: bookUrl }, { name: bookName, author }] } })
+    // 同书检测: sourceUrl 相同=同一URL更新; 真实书名+作者相同但URL不同=SEO长尾词变体(同书不同URL)
+    const existing = await db.book.findFirst({ where: { OR: [{ sourceUrl: bookUrl }, { name: bookName, author }, { name: rawBookName, author }] } })
+    // SEO 变体去重: existing 存在且 sourceUrl 不同 → 同一本书的长尾词变体(站点SEO重复生成)
+    // 只采一本: 跳过当前变体; 若已入库书名仍是长尾词, 更新为真实书名
+    if (existing && existing.sourceUrl !== bookUrl) {
+      const existingReal = cleanSeoBookName(existing.name)
+      if (existingReal !== existing.name && existingReal === bookName) {
+        // 已入库书名是长尾词变体, 更新为真实书名
+        await db.book.update({ where: { id: existing.id }, data: { name: bookName } }).catch(() => {})
+        await this.log(taskId, 'info', `同书去重(SEO): 更新书名《${existing.name}》→《${bookName}》(去长尾词后缀)`)
+      }
+      await this.log(taskId, 'info', `同书去重(SEO): 跳过长尾词变体《${rawBookName}》(同《${existing.name}》同作者${author}, URL不同)`)
+      return 'skipped'
+    }
     let bookId: string
     const bookData = {
       name: bookName, author, categoryId, intro, status: detectedStatus,
@@ -1805,6 +1824,38 @@ function fnv1aHash32(s: string): string {
     h = Math.imul(h, 0x01000193)
   }
   return (h >>> 0).toString(16)
+}
+
+/** 反 SEO 长尾词书名清洗 —— 站点为 SEO 把同一本书用"真实书名+长尾词"变体重复生成多本
+ *  (如《重生之都市修仙全文阅读》《重生之都市修仙最新章节笔趣阁》), 清洗末尾 SEO 后缀恢复真实书名.
+ *  配合同书去重只采一本; 入库书名用清洗后的真实书名(非长尾词).
+ *  词典只含明确的 SEO 组合后缀(多字), 不含可能误伤真实书名的短词(最新/全文/免费等).
+ *  循环去掉末尾匹配(最多4轮, 防组合后缀如"全文阅读最新章节"); 清洗后过短(<2字)保留原名. */
+const SEO_TAIL_WORDS = [
+  '全文阅读', '最新章节', '笔趣阁', 'txt下载', '无弹窗广告', '无弹窗', '完整版全文',
+  '完整版', '完结版', '免费阅读', '在线阅读', '无广告', '无删减版', '精校版', '校对版',
+  '全本完结', '最新更新', '全文免费', '无弹窗阅读', '无弹窗全文', '手机阅读', '在线观看',
+  'txt全集下载', 'epub下载', 'pdf下载', '无错版', '精校完整版', '八一中文网', '顶点小说',
+  '快眼看书', '随风小说', '八零电子书', '书海阁', '全本小说', '完结小说', '全文txt',
+  'txt全文', '全文在线', '在线全文', '免费全文', '免费全本', '全本免费', '完整全文',
+  '最新章节列表', '章节目录', '全文目录', '最新章節', '全文閱讀',
+]
+const SEO_TAIL_SUFFIX_RE = /[\s\-_·•|/\\：:，,。.、】\]）)"']+$/
+function cleanSeoBookName(name: string): string {
+  if (!name || name.length < 4) return name
+  let cleaned = name.trim()
+  let prev = ''
+  for (let i = 0; i < 4 && prev !== cleaned && cleaned.length > 0; i++) {
+    prev = cleaned
+    const lower = cleaned.toLowerCase()
+    for (const tail of SEO_TAIL_WORDS) {
+      if (lower.endsWith(tail.toLowerCase())) {
+        cleaned = cleaned.slice(0, cleaned.length - tail.length).replace(SEO_TAIL_SUFFIX_RE, '')
+        break
+      }
+    }
+  }
+  return cleaned.length >= 2 ? cleaned : name
 }
 function clampMin(a: number, b: number): number {
   return Math.min(a || 1, b || 1)
