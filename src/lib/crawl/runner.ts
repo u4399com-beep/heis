@@ -12,6 +12,7 @@ import { fetchPage, fetchBinary, checkBrowser, type FetchResult, effectiveHostGa
 import { acquireHostGate, releaseHostGate, reportHostSuccess, reportHostFailure, reportHostRateLimited, hostGateSnapshot, hostGateKeyOf } from './hostgate'
 import { parseList, parseBook, parseToc, parseContent, parseJsonBody, absolutize } from './parser'
 import { cleanContentHtml, cleanIntro, cleanChapterTitle, cleanTextField } from './cleaner'
+import { shingles, jaccard } from './compare'
 import { reorderToc } from './sorter'
 import { saveChapterTxt, saveCoverWebp, deleteBookTxt, ensureDirs } from './storage'
 import { smartCategory, smartCompleteDetect } from './smart'
@@ -1023,10 +1024,22 @@ export class TaskRunner {
     const createUrls = new Set<string>() // 59-A: creates URL 去重(SQLite 不支持 createMany skipDuplicates)
     const moves: { id: string; to: number }[] = []
     const volumeBackfill: { id: string; volume: string }[] = []
+    // 章节标题过滤(对标关关 FilterChapter): 命中即整章丢弃(不采/不入库)
+    const filterTitles: string[] = (rule.clean as any)?.filterChapterTitles || []
+    // 每书最大章节数(对标关关 FindMaxChapterNum): 超出截断不采
+    const maxChapters: number = (rule.clean as any)?.maxChapters || 0
+    let filteredChapters = 0
     for (let i = 0; i < tocItems.length; i++) {
+      // maxChapters 截断(超出部分不采, 保留前 N 章)
+      if (maxChapters > 0 && i >= maxChapters) break
       const item = tocItems[i]
       const title = cleanChapterTitle(item.title, bookName, adPats)
       const url = item.url
+      // FilterChapter: 标题命中过滤词 → 整章跳过(与 adPatterns 清洗标题不同, 这里直接丢弃)
+      if (filterTitles.length > 0 && title) {
+        const hit = filterTitles.some((f) => f && title.includes(f))
+        if (hit) { filteredChapters++; continue }
+      }
       // kk-a: 分卷名随章落库 —— 同样走 cleanTextField + 规则 adPatterns(数据清洗范围:
       // 所有采集获取到的数据, 分卷名亦为采集字段, 可能夹带站点尾巴/广告词)
       const volume = cleanTextField(item.volume, 120, adPats)
@@ -1224,6 +1237,11 @@ export class TaskRunner {
     const CONTENT_HASH_DEDUP_THRESHOLD = 3
     const CONTENT_HASH_MIN_LEN = 200
     const contentHashCounts = new Map<string, number>()
+    // 近重复检测(对标关关 EqualsChapter): 环形缓冲近 N 章的 shingle 集, 新章与之 Jaccard 比对
+    // 精确 hash 只抓完全相同占位; 源站占位壳常有微差(空格/标点/随机后缀)需相似度判定
+    const DUP_SIM_THRESHOLD: number = (rule.clean as any)?.duplicateSimilarity || 0
+    const DUP_RING_SIZE = 20
+    const dupRing: Set<string>[] = []
     let placeholderSkipped = 0
     let lastPlaceholderLogAt = 0
     /** bc: FNV-1a 32 位哈希(快, 无依赖, 单本书范围内冲突率可忽略) */
@@ -1582,6 +1600,28 @@ export class TaskRunner {
                 }
                 return
               }
+              // 近重复检测(对标关关 EqualsChapter): 与环形缓冲近 N 章 Jaccard 比对
+              // 精确 hash 漏网的微差占位壳(空格/标点/随机后缀)在此拦截
+              if (DUP_SIM_THRESHOLD > 0) {
+                const sh = shingles(cleaned)
+                let nearDup = false
+                for (const prev of dupRing) {
+                  if (jaccard(sh, prev) >= DUP_SIM_THRESHOLD) { nearDup = true; break }
+                }
+                if (nearDup) {
+                  placeholderSkipped++
+                  done++
+                  progress.contentDone = done
+                  if (placeholderSkipped === 1 || placeholderSkipped - lastPlaceholderLogAt >= 10) {
+                    await this.log(taskId, 'warn', `bc: 疑似近重复占位跳过 (相似度≥${DUP_SIM_THRESHOLD}): ${q.title.slice(0, 60)}; 章节保持未采集`)
+                    lastPlaceholderLogAt = placeholderSkipped
+                  }
+                  return
+                }
+                // 入环(保持最近 N 章)
+                dupRing.push(sh)
+                if (dupRing.length > DUP_RING_SIZE) dupRing.shift()
+              }
             }
             // 59-A: 批量 DB 写优化 —— 正文内容不再逐章 update, 而是收集到 pendingWrites
             // 在 Promise.all 结束后用 $transaction 批量 flush(SQLite delete 模式下每独立
@@ -1701,12 +1741,13 @@ export class TaskRunner {
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
     // bc: 完成日志附占位跳过计数(若 >0), 便于管理员判断"实际入库章节数 < 目录章节数"的根因
     const phNote = placeholderSkipped > 0 ? ` (占位跳过${placeholderSkipped}章, 下次增量重试)` : ''
+    const filterNote = filteredChapters > 0 ? ` (标题过滤${filteredChapters}章)` : ''
     // 增量断点: 更新 lastChapterIdx(最后采集章 idx), 下轮从此之后优先采
     // 内容完整性: 统计非 ok 章数, 附日志便于管理员判断质量
     const nonOkCount = await db.chapter.count({ where: { bookId, contentStatus: { not: 'ok' } } }).catch(() => 0)
     const qualityNote = nonOkCount > 0 ? ` | 内容质量: ${done - nonOkCount}/${done} ok (${nonOkCount}章待重采)` : ''
     await db.book.update({ where: { id: bookId }, data: { lastChapterIdx: tocItems.length } }).catch(() => {})
-    await this.log(taskId, 'success', `《${bookName}》完成: ${done}章正文已采集 (共${tocItems.length}章)${phNote}${qualityNote}`)
+    await this.log(taskId, 'success', `《${bookName}》完成: ${done}章正文已采集 (共${tocItems.length}章)${phNote}${filterNote}${qualityNote}`)
 
     // ---------- 6. 搜索引擎下拉关键词 ----------
     // ab-b 注(设计如此): 下拉词走外部搜索引擎(suggest.ts 直连), 不经 gateFetch、不传 minGapMs

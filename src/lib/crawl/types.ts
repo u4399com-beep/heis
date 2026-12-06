@@ -204,6 +204,15 @@ export interface CleanConfig {
   /** 内容完整性校验: 最小正文字数阈值(对标关关 EmptyChapter)
    *  低于此值的章节判为 truncated(疑似截断), 增量轮次优先重采; 0=不检测 */
   minChapterTextLength?: number
+  /** 章节标题过滤: 命中任一关键词的章节整章丢弃(对标关关 FilterChapter)
+   *  用于剔除源站占位垃圾章(如"章节1"/"章节2"/"请收藏本站"等); 与 adPatterns 区别:
+   *  adPatterns 只清洗标题内的广告词, 本字段命中则整章不采 */
+  filterChapterTitles?: string[]
+  /** 每书最大采集章节数(对标关关 FindMaxChapterNum), 超出部分截断不采; 0=不限制 */
+  maxChapters?: number
+  /** 近重复检测阈值(对标关关 EqualsChapter): 0~1, 两章正文相似度 ≥ 此值判为近重复占位
+   *  (如 0.9); 仅对 ≥200 字的正文启用; 0=关闭检测 */
+  duplicateSimilarity?: number
 }
 
 /** 完整规则配置 */
@@ -891,5 +900,14 @@ export function sanitizeCleanConfig(v: unknown): CleanConfig | undefined {
   // 内容完整性校验: 最小正文字数阈值(对标关关 EmptyChapter)
   const minLen = safeNum(r.minChapterTextLength, 0, 100000)
   if (minLen !== undefined) out.minChapterTextLength = minLen
+  // 章节标题过滤(对标关关 FilterChapter): 命中即整章丢弃
+  const filterTitles = safeStrArr(r.filterChapterTitles, 50, 100)
+  if (filterTitles && filterTitles.length) out.filterChapterTitles = filterTitles
+  // 每书最大章节数(对标关关 FindMaxChapterNum)
+  const maxCh = safeNum(r.maxChapters, 0, 100000)
+  if (maxCh !== undefined) out.maxChapters = maxCh
+  // 近重复检测阈值(对标关关 EqualsChapter): 0~1
+  const dupSim = safeNum(r.duplicateSimilarity, 0, 1)
+  if (dupSim !== undefined) out.duplicateSimilarity = dupSim
   return out
 }

@@ -137,3 +137,40 @@ export function alignChapter(
   }
   return null
 }
+
+// ============================================================
+// 内容相似度(对标关关 EqualsChapter): 近重复检测
+// 精确 hash 去重只能抓完全相同的占位正文; 源站占位壳常有微差(空格/标点/随机后缀),
+// 需相似度判定。Jaccard on 3-char shingles: |A∩B|/|A∪B|
+// ============================================================
+
+/** 提取 3 字符 shingle 集合(去标签去空白后的纯文本) */
+export function shingles(html: string | null, size = 3): Set<string> {
+  const txt = (html || '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&[a-z]+;|&#\d+;/gi, '')
+    .replace(/\s+/g, '')
+  const out = new Set<string>()
+  if (txt.length < size) {
+    if (txt) out.add(txt)
+    return out
+  }
+  for (let i = 0; i <= txt.length - size; i++) out.add(txt.slice(i, i + size))
+  return out
+}
+
+/** Jaccard 相似度: |A∩B| / |A∪B|, 空集返回 0 */
+export function jaccard(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0
+  let inter = 0
+  // 遍历较小集合
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a]
+  for (const s of small) if (large.has(s)) inter++
+  const union = a.size + b.size - inter
+  return union > 0 ? inter / union : 0
+}
+
+/** 内容相似度(0~1): 两章正文去标签后 3-shingle Jaccard */
+export function contentSimilarity(a: string | null, b: string | null): number {
+  return jaccard(shingles(a), shingles(b))
+}
