@@ -473,14 +473,6 @@ function parseSetCookie(setCookieHeader: string, requestHost: string): ParsedSet
 }
 
 /** 请求 URL/host 与 cookie 域是否匹配: 精确相等 OR 请求 host 是 cookie 域的子域 */
-function cookieDomainMatches(cookieHost: string, reqHost: string): boolean {
-  if (!cookieHost || !reqHost) return false
-  // 40-C#1: cookie 域本身为公共后缀(如 "com")不参与匹配 —— 防 `Domain=com` 这类
-  // cookie 域被当成"所有 .com 站"的通配键, 致任何 .com 请求都带它
-  if (isPublicSuffix(cookieHost)) return false
-  if (cookieHost === reqHost) return true
-  return reqHost.endsWith('.' + cookieHost)
-}
 
 /** 请求 path 是否在 cookie path 作用域内: cookie path 是请求 path 的目录前缀 */
 function cookiePathMatches(cookiePath: string, reqPath: string): boolean {
@@ -531,15 +523,32 @@ class CookieJar {
     return now - e.at >= COOKIE_SESSION_TTL_MS
   }
 
+  /** 任务隔离(借鉴关关多任务并行模型): scope 非空时罐键 = `scope\u0000domain`,
+   *  同站不同任务的会话互不可见 —— 任务A 的毒化 cookie(cf_clearance 绑错 IP/UA)
+   *  不会感染任务B; scope 空 = 共享默认罐(向后兼容 + 浏览器引擎凭证回写)。
+   *  serialize/restore 键原样往返, scoped 键持久化后自动保留 */
+  private keyOf(scope: string | undefined, domain: string): string {
+    return scope ? `${scope}\u0000${domain}` : domain
+  }
+  private scopeOfKey(key: string): { scope: string; domain: string } {
+    const i = key.indexOf('\u0000')
+    return i > 0 ? { scope: key.slice(0, i), domain: key.slice(i + 1) } : { scope: '', domain: key }
+  }
+  private sameDomain(key: string, host: string): boolean {
+    const { domain } = this.scopeOfKey(key)
+    return domain === host || host.endsWith('.' + domain) || domain.endsWith('.' + host)
+  }
+
   /** 域匹配 + (可选)path 匹配 + (可选)secure 过滤的 cookie 头组装.
    *  按 path 长度降序 + 创建时间升序排序(真实浏览器口径) */
-  private assemble(target: string, withPathFilter: boolean): string {
+  private assemble(target: string, withPathFilter: boolean, scope?: string): string {
     const { host, path, secure } = this.parseTarget(target)
     if (!host) return ''
     const now = Date.now()
     const matches: Array<{ pathLen: number; at: number; k: string; v: string }> = []
-    for (const [jarHost, jar] of this.jars) {
-      if (!cookieDomainMatches(jarHost, host)) continue
+    for (const [key, jar] of this.jars) {
+      if (!this.sameDomain(key, host)) continue
+      if ((this.scopeOfKey(key).scope || '') !== (scope || '')) continue
       for (const [k, e] of jar) {
         if (this.isExpired(e, now)) { jar.delete(k); continue }
         if (e.secure && !secure) continue
@@ -554,19 +563,20 @@ class CookieJar {
     return matches.map((m) => `${m.k}=${m.v}`).join('; ')
   }
 
-  get(target: string): string {
-    return this.assemble(target, true)
+  get(target: string, scope?: string): string {
+    return this.assemble(target, true, scope)
   }
 
   /** 当前域名已存(未过期)cookie 数(用于判断本次响应是否刚种下新 Cookie).
    *  不做 path 过滤: 任何刚被种下的 cookie 都应被计入 delta, 即使本次请求 path 不匹配 */
-  count(target: string): number {
+  count(target: string, scope?: string): number {
     const { host } = this.parseTarget(target)
     if (!host) return 0
     let n = 0
     const now = Date.now()
-    for (const [jarHost, jar] of this.jars) {
-      if (!cookieDomainMatches(jarHost, host)) continue
+    for (const [key, jar] of this.jars) {
+      if (!this.sameDomain(key, host)) continue
+      if ((this.scopeOfKey(key).scope || '') !== (scope || '')) continue
       for (const [k, e] of jar) {
         if (this.isExpired(e, now)) { jar.delete(k); continue }
         n++
@@ -575,21 +585,22 @@ class CookieJar {
     return n
   }
 
-  store(origin: string, setCookieHeaders: string[]) {
+  store(origin: string, setCookieHeaders: string[], scope?: string) {
     if (!setCookieHeaders?.length) return
     const baseHost = this.hostOf(origin)
     if (!baseHost) return
     for (const raw of setCookieHeaders) {
       const parsed = parseSetCookie(raw, baseHost)
       if (!parsed) continue
+      const jarKey = this.keyOf(scope, parsed.domain)
       // 立即过期(Max-Age=0 / Expires 在过去): 视作删除指令, 删 jar 中同名条目
       if (parsed.expiresAt === 1) {
-        const jar = this.jars.get(parsed.domain)
+        const jar = this.jars.get(jarKey)
         if (jar) jar.delete(parsed.name)
         continue
       }
-      let jar = this.jars.get(parsed.domain)
-      if (!jar) { jar = new Map(); this.jars.set(parsed.domain, jar) }
+      let jar = this.jars.get(jarKey)
+      if (!jar) { jar = new Map(); this.jars.set(jarKey, jar) }
       jar.set(parsed.name, {
         v: parsed.value,
         at: Date.now(),
@@ -603,12 +614,13 @@ class CookieJar {
 
   /** 种入规则配置的 cookie 字符串(cfg.cookies 形态: "k1=v1; k2=v2"),
    *  无属性 —— 按 session cookie 处理(30min TTL, path='/', 非 secure) */
-  seed(origin: string, cookieStr?: string) {
+  seed(origin: string, cookieStr?: string, scope?: string) {
     if (!cookieStr) return
     const baseHost = this.hostOf(origin)
     if (!baseHost) return
-    let jar = this.jars.get(baseHost)
-    if (!jar) { jar = new Map(); this.jars.set(baseHost, jar) }
+    const jarKey = this.keyOf(scope, baseHost)
+    let jar = this.jars.get(jarKey)
+    if (!jar) { jar = new Map(); this.jars.set(jarKey, jar) }
     for (const pair of cookieStr.split(';')) {
       const idx = pair.indexOf('=')
       if (idx > 0) {
@@ -622,13 +634,14 @@ class CookieJar {
   /** 清空指定 host 的罐: 删除所有匹配域(host 本身 + 子域 + 父域)的条目.
    *  403+陈旧会话场景需把 cf_clearance 等会话 cookie 一并清掉, 父域 Domain 属性扩展的
    *  cookie 也要清掉(否则 clear(www.example.com) 后 example.com 域键下仍有同名 cookie) */
-  clear(origin: string) {
+  clear(origin: string, scope?: string) {
     const host = this.hostOf(origin)
     if (!host) return
-    for (const [jarHost, jar] of this.jars) {
-      if (jarHost === host || host.endsWith('.' + jarHost) || jarHost.endsWith('.' + host)) {
+    for (const [key, jar] of this.jars) {
+      if ((this.scopeOfKey(key).scope || '') !== (scope || '')) continue
+      if (this.sameDomain(key, host)) {
         jar.clear()
-        if (jar.size === 0) this.jars.delete(jarHost)
+        if (jar.size === 0) this.jars.delete(key)
       }
     }
   }
@@ -947,9 +960,15 @@ function domainUaTrim(): void {
   for (let i = 0; i < evict && i < sorted.length; i++) domainUa.delete(sorted[i][0])
 }
 
+/** UA 域钉扎任务隔离键: scope 非空时 = `scope\u0000domain`(与 cookie 罐同口径) */
+function uaKey(cfg: FetchConfig, domain: string): string {
+  return cfg.scope ? `${cfg.scope}\u0000${domain}` : domain
+}
+
 function pickUaFor(domain: string, cfg: FetchConfig): string {
   if (cfg.uaMode === 'custom' && cfg.customUa) return cfg.customUa
-  const pinned = domain ? domainUa.get(domain) : undefined
+  // 任务隔离: UA 域钉扎键按 cfg.scope 命名空间隔离(与 cookie 罐同口径)
+  const pinned = domain ? domainUa.get(uaKey(cfg, domain)) : undefined
   if (pinned) {
     // ff-b uaMode=mobile/desktop: 钉扎 UA 与请求类别不符(模式在线切换)时重选,
     // 防止"desktop 模式拿到上一次 mobile 钉扎的 iPhone UA"自相矛盾
@@ -971,7 +990,7 @@ function pickUaFor(domain: string, cfg: FetchConfig): string {
   }
   if (domain) {
     if (domainUa.size >= DOMAIN_UA_CAP) domainUaTrim()
-    domainUa.set(domain, { ua, lastAccessed: Date.now() })
+    domainUa.set(uaKey(cfg, domain), { ua, lastAccessed: Date.now() })
   }
   return ua
 }
@@ -1001,7 +1020,7 @@ function pickUaFromDifferentFamily(domain: string, currentUa: string, cfg: Fetch
   const ua = pool.length ? pool[Math.floor(Math.random() * pool.length)] : randomUa()
   if (domain) {
     if (domainUa.size >= DOMAIN_UA_CAP) domainUaTrim()
-    domainUa.set(domain, { ua, lastAccessed: Date.now() })
+    domainUa.set(uaKey(cfg, domain), { ua, lastAccessed: Date.now() })
   }
   return ua
 }
@@ -1049,7 +1068,7 @@ async function renderWithBrowser(url: string, cfg: FetchConfig, ua: string): Pro
         totalBudgetMs: cfg.timeout && cfg.timeout > 0 ? cfg.timeout : 30000,
       })
       // 浏览器引擎拿到的挑战凭证(cf_clearance 等)写回 CookieJar —— 打通 HTTP 引擎后续直连
-      if (res.cookies.length) cookieJar.store(originHost(url), res.cookies)
+      if (res.cookies.length) cookieJar.store(originHost(url), res.cookies, cfg.scope)
       return res.html
     }
   } catch (e: any) {
@@ -1238,7 +1257,7 @@ function buildHeaders(url: string, cfg: FetchConfig, ua: string, opts?: { finger
   const merged = new Map<string, string>()
   // 27-A: 传完整 url 给 cookieJar.get 启用 path 过滤(CookieJar 新实现按 path 前缀过滤);
   // cfg.cookies 在前, jar 在后 —— jar 中服务端最新 Set-Cookie 同名覆盖 cfg.cookies 配置值
-  for (const src of [cfg.cookies, cookieJar.get(url)]) {
+  for (const src of [cfg.cookies, cookieJar.get(url, cfg.scope)]) {
     if (!src) continue
     for (const pair of src.split(';')) {
       const idx = pair.indexOf('=')
@@ -1644,7 +1663,7 @@ async function fetchHttp(url: string, cfg: FetchConfig, ua: string, proxy = '', 
       if (cfg.autoCookie !== false) {
         const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : []
         // 每跳 Cookie 记到该跳 URL 的 origin 名下: 跨域重定向不串味, 同站跳转按域聚合
-        cookieJar.store(originHost(hopUrl), setCookies)
+        cookieJar.store(originHost(hopUrl), setCookies, cfg.scope)
       }
       const location = res.headers.get('location')
       if (res.status >= 300 && res.status < 400 && location) {
@@ -1887,7 +1906,7 @@ export async function fetchViaCurl(url: string, cfg: FetchConfig, ua: string, pr
         let finalRound: CurlRound | null = null
         for (const r of rounds) {
           if (cfg.autoCookie !== false && r.setCookies.length) {
-            cookieJar.store(originHost(roundUrl), r.setCookies)
+            cookieJar.store(originHost(roundUrl), r.setCookies, cfg.scope)
           }
           status = r.status
           contentType = r.contentType
@@ -2589,7 +2608,7 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
   let attempt = 0
   while (attempt < baseAttempts + cookieRetries + rateLimitRetries) {
     attempt++
-    const cookiesBefore = cookieJar.count(domain)
+    const cookiesBefore = cookieJar.count(domain, cfg.scope)
     try {
       let html = await fetchHttpWithCurlFallback(reqUrl, effCfg, ua)
       // Token 挑战 HTTP 求解: 命中"正在验证浏览器"式 token 重定向盾时, 纯 HTTP 取 token 重放,
@@ -2602,7 +2621,7 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
       if (!looksBlocked(html)) return { html, engine: 'http', blocked: false }
       // auto 模式: 200 但内容疑似挑战壳 —— 若刚种下新 Cookie 或响应体是 JS 跳转壳,
       // 与 403 场景同策略追加带 Cookie 重试(有的站以 200+跳转壳代替 403), 用尽再升级浏览器
-      const gotNewCookieOk = cookieJar.count(domain) > cookiesBefore
+      const gotNewCookieOk = cookieJar.count(domain, cfg.scope) > cookiesBefore
       if ((gotNewCookieOk || isJsChallenge(html)) && cookieRetries < MAX_COOKIE_RETRIES) {
         cookieRetries++
         // 59-A: 200+挑战壳重试时换 UA 家族 —— WAF 可能按 UA 家族封锁, 同家族 UA 换版本无效
@@ -2622,7 +2641,7 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
         if (solved) return { html: solved, engine: 'http', blocked: false }
       }
       if (fallbackStatus.includes(lastStatus)) {
-        const gotNewCookie = cookieJar.count(domain) > cookiesBefore
+        const gotNewCookie = cookieJar.count(domain, cfg.scope) > cookiesBefore
         if ((gotNewCookie || isJsChallenge(bodyHtml)) && cookieRetries < MAX_COOKIE_RETRIES) {
           cookieRetries++
           // 59-A: 403/412/429/503 Cookie 重试时换 UA 家族 —— 同家族 UA 反复撞 WAF 封锁无法脱困
@@ -2633,8 +2652,8 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
         // ff-b③: 403 且罐中已有会话但无新 Cookie —— 疑"陈旧会话 Cookie 被目标端拒绝"
         // (挑战 Cookie 与出口 IP/UA 绑定, 出口轮换后旧罐变毒药)。清空该域罐以全新会话
         // 重试一次(有 cookieRetries 上限兜底不死循环); 罐为空则直接 break 升级浏览器
-        if (lastStatus === 403 && cookieJar.count(domain) > 0 && cookieRetries < MAX_COOKIE_RETRIES) {
-          cookieJar.clear(domain)
+        if (lastStatus === 403 && cookieJar.count(domain, cfg.scope) > 0 && cookieRetries < MAX_COOKIE_RETRIES) {
+          cookieJar.clear(domain, cfg.scope)
           cookieRetries++
           // 59-A: 陈旧会话清罐重试同样换 UA 家族 —— 旧 Cookie 与旧 UA 绑定, 换 UA + 清罐 = 全新身份
           ua = pickUaFromDifferentFamily(domain, ua, cfg)
@@ -2791,7 +2810,7 @@ export async function fetchBinary(
       res = hopRes
       if (cfg.autoCookie !== false) {
         const setCookies = typeof hopRes.headers.getSetCookie === 'function' ? hopRes.headers.getSetCookie() : []
-        if (setCookies.length) cookieJar.store(originHost(hopUrl), setCookies)
+        if (setCookies.length) cookieJar.store(originHost(hopUrl), setCookies, cfg.scope)
       }
       const location = hopRes.headers.get('location')
       if (hopRes.status >= 300 && hopRes.status < 400 && location) {

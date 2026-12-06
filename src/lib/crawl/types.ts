@@ -93,6 +93,10 @@ export interface PageRule {
 export interface FetchConfig {
   /** auto: HTTP失败自动切浏览器渲染; http: 纯HTTP; browser: 强制浏览器 */
   engine: 'auto' | 'http' | 'browser'
+  /** 任务隔离命名空间(借鉴关关多任务并行模型): 非空时 Cookie 罐键与 UA 域钉扎按
+   *  scope 隔离 —— 同站不同任务的会话/UA 互不可见(任务A毒化 cookie 不感染任务B);
+   *  runner 传 taskId; 空 = 共享默认罐(向后兼容) */
+  scope?: string
   /** ua: rotate 每次随机UA | fixed 固定随机一次 | custom 自定义UA |
    *  mobile 移动UA子集(池内 iPhone/iPad/Android, 同域钉扎) |
    *  desktop 桌面UA子集(池内 Windows/Mac/Linux, 同域钉扎)。

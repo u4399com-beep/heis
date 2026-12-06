@@ -476,7 +476,7 @@ export class TaskRunner {
             const searchUrl = cfg.rule.search.urlTemplate.replace('{keyword}', encodeURIComponent(keyword))
             await this.log(taskId, 'info', `单本模式按书名搜索源站: ${keyword} → ${searchUrl.slice(0, 120)}`)
             try {
-              const sres = await fetchPage(searchUrl, buildFetch(cfg.rule, cfg.fetchOverride))
+              const sres = await fetchPage(searchUrl, buildFetch(cfg.rule, cfg.fetchOverride, taskId))
               if (!sres.blocked && sres.html) {
                 const parsedSearch = parseList(sres.html, searchUrl, {
                   enabled: true,
@@ -518,7 +518,7 @@ export class TaskRunner {
             // zz-b: 当页间隔取值同时作为同 host 准入最小间隔(逐页重新随机, 取值时机在请求前);
             // 列表页之间的既有 sleepGap(cfg.interval()) 保持每页独立随机, 节奏语义不变
             const pageGapMs = cfg.interval()
-            const res = await this.gateFetch(taskId, url, buildFetch(cfg.rule, cfg.fetchOverride), { minGapMs: pageGapMs })
+            const res = await this.gateFetch(taskId, url, buildFetch(cfg.rule, cfg.fetchOverride, taskId), { minGapMs: pageGapMs })
             await this.log(taskId, 'info', `列表页 P${p}: ${url} (引擎:${res.engine})`)
             // 修复: 真实站点规则(101kks/uukanshu/23qb/ixdzs8/5165)的列表书籍链接字段均命名
             // bookUrl 而非 url —— 原 ['url'] 单字段取法使列表页整库采集模式对全部真实规则
@@ -770,7 +770,7 @@ export class TaskRunner {
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
     // ab-b: 书籍页同为采集目标站请求, 同款传当次随机 interval 作同 host 准入最小间隔
     // (逐次重新取值, 在线调参语义与章节批次/列表页一致; 关闭 zz-b 遗留"不传=0 瞬时解除节流"缺口)
-    const bookRes = await this.gateFetch(taskId, bookUrl, { ...buildFetch(rule, fetchOverride) }, { minGapMs: nextInterval() })
+    const bookRes = await this.gateFetch(taskId, bookUrl, { ...buildFetch(rule, fetchOverride, taskId) }, { minGapMs: nextInterval() })
     // 纯JSON API站适配: fetcher 的"极短内容判拦"是 HTML 挑战壳启发式, 会把百来字节的
     // 书籍API JSON(bqg713 /api/book ≈150字符)误判为 blocked —— 响应体是合法JSON时
     // 必然是API数据而非挑战页(挑战页永远是HTML), JSON有效即放行
@@ -898,7 +898,7 @@ export class TaskRunner {
     // ---------- 4. 目录页(预留分页 + 乱序重排 + 去重) ----------
     await waitIfPaused()
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
-    const fetchCfgBase = buildFetch(rule, fetchOverride)
+    const fetchCfgBase = buildFetch(rule, fetchOverride, taskId)
     // ff-b②: Referer 链伪造(规则 fetch.refererChain=true 时生效) —— 目录/章节请求携带
     // 书籍页 URL 作 Referer(真实"上一级页面"同链路语义, 很多站校验 Referer 同域/同链路);
     // 未启用时不注入字段, 行为与原先完全一致(零回归)
@@ -1890,7 +1890,7 @@ export class TaskRunner {
     myEpoch: number,
   ): Promise<void> {
     try {
-      const bin = await fetchBinary(coverUrl, { ...buildFetch(rule, fetchOverride), engine: 'http' })
+      const bin = await fetchBinary(coverUrl, { ...buildFetch(rule, fetchOverride, taskId), engine: 'http' })
       if (!bin) return
       const saved = await saveCoverWebp(bin.buf, `book_${Date.now()}_${Math.floor(Math.random() * 9999)}`)
       if (!saved) return
@@ -1960,7 +1960,9 @@ function parseFetchOverride(raw: string | null | undefined): Partial<FetchConfig
   }
 }
 
-function buildFetch(rule: RuleConfig, override: Partial<FetchConfig>): Partial<FetchConfig> {
-  return { ...rule.fetch, ...override }
+/** buildFetch: 规则 fetch 段 + 任务覆盖 + 任务隔离 scope(借鉴关关: 多任务并行时
+ *  同站不同任务的 Cookie 罐/UA 域钉扎按 taskId 命名空间隔离, 毒化会话互不感染) */
+function buildFetch(rule: RuleConfig, override: Partial<FetchConfig>, scope?: string): Partial<FetchConfig> {
+  return { ...rule.fetch, ...override, ...(scope ? { scope } : {}) }
 }
 
