@@ -5,6 +5,7 @@ import { ok, fail } from '@/lib/api'
 import { readChapterTxt } from '@/lib/crawl/storage'
 import { withGuard, str, validateCuid } from '../../_lib/http'
 import { toTraditionalText, toTraditionalHtml, getChapterTranslation, LANG_ZH_TW, LANG_EN } from '@/lib/translate'
+import { encodeContent } from '@/lib/anti-crawl'
 
 export async function GET(req: Request) {
   return withGuard(async () => {
@@ -67,7 +68,12 @@ export async function GET(req: Request) {
         id: ch.id,
         idx: ch.idx,
         title: chapterTitle,
-        content,
+        // 反爬(差异化 aaawz 方案): 正文段落打乱 + XOR 密钥流 + base64, 密钥随响应下发;
+        // 前端 fetchChapter 解码后渲染。爬虫直连 API 只能拿到乱序密文段, 需逆向 JS 还原
+        ...(() => {
+          const { enc, key } = encodeContent(content)
+          return { contentEnc: enc, contentKey: key }
+        })(),
         wordCount: ch.wordCount,
         storage: ch.storage,
       },

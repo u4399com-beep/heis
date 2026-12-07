@@ -83,6 +83,9 @@ export interface ChapterData {
     idx: number
     title: string
     content: string
+    /** 反爬编码正文(API 返回段落打乱+XOR 密文, fetchChapter 解码后填入 content) */
+    contentEnc?: string[]
+    contentKey?: string
     wordCount: number
   }
   book: {

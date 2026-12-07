@@ -2,6 +2,7 @@
 // 前台 API fetch 封装 — 统一 { ok, data } 解包
 // ============================================================
 import { fetchEnvelope } from '@/lib/fetch-client'
+import { decodeContent } from '@/lib/anti-crawl'
 import type {
   BookDetail,
   BookItem,
@@ -78,11 +79,16 @@ export function fetchBook(id: string, tocPage = 1, tocSize = 100): Promise<BookD
   return get<BookDetailData>(`/api/public/book?${sp.toString()}`)
 }
 
-/** 章节正文 + 上一章/下一章。lang: zh-CN(默认) | zh-TW(繁体) | en(英文) */
-export function fetchChapter(id: string, lang?: string): Promise<ChapterData> {
+/** 章节正文 + 上一章/下一章。lang: zh-CN(默认) | zh-TW(繁体) | en(英文)
+ *  反爬解码: API 返回段落打乱+XOR 密文(contentEnc/contentKey), 此处统一解码为明文 content */
+export async function fetchChapter(id: string, lang?: string): Promise<ChapterData> {
   const sp = new URLSearchParams({ id })
   if (lang && lang !== 'zh-CN') sp.set('lang', lang)
-  return get<ChapterData>(`/api/public/chapter?${sp.toString()}`)
+  const data = await get<ChapterData>(`/api/public/chapter?${sp.toString()}`)
+  if (data.chapter.contentEnc?.length && data.chapter.contentKey) {
+    data.chapter.content = decodeContent(data.chapter.contentEnc, data.chapter.contentKey)
+  }
+  return data
 }
 
 /** 全站搜索 */
