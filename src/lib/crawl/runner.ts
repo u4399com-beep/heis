@@ -953,6 +953,27 @@ export class TaskRunner {
       await this.log(taskId, 'info', `同书去重(SEO): 跳过长尾词变体《${rawBookName}》(同《${existing.name}》同作者${author}, URL不同)`)
       return 'skipped'
     }
+    // 简介指纹去重(SEO 变体终极兜底): 站点把同一本书用书名变形(前缀替换/人物名后缀/
+    // 纯人物名)重复生成多本, 书名完全不同但简介相同。cleanSeoBookName 只去末尾后缀,
+    // 无法处理"大佬十代单传我为他一胎生四宝" vs "一胎四宝薄宴沉唐暖宁" vs "薄宴沉唐暖宁"
+    // 这类变形。用简介前150字(去空白)指纹匹配同作者已入库的书, 命中即跳过只采一本。
+    if (!existing && intro) {
+      const introFp = intro.replace(/\s/g, '').slice(0, 150)
+      if (introFp.length > 20) {
+        const candidates = await db.book.findMany({
+          where: { author, sourceUrl: { not: bookUrl } },
+          select: { id: true, name: true, intro: true },
+          take: 60,
+        })
+        for (const c of candidates) {
+          const cFp = (c.intro || '').replace(/\s/g, '').slice(0, 150)
+          if (cFp.length > 20 && cFp === introFp) {
+            await this.log(taskId, 'info', `同书去重(简介): 跳过SEO变形变体《${rawBookName}》(同《${c.name}》简介相同, 同作者${author})`)
+            return 'skipped'
+          }
+        }
+      }
+    }
     let bookId: string
     const bookData = {
       name: bookName, author, categoryId, intro, status: detectedStatus,
