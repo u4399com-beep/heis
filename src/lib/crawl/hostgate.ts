@@ -31,12 +31,16 @@
 //     rateLimitedUntil = 源站限流【准入】的停手窗 —— 冷却的是所有请求准入(期间一个不放)
 // ============================================================
 
-/** 同 host 在飞上限默认值(章节抓取场景) */
-export const HOST_GATE_DEFAULT_LIMIT = 3
+/** 同 host 在飞上限默认值(章节抓取场景)
+ *  两阶段并行后多本书同站请求累积, 原 limit=3 排队深致 30s 超时频发;
+ *  blqiuge 等源站实测可扛 5 并发, 提至 5 减少排队(降额链仍可降到 1) */
+export const HOST_GATE_DEFAULT_LIMIT = 5
 export const HOST_GATE_MIN_LIMIT = 1
 export const HOST_GATE_MAX_LIMIT = 10
-/** 槽满等待超时上限 */
-export const HOST_GATE_WAIT_TIMEOUT_MS = 30_000
+/** 槽满等待超时上限
+ *  多本并行批次深度(threads×4 钳 24)排队, 源站慢响应时 30s 易超;
+ *  提至 60s 给排队更多余量(超时后章节保持未采集, scanBookCompleteness 补采) */
+export const HOST_GATE_WAIT_TIMEOUT_MS = 60_000
 /** 连续失败≥N 次触发降额 */
 const DERATE_FAIL_STREAK = 3
 /** 降额冷却: 距上次降额 60s 内不再降 */

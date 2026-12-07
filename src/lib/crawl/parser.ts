@@ -238,12 +238,20 @@ export function parseJsonBody(html: string): unknown | undefined {
   // 部分源站 API 响应带 BOM(Java/PHP 默认输出 / 编辑器误存), 原 trim 不剥即整体失效
   const trimmed = html.trim()
   const s = trimmed.charCodeAt(0) === 0xfeff ? trimmed.slice(1) : trimmed
-  if (!s || (s[0] !== '{' && s[0] !== '[')) return undefined
-  try {
-    return JSON.parse(s)
-  } catch {
-    return undefined
+  if (!s) return undefined
+  // 直接 JSON 解析(标准 JSON 响应: 以 { 或 [ 开头)
+  if (s[0] === '{' || s[0] === '[') {
+    try { return JSON.parse(s) } catch { return undefined }
   }
+  // lz-string 压缩兜底(对标 aaawz.cc api-list/api-info): 响应是 lz-string
+  // compressToBase64 编码的 JSON 字符串(非 {/[ 开头), 解码后再 JSON.parse
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { decompressFromBase64 } = require('lz-string')
+    const dec = decompressFromBase64(s)
+    if (dec && (dec[0] === '{' || dec[0] === '[')) return JSON.parse(dec)
+  } catch { /* lz-string 未安装或非该格式 */ }
+  return undefined
 }
 
 /** JSON 点路径取值(语法契约见 types.ts FieldRule 注释):
@@ -437,8 +445,9 @@ export function urlVars(url: string): Record<string, string> {
     u.searchParams.forEach((v, k) => {
       if (k && k.length <= 40) out['q.' + k] = v
     })
-    // path 数字片段: /api-chapterlist-2854-17 → d.0=2854 d.1=17
-    const nums = u.pathname.match(/\d+/g)
+    // path + hash 数字片段: /api-chapterlist-2854-17 → d.0=2854 d.1=17;
+    //   hash URL #/book/2854/17 → pathname='/' 无数字, 需含 hash 才能提取 tid/siteid
+    const nums = (u.pathname + u.hash).match(/\d+/g)
     if (nums) {
       for (let i = 0; i < nums.length && i < 10; i++) out['d.' + i] = nums[i]
     }
