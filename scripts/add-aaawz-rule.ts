@@ -60,7 +60,7 @@ const AAAWZ_RULE = {
     },
     pagination: { enabled: false, maxPages: 1 },
   },
-  fetch: { engine: 'auto', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2 },
+  fetch: { engine: 'http', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2 },
   clean: {
     removeSelectors: ['.top-nav', '.touch-areas', 'button', 'script', 'style', 'iframe'],
     adPatterns: [],

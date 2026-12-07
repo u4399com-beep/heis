@@ -362,7 +362,10 @@ function normalizeUrlKey(u: string): string {
     const params = new URLSearchParams(url.search)
     const sorted = Array.from(params.entries()).sort(([a], [b]) => a.localeCompare(b))
     const qs = sorted.length > 0 ? '?' + sorted.map(([k, v]) => `${k}=${v}`).join('&') : ''
-    return `${host}${pathname}${qs}`
+    // hash URL(SPA 路由如 aaawz #/read/2854/17/521087): pathname='/' 所有章节 URL 规范化
+    // 后相同, seenUrl 去重会把全目录压成 1 章。hash 是 SPA URL 的区分部分, 必须纳入 key
+    const hash = url.hash || ''
+    return `${host}${pathname}${qs}${hash}`
   } catch {
     return u
   }
