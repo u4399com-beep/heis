@@ -1,11 +1,48 @@
 // ============================================================
-// 内容清洗系统 — 广告清洗 / HTML标签规范 / 段落规整 / 繁体→简体
+// 内容清洗系统 — 广告清洗 / HTML标签规范 / 段落规整 / 繁体→简体 / 字体反爬还原
 // 适用于 书籍信息 / 章节目录 / 章节内容
 // ============================================================
 import * as cheerio from 'cheerio'
 import * as OpenCC from 'opencc-js'
 import { type CleanConfig, DEFAULT_CLEAN_CONFIG } from './types'
 import { stripInteractiveContent } from './parser'
+import { readFileSync } from 'fs'
+import { resolve } from 'path'
+
+// ---------- 字体反爬还原(对标 aaawz.cc 字形交换) ----------
+// 源站(如 aaawz.cc)用自定义字体把字符的字形换成真实字: 字符"蛐"的字形画"分",
+// 采集到的文本是字符码("蛐"), 需用字体 cmap 映射还原真实字("分")。
+// 映射表 JSON(码点hex→真实字码点)由 scripts/gen-aaawz-font-map.py 用字形位图对比生成,
+// 路径由 rule.clean.fontMapFile 配置。映射表进程内缓存(单例, 避免逐章重复读盘)。
+const fontMapCache = new Map<string, Map<number, number>>()
+function loadFontMap(file: string): Map<number, number> | null {
+  const hit = fontMapCache.get(file)
+  if (hit) return hit
+  try {
+    const raw = readFileSync(resolve(process.cwd(), file), 'utf8')
+    const obj = JSON.parse(raw) as Record<string, number>
+    const m = new Map<number, number>()
+    for (const k of Object.keys(obj)) m.set(parseInt(k, 16), obj[k])
+    fontMapCache.set(file, m)
+    return m
+  } catch {
+    return null
+  }
+}
+/** 字体映射还原: 字符码→真实字(映射表未收录的字符原样保留) */
+export function applyFontMap(text: string, cfgOverride?: Partial<CleanConfig>): string {
+  const file = cfgOverride?.fontMapFile
+  if (!file || !text) return text
+  const m = loadFontMap(file)
+  if (!m) return text
+  let out = ''
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)
+    const real = m.get(cp)
+    out += real !== undefined ? String.fromCharCode(real) : ch
+  }
+  return out
+}
 
 // ---------- 繁体→简体转换(OpenCC, 采集源为繁体时自动启用) ----------
 // 设计: 逐段检测"繁体独有字"命中才触发转换 —— 简体源站零误转, 繁体源站任意段落必然
@@ -211,7 +248,7 @@ export function cleanContentHtml(raw: string, cfgOverride?: Partial<CleanConfig>
     // 会把词组保护外的「乾县」继续转成「干县」), 双重转换是真实的简体损坏路径
     // 控制字符剥离(\b 退格等源站杂符; \t\n\r 不在剥离类内): 全库实扫发现 2 章孤立 \b
     // 随正文入库(dd 轮), 输出层统一剥离一次
-    return text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+    return applyFontMap(text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, ''), cfg)
   }
 
   // HTML模式
@@ -353,7 +390,7 @@ export function cleanContentHtml(raw: string, cfgOverride?: Partial<CleanConfig>
   //    (规范化前)匹配不到 —— 出口补扫兜底(实测 blqiuge <br> 源 224 章全漏)
   out = cleanResidualFragments(out)
   // 同上: HTML 模式出口同样剥离控制字符(源站 \b 杂符曾随 <p>\b话虽… 入库)
-  return out.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim()
+  return applyFontMap(out.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim(), cfg)
 }
 
 // 广告正则清洗的 URL 保护例外(y-a重放): 默认首条广告正则

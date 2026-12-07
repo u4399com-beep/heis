@@ -224,6 +224,11 @@ export interface CleanConfig {
   filterFinished?: boolean
   /** 书级过滤: 跳过指定书名(对标关关 FilterNovel), 子串匹配, 命中即跳过该书 */
   filterNovelNames?: string[]
+  /** 字体反爬还原(对标 aaawz.cc 字形交换): 源站用自定义字体把字符的字形换成真实字
+   *  (如字符"蛐"的字形画"分"), 采集到的文本是字符码需用字体 cmap 映射还原.
+   *  fontMapFile=映射表 JSON 文件路径(码点hex→真实字码点), 由 scripts/gen-aaawz-font-map.py 生成;
+   *  应用于所有文本字段(书名/作者/简介/章节标题/正文), 与 adPatterns 同为数据清洗范围 */
+  fontMapFile?: string
 }
 
 /** 完整规则配置 */
@@ -962,5 +967,8 @@ export function sanitizeCleanConfig(v: unknown): CleanConfig | undefined {
   // 书级过滤: 跳过指定书名(对标关关 FilterNovel)
   const fNames = safeStrArr(r.filterNovelNames, 100, 200)
   if (fNames && fNames.length) out.filterNovelNames = fNames
+  // 字体反爬还原映射表(对标 aaawz.cc 字形交换): JSON 文件路径
+  const fontMap = safeStr(r.fontMapFile, 300)
+  if (fontMap !== undefined) out.fontMapFile = fontMap
   return out
 }

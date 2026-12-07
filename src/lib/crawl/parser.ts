@@ -425,7 +425,10 @@ export function jsonToString(v: unknown): string {
   return ''
 }
 
-/** 页面URL → const模板 vars(`q.参数名` → 查询参数值): 书页 /api/book?id=2530 → { 'q.id': '2530' } */
+/** 页面URL → const模板 vars(`q.参数名` → 查询参数值): 书页 /api/book?id=2530 → { 'q.id': '2530' }
+ *  扩展(字体反爬站适配): `d.N` → URL path 中第 N 个数字串(0基), 用于 RESTful 风格 URL
+ *  (如 /api-chapterlist-2854-17 → d.0=2854, d.1=17), 配合 const 模板构造关联 URL
+ *  (章节 URL api-chapter-{d.0}-{d.1}-{cid} 从目录 URL 提取 tid/siteid) */
 export function urlVars(url: string): Record<string, string> {
   const out: Record<string, string> = {}
   if (!url) return out
@@ -434,6 +437,11 @@ export function urlVars(url: string): Record<string, string> {
     u.searchParams.forEach((v, k) => {
       if (k && k.length <= 40) out['q.' + k] = v
     })
+    // path 数字片段: /api-chapterlist-2854-17 → d.0=2854 d.1=17
+    const nums = u.pathname.match(/\d+/g)
+    if (nums) {
+      for (let i = 0; i < nums.length && i < 10; i++) out['d.' + i] = nums[i]
+    }
   } catch {
     /* 非法URL: 无vars */
   }

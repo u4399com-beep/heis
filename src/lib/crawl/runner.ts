@@ -11,7 +11,7 @@ import { type RuleConfig, type TocItem, type FetchConfig, parseRuleConfig, sanit
 import { fetchPage, fetchBinary, checkBrowser, type FetchResult, effectiveHostGateLimit } from './fetcher'
 import { acquireHostGate, releaseHostGate, reportHostSuccess, reportHostFailure, reportHostRateLimited, hostGateSnapshot, hostGateKeyOf } from './hostgate'
 import { parseList, parseBook, parseToc, parseContent, parseJsonBody, absolutize } from './parser'
-import { cleanContentHtml, cleanIntro, cleanChapterTitle, cleanTextField } from './cleaner'
+import { cleanContentHtml, cleanIntro, cleanChapterTitle, cleanTextField, applyFontMap } from './cleaner'
 import { shingles, jaccard } from './compare'
 import { reorderToc } from './sorter'
 import { saveChapterTxt, saveCoverWebp, saveContentImage, deleteBookTxt, ensureDirs } from './storage'
@@ -869,6 +869,17 @@ export class TaskRunner {
     }
     await this.log(taskId, 'info', `书籍页: ${bookUrl} (引擎:${bookRes.engine}, ${bookRes.html.length}字节)`)
     const parsed = parseBook(bookRes.html, bookUrl, rule.book)
+    // 字体反爬还原(对标 aaawz.cc 字形交换): 源站用自定义字体把字形换成真实字,
+    // 解析出的字段是字符码(如"蛐"实际字形"分"), 立即用映射表还原真实字
+    const fontMapCfg = rule.clean as { fontMapFile?: string } | undefined
+    if (fontMapCfg?.fontMapFile) {
+      parsed.name = applyFontMap(parsed.name, fontMapCfg)
+      parsed.author = applyFontMap(parsed.author, fontMapCfg)
+      parsed.intro = applyFontMap(parsed.intro, fontMapCfg)
+      parsed.category = applyFontMap(parsed.category, fontMapCfg)
+      parsed.latestChapter = applyFontMap(parsed.latestChapter, fontMapCfg)
+      parsed.status = applyFontMap(parsed.status, fontMapCfg)
+    }
     const adPats = rule.clean?.adPatterns
     const rawBookName = cleanTextField(parsed.name, 120, adPats) || cleanTextField(listFields?.name, 120, adPats)
       || new URL(bookUrl).pathname.slice(1, 30) || '未知书名'
@@ -1046,6 +1057,10 @@ export class TaskRunner {
 
     const tocRes = await extractToc(bookRes.html, bookUrl)
     let tocItems = reorderToc(tocRes.items)
+    // 字体反爬还原: 章节标题同样是字符码(如"艰1焦 脉屠"实际"第1章 空屋")
+    if (fontMapCfg?.fontMapFile) {
+      for (const item of tocItems) item.title = applyFontMap(item.title, fontMapCfg)
+    }
     await this.log(taskId, 'success', `目录解析完成: ${tocItems.length} 章(含翻页${tocRes.pages}页, 乱序重排+去重后)`)
 
     await waitIfPaused()
