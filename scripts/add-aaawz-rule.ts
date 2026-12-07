@@ -54,13 +54,15 @@ const AAAWZ_RULE = {
   },
   content: {
     enabled: true,
-    // browser 渲染阅读页(浏览器完成 lz-string 解码 + 第二层动态映射), CSS 提取阅读页
+    // browser 渲染阅读页(浏览器完成 lz-string 解码 + 第二层动态映射), CSS 提取正文
     fields: {
-      content: { type: 'css', expression: '.reading-page', attr: 'html' },
+      content: { type: 'css', expression: '.reading-page .content', attr: 'html' },
     },
     pagination: { enabled: false, maxPages: 1 },
   },
-  fetch: { engine: 'http', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2 },
+  fetch: { engine: 'http', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2,
+    // SPA hash URL 渲染: 等待 .reading-page 出现 + waitMs 等 SPA 异步加载正文段落
+    waitSelector: '.reading-page', waitMs: 3000 },
   clean: {
     removeSelectors: ['.top-nav', '.touch-areas', 'button', 'script', 'style', 'iframe'],
     adPatterns: [],

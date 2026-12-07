@@ -1128,7 +1128,9 @@ async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): 
     // UA 字符串三方自洽(含移动分支); 与 Obscura 同一 helper, 失败容忍(JS 面仍有身份脚本)
     await applyUaCdpOverride(page, ua)
     if (cfg.waitSelector) {
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
+      // SPA hash URL(如 aaawz #/read/...): domcontentloaded 可能因 SPA 多次异步导航不稳定;
+      // 'commit' 只等导航收到响应头(最轻量), 后续 waitForSelector 等 SPA 渲染目标元素
+      await page.goto(url, { waitUntil: 'commit', timeout: timeoutMs }).catch(() => {})
       try { await page.waitForSelector(cfg.waitSelector, { timeout: cfg.waitMs || 8000 }) } catch { /* 容忍 */ }
     } else {
       await page.goto(url, { waitUntil: 'networkidle', timeout: timeoutMs }).catch(async () => {

@@ -1289,9 +1289,16 @@ export class TaskRunner {
         return 'no-url'
       }
 
+      // SPA hash URL(如 aaawz #/read/...): HTTP 抓不到内容(SPA 无 SSR), 自动切 browser 引擎渲染
+      // 其余章节 URL 保持规则 engine(http/curl/auto)。实现 per-chapter engine 适配:
+      // list/book/toc 用 http(JSON API), content 用 browser(SPA 渲染) 同一规则内共存
+      const isSpaHash = q.url.includes('#/')
+      const chFetchCfg = isSpaHash ? { ...fetchCfg, engine: 'browser' as const } : fetchCfg
+      const chContentCfg = isSpaHash ? { ...contentFetchCfg, engine: 'browser' as const } : contentFetchCfg
+
       let pageRes: FetchResult
       try {
-        pageRes = await this.gateFetch(taskId, q.url, fetchCfg, { minGapMs: interval })
+        pageRes = await this.gateFetch(taskId, q.url, chFetchCfg, { minGapMs: interval })
         if (pageRes.blocked && parseJsonBody(pageRes.html) === undefined) {
           throw new Error('章节页疑似被拦截(验证码/JS挑战)')
         }
@@ -1313,7 +1320,7 @@ export class TaskRunner {
         try {
           pageRes = await this.gateFetch(
             taskId, q.url,
-            { ...fetchCfg, engine: 'browser', waitMs: Math.max(fetchCfg.waitMs || 0, 2500) },
+            { ...chFetchCfg, engine: 'browser', waitMs: Math.max(chFetchCfg.waitMs || 0, 2500) },
             { minGapMs: interval },
           )
           if (pageRes.blocked) {
@@ -1325,7 +1332,7 @@ export class TaskRunner {
           throw firstErr
         }
       }
-      const parsedC = await parseContent(q.url, pageRes.html, rule.content, contentFetchCfg)
+      const parsedC = await parseContent(q.url, pageRes.html, rule.content, chContentCfg)
       let cleaned = cleanContentHtml(parsedC.content, rule.clean)
       // 正文图片本地化(对标关关 PubContentImages + DownImage)
       if ((rule.clean as any)?.downloadContentImages && /<img\b/i.test(cleaned)) {
@@ -1335,7 +1342,7 @@ export class TaskRunner {
           const abs = absolutize(src, q.url)
           if (!/^https?:\/\//i.test(abs)) continue
           try {
-            const ires = await fetchBinary(abs, contentFetchCfg)
+            const ires = await fetchBinary(abs, chContentCfg)
             if (!ires?.buf) continue
             const savedName = await saveContentImage(ires.buf, abs)
             if (savedName) {
