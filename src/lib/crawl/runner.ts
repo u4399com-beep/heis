@@ -869,17 +869,12 @@ export class TaskRunner {
     }
     await this.log(taskId, 'info', `书籍页: ${bookUrl} (引擎:${bookRes.engine}, ${bookRes.html.length}字节)`)
     const parsed = parseBook(bookRes.html, bookUrl, rule.book)
-    // 字体反爬还原(对标 aaawz.cc 字形交换): 源站用自定义字体把字形换成真实字,
-    // 解析出的字段是字符码(如"蛐"实际字形"分"), 立即用映射表还原真实字
+    // 字体反爬还原(对标 aaawz.cc 字形交换): fontMap 只用于字符码字段(api-chapterlist
+    // title / api-chapter content), 不用于 book 字段 —— aaawz 的 api-info 返回的
+    // articlename/author/intro 已是正确中文(lz-string 解码后无需 fontMap), 强制应用
+    // fontMap 会把正确中文错误转换(如"十日终焉"→"馕穿秀翟")。fontMapCfg 在 toc/content
+    // 清洗时按需应用(tocItems.title / cleanContentHtml 出口)
     const fontMapCfg = rule.clean as { fontMapFile?: string } | undefined
-    if (fontMapCfg?.fontMapFile) {
-      parsed.name = applyFontMap(parsed.name, fontMapCfg)
-      parsed.author = applyFontMap(parsed.author, fontMapCfg)
-      parsed.intro = applyFontMap(parsed.intro, fontMapCfg)
-      parsed.category = applyFontMap(parsed.category, fontMapCfg)
-      parsed.latestChapter = applyFontMap(parsed.latestChapter, fontMapCfg)
-      parsed.status = applyFontMap(parsed.status, fontMapCfg)
-    }
     const adPats = rule.clean?.adPatterns
     const rawBookName = cleanTextField(parsed.name, 120, adPats) || cleanTextField(listFields?.name, 120, adPats)
       || new URL(bookUrl).pathname.slice(1, 30) || '未知书名'
