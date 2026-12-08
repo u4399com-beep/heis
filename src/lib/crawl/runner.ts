@@ -1075,7 +1075,9 @@ export class TaskRunner {
     let tocItems = reorderToc(tocRes.items)
     // 字体反爬还原: 章节标题同样是字符码(如"艰1焦 脉屠"实际"第1章 空屋")
     if (fontMapCfg?.fontMapFile) {
+      await this.log(taskId, 'info', `字体映射还原章节标题(fontMapFile=${fontMapCfg.fontMapFile}, ${tocItems.length}章)`)
       for (const item of tocItems) item.title = applyFontMap(item.title, fontMapCfg)
+      await this.log(taskId, 'info', `字体还原样本: 《${tocItems[0]?.title?.slice(0,20)}》`)
     }
     await this.log(taskId, 'success', `目录解析完成: ${tocItems.length} 章(含翻页${tocRes.pages}页, 乱序重排+去重后)`)
 
