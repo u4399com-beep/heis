@@ -12,8 +12,13 @@ import { resolve } from 'path'
 // ---------- 字体反爬还原(对标 aaawz.cc 字形交换) ----------
 // 源站(如 aaawz.cc)用自定义字体把字符的字形换成真实字: 字符"蛐"的字形画"分",
 // 采集到的文本是字符码("蛐"), 需用字体 cmap 映射还原真实字("分")。
-// 映射表 JSON(码点hex→真实字码点)由 scripts/gen-aaawz-font-map.py 用字形位图对比生成,
-// 路径由 rule.clean.fontMapFile 配置。映射表进程内缓存(单例, 避免逐章重复读盘)。
+// 映射表两种来源:
+//   1. 静态文件: rule.clean.fontMapFile 配置的 JSON(码点hex→真实字码点),
+//      由 scripts/gen-aaawz-font-map.py 用字形级联匹配生成(进程内缓存避免逐章读盘)
+//   2. 动态表(优先): aaawz 字体随会话轮换, runner 采集目录时从 API 响应提取
+//      font.url 后由 src/lib/crawl/fontmap.ts ensureFontMap() 按字体 URL 动态
+//      生成/缓存, 以 CleanConfig.fontMapData(运行时 Map, 不经 JSON 序列化)
+//      注入 —— 优先于静态文件, 会话轮换后映射始终与当前渲染字体一致
 const fontMapCache = new Map<string, Map<number, number>>()
 function loadFontMap(file: string): Map<number, number> | null {
   const hit = fontMapCache.get(file)
@@ -29,17 +34,29 @@ function loadFontMap(file: string): Map<number, number> | null {
     return null
   }
 }
-/** 字体映射还原: 字符码→真实字(映射表未收录的字符原样保留) */
+/** 字体映射还原: 字符码→真实字(映射表未收录的字符原样保留)
+ *  fontMapData(动态表)优先于 fontMapFile(静态文件) */
 export function applyFontMap(text: string, cfgOverride?: Partial<CleanConfig>): string {
+  if (!text) return text
+  const dyn = cfgOverride?.fontMapData
+  if (dyn && dyn.size > 0) {
+    let out = ''
+    for (const ch of text) {
+      const cp = ch.codePointAt(0)
+      const real = dyn.get(cp)
+      out += real !== undefined ? String.fromCodePoint(real) : ch
+    }
+    return out
+  }
   const file = cfgOverride?.fontMapFile
-  if (!file || !text) return text
+  if (!file) return text
   const m = loadFontMap(file)
   if (!m) return text
   let out = ''
   for (const ch of text) {
     const cp = ch.codePointAt(0)
     const real = m.get(cp)
-    out += real !== undefined ? String.fromCharCode(real) : ch
+    out += real !== undefined ? String.fromCodePoint(real) : ch
   }
   return out
 }

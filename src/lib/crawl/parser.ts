@@ -6,6 +6,7 @@
 //           const 常量模板用 {字段名}/{index}/{q.参数} 占位符合成URL
 // ============================================================
 import * as cheerio from 'cheerio'
+import LZString from 'lz-string'
 import { DOMParser } from '@xmldom/xmldom'
 import xpath from 'xpath'
 import { type FieldRule, type PageRule, type TocItem, type ParsedBook, type ParsedContent, hasNestedQuantifier } from './types'
@@ -34,6 +35,14 @@ export function stripTags(html: string): string {
 
 function applyTransform(value: string, rule: FieldRule): string {
   let v = value ?? ''
+  // lz-string 解压(aaawz 类源站 JSON API 字段值是 compressToBase64 压缩串):
+  // 解压失败/非压缩串原样保留 —— 判据是 decompressFromBase64 返回非空字符串
+  if (rule.lzDecode && v) {
+    try {
+      const dec = LZString.decompressFromBase64(v)
+      if (dec) v = dec
+    } catch { /* 非压缩串保留原值 */ }
+  }
   if (rule.stripTags) v = stripTags(v)
   if (rule.replaceFrom !== undefined && rule.replaceFrom !== '') {
     // P0-1(39-A #1): replaceFrom 同样接受用户输入正则, expression 字段已守(line 176/188)

@@ -12,6 +12,7 @@ import { fetchPage, fetchBinary, checkBrowser, type FetchResult, effectiveHostGa
 import { acquireHostGate, releaseHostGate, reportHostSuccess, reportHostFailure, reportHostRateLimited, hostGateSnapshot, hostGateKeyOf } from './hostgate'
 import { parseList, parseBook, parseToc, parseContent, parseJsonBody, absolutize } from './parser'
 import { cleanContentHtml, cleanIntro, cleanChapterTitle, cleanTextField, applyFontMap } from './cleaner'
+import { ensureFontMap } from './fontmap'
 import { shingles, jaccard } from './compare'
 import { reorderToc } from './sorter'
 import { saveChapterTxt, saveCoverWebp, saveContentImage, deleteBookTxt, ensureDirs } from './storage'
@@ -105,6 +106,9 @@ interface BookManifest {
   listFields?: { name?: string; author?: string; intro?: string; category?: string }
   adPats: string[] | undefined
   detectedStatus: 'completed' | 'ongoing' | 'unknown'
+  // 动态字体映射表(aaawz 字体随会话轮换, collectBookMeta 从 toc API 响应提取 font.url
+  // 后由 fontmap.ts ensureFontMap 按字体 URL 生成/缓存; Phase B 正文清洗注入用)
+  fontMap?: Map<number, number>
   // per-book 去重状态(对标关关 EqualsChapter 本书范围内比对)
   contentHashCounts: Map<string, number>
   dupRing: Set<string>[]
@@ -1020,6 +1024,16 @@ export class TaskRunner {
     const contentFetchCfg: Partial<FetchConfig> = { ...fetchCfg, pageFetch: pageFetchGated }
 
     const extractToc = async (html: string, baseUrl: string): Promise<{ items: TocItem[]; pages: number; tocUrl: string }> => {
+      // aaawz 类源站: toc API 响应(JSON)携带 font:{family,url}(字形交换反爬字体,
+      // 随会话轮换) —— 提取后由 ensureFontMap 动态生成映射表(静态表跨会话必失效)
+      const sniffFontUrl = async (rawHtml: string, base: string): Promise<string | ''> => {
+        try {
+          const j = parseJsonBody(rawHtml) as { font?: { url?: string } } | undefined
+          const u = j?.font?.url
+          if (typeof u === 'string' && u.length > 0) return absolutize(u, base) || ''
+        } catch { /* 非 JSON 响应/无 font 字段 */ }
+        return ''
+      }
       if (rule.toc.tocLink?.expression) {
         try {
           const { extractField, urlVars } = await import('./parser')
@@ -1036,6 +1050,7 @@ export class TaskRunner {
               page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() })
             }
             await this.log(taskId, 'info', `目录页(tocLink): ${abs} (${page.html.length}字节)`)
+            detectedFontUrl = await sniffFontUrl(page.html, abs)
             const r1 = await parseToc(abs, page.html, rule.toc, tocFetchCfg)
             if (r1.items.length) return { items: r1.items, pages: r1.pages, tocUrl: abs }
           }
@@ -1046,7 +1061,10 @@ export class TaskRunner {
       const r2 = await parseToc(baseUrl, html, rule.toc, tocFetchCfg, async (page, found) => {
         if (page % 5 === 0) await this.log(taskId, 'info', `目录解析中… 第${page}页 已发现${found}章`)
       })
-      if (r2.items.length) return { items: r2.items, pages: r2.pages, tocUrl: baseUrl }
+      if (r2.items.length) {
+        if (!detectedFontUrl) detectedFontUrl = await sniffFontUrl(html, baseUrl)
+        return { items: r2.items, pages: r2.pages, tocUrl: baseUrl }
+      }
       try {
         const ch = await import('cheerio')
         const $ = ch.load(html)
@@ -1071,11 +1089,25 @@ export class TaskRunner {
       return { items: r2.items, pages: r2.pages, tocUrl: baseUrl }
     }
 
+    let detectedFontUrl = '' // aaawz 类源站 toc API 响应携带的字体 URL(font.url, 随会话轮换)
     const tocRes = await extractToc(bookRes.html, bookUrl)
     let tocItems = reorderToc(tocRes.items)
     // 字体反爬还原: 章节标题同样是字符码(如"艰1焦 脉屠"实际"第1章 空屋")
+    // 动态映射表(按 toc 响应 font.url 现场生成)优先于静态 fontMapFile —— aaawz 字体
+    // 随会话轮换, 静态表跨会话必然全错(实测旧表把"衤"→"鹪"而非"第")
+    let fontMapData: Map<number, number> | undefined
     if (fontMapCfg?.fontMapFile) {
-      for (const item of tocItems) item.title = applyFontMap(item.title, fontMapCfg)
+      if (detectedFontUrl) {
+        try {
+          fontMapData = await ensureFontMap(detectedFontUrl, (msg) => void this.log(taskId, 'info', msg))
+        } catch (e: any) {
+          await this.log(taskId, 'warn', `动态字体映射生成失败, 回退静态表: ${e?.message?.slice(0, 100)}`)
+        }
+      } else {
+        await this.log(taskId, 'warn', 'toc 响应未携带 font.url, 使用静态映射表(若源站字体已轮换可能失准)')
+      }
+      const mapCfg = fontMapData ? { ...fontMapCfg, fontMapData } : fontMapCfg
+      for (const item of tocItems) item.title = applyFontMap(item.title, mapCfg)
       // 标题模式后处理: aaawz 全部标题为"第N章 xxx"模式, 映射表对动态字符替换的
       // 部分字符(约3%)位图对比匹配错误(如"娱"→"辱"而非"第"), 用高频结构模式兜底:
       // 数字前单CJK字符→"第", 数字后(允许空格)单CJK字符→"章"(幂等: 已是"第N章"不变)
@@ -1257,6 +1289,7 @@ export class TaskRunner {
       bookId, bookName, bookUrl, tocItems, queue,
       fetchCfg, contentFetchCfg, errPattern,
       rule, taskCfg, listFields, adPats, detectedStatus,
+      fontMap: fontMapData,
       contentHashCounts: new Map(), dupRing: [],
       placeholderSkipped: 0, filteredChapters,
       remaining: queue.length, chaptersDone: 0, finalized: false,
@@ -1334,7 +1367,25 @@ export class TaskRunner {
         }
       }
       const parsedC = await parseContent(q.url, pageRes.html, rule.content, chContentCfg)
-      let cleaned = cleanContentHtml(parsedC.content, rule.clean)
+      // 内容响应字体动态映射: aaawz 类源站内容 API 响应携带 font.url(与 toc 字体不同!
+      // 实测 toc= eef18399 / content= 90a8ffc1), 必须按本响应字体生成映射表 ——
+      // 内容字体映射优先于 manifest.fontMap(toc 字体)与静态表
+      let contentFontMap: Map<number, number> | undefined
+      try {
+        const j = parseJsonBody(pageRes.html) as { font?: { url?: string } } | undefined
+        const u = j?.font?.url
+        if (typeof u === 'string' && u.length > 0) {
+          const abs = absolutize(u, q.url)
+          if (/^https?:\/\//.test(abs)) {
+            contentFontMap = await ensureFontMap(abs).catch(() => undefined)
+            if (!contentFontMap) await this.log(taskId, 'warn', `内容字体映射生成失败, 回退 toc/静态表: ${abs.slice(-30)}`)
+          }
+        }
+      } catch { /* 非 JSON 响应(browser 渲染/HTML 站) */ }
+      const cleanCfg = contentFontMap
+        ? { ...rule.clean, fontMapData: contentFontMap }
+        : manifest.fontMap ? { ...rule.clean, fontMapData: manifest.fontMap } : rule.clean
+      let cleaned = cleanContentHtml(parsedC.content, cleanCfg)
       // 正文图片本地化(对标关关 PubContentImages + DownImage)
       if ((rule.clean as any)?.downloadContentImages && /<img\b/i.test(cleaned)) {
         const imgSrcs = [...cleaned.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)].map((m) => m[1])

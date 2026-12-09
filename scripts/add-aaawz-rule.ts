@@ -38,7 +38,7 @@ const AAAWZ_RULE = {
   },
   toc: {
     enabled: true,
-    // tocLink: 从 bookUrl(#/book/{tid}/17) 提取 tid → api-chapterlist(标准 JSON, 标题是字体字符码)
+    // tocLink: 从 bookUrl(api-info-{tid}-{siteid}) 提取 tid/siteid → api-chapterlist
     // d.0 = bookUrl path 第一个数字(tid), d.1 = siteid
     tocLink: {
       type: 'const', expression: 'https://www.aaawz.cc/api-chapterlist-{d.0}-{d.1}?format=g2',
@@ -47,22 +47,24 @@ const AAAWZ_RULE = {
     fields: {
       cid: { type: 'json', expression: 'cid' },
       title: { type: 'json', expression: 'title' },
-      // 章节 URL = 阅读页 hash URL(d.0/d.1 从目录 URL 提取 tid/siteid)
-      url: { type: 'const', expression: 'https://www.aaawz.cc/#/read/{d.0}/{d.1}/{cid}' },
+      // 章节 URL = 内容 API(HTTP JSON, 响应含 content(lz-string 压缩) + font.url);
+      // 与 toc 同会话(均无 cookie 的 HTTP 请求) → toc/content 字体各自稳定可缓存。
+      // (不用 #/read hash URL: 浏览器会话有独立 cookie → 字体与 HTTP 会话不同,
+      //  toc 字体映射表对浏览器渲染正文失效 —— 实测正文字符全部错配)
+      url: { type: 'const', expression: 'https://www.aaawz.cc/api-chapter-{d.0}-{d.1}-{cid}?format=g2' },
     },
     pagination: { enabled: false, maxPages: 1 },
   },
   content: {
     enabled: true,
-    // browser 渲染阅读页(浏览器完成 lz-string 解码 + 第二层动态映射), CSS 提取正文
+    // api-chapter-{tid}-{siteid}-{cid}: JSON 响应 {version, content(lz-string 压缩), font{url}}
+    // lzDecode 解压 content; font.url 由 runner 唤起 ensureFontMap 动态映射(逐响应字体)
     fields: {
-      content: { type: 'css', expression: '.reading-page .content', attr: 'html' },
+      content: { type: 'json', expression: 'content', lzDecode: true },
     },
     pagination: { enabled: false, maxPages: 1 },
   },
-  fetch: { engine: 'http', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2,
-    // SPA hash URL 渲染: 等待 .reading-page 出现 + waitMs 等 SPA 异步加载正文段落
-    waitSelector: '.reading-page', waitMs: 3000 },
+  fetch: { engine: 'http', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2 },
   clean: {
     removeSelectors: ['.top-nav', '.touch-areas', 'button', 'script', 'style', 'iframe'],
     adPatterns: [],

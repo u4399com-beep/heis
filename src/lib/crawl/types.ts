@@ -50,6 +50,9 @@ export interface FieldRule {
   replaceTo?: string
   /** 后处理: 截取第N项(逗号分隔结果) */
   index?: number
+  /** 后处理: lz-string 解压(aaawz 类源站 JSON API 的字段值是 compressToBase64 压缩串,
+   *  如 api-chapter 响应的 content 字段)。解压失败原样保留 */
+  lzDecode?: boolean
 }
 
 /** 列表项提取的字段集 */
@@ -229,6 +232,9 @@ export interface CleanConfig {
    *  fontMapFile=映射表 JSON 文件路径(码点hex→真实字码点), 由 scripts/gen-aaawz-font-map.py 生成;
    *  应用于所有文本字段(书名/作者/简介/章节标题/正文), 与 adPatterns 同为数据清洗范围 */
   fontMapFile?: string
+  /** 运行时动态映射表(fontmap.ts ensureFontMap 按字体 URL 生成/缓存, 不经 JSON 序列化,
+   *  sanitize 白名单不含此字段) —— aaawz 字体随会话轮换, 动态表优先于静态 fontMapFile */
+  fontMapData?: Map<number, number>
 }
 
 /** 完整规则配置 */
@@ -449,6 +455,8 @@ export function sanitizeFieldRule(v: unknown): FieldRule | undefined {
   if (replaceTo !== undefined) out.replaceTo = replaceTo
   const stripTags = safeBool(r.stripTags)
   if (stripTags !== undefined) out.stripTags = stripTags
+  const lzDecode = safeBool(r.lzDecode)
+  if (lzDecode !== undefined) out.lzDecode = lzDecode
   const index = safeNum(r.index, 0, 100)
   if (index !== undefined) out.index = index
   return out
