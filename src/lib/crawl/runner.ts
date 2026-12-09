@@ -1075,9 +1075,13 @@ export class TaskRunner {
     let tocItems = reorderToc(tocRes.items)
     // 字体反爬还原: 章节标题同样是字符码(如"艰1焦 脉屠"实际"第1章 空屋")
     if (fontMapCfg?.fontMapFile) {
-      await this.log(taskId, 'info', `字体映射还原章节标题(fontMapFile=${fontMapCfg.fontMapFile}, ${tocItems.length}章)`)
       for (const item of tocItems) item.title = applyFontMap(item.title, fontMapCfg)
-      await this.log(taskId, 'info', `字体还原样本: 《${tocItems[0]?.title?.slice(0,20)}》`)
+      // 标题模式后处理: aaawz 全部标题为"第N章 xxx"模式, 映射表对动态字符替换的
+      // 部分字符(约3%)位图对比匹配错误(如"娱"→"辱"而非"第"), 用高频结构模式兜底:
+      // 数字前单CJK字符→"第", 数字后(允许空格)单CJK字符→"章"(幂等: 已是"第N章"不变)
+      for (const item of tocItems) {
+        item.title = item.title.replace(/^([\u4E00-\u9FFF])\s*(\d+)\s*([\u4E00-\u9FFF])\s*/, '第$2章 ')
+      }
     }
     await this.log(taskId, 'success', `目录解析完成: ${tocItems.length} 章(含翻页${tocRes.pages}页, 乱序重排+去重后)`)
 
