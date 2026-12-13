@@ -1,0 +1,11 @@
+{
+ "tiers": {
+  "exact": 3524,
+  "sig-unique": 3053,
+  "sig-vote": 186,
+  "full-vote": 0,
+  "none": 0
+ },
+ "total": 6763,
+ "lowConf": []
+}

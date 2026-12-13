@@ -28,6 +28,9 @@ export async function GET(req: Request) {
     }
 
     const where: Record<string, unknown> = {}
+    // 无封面书一律不进图文区(用户需求): 采集端已 skip 无封面书(runner.ts), 此处兜底
+    // 过滤存量/下载失败窗口期的空 cover 书(cover String @default(""), 永不为 null)
+    where.cover = { not: '' }
     if (q) where.OR = [{ name: { contains: q } }, { author: { contains: q } }, { keywords: { contains: q } }]
     // cat 仅在通过 cuid 校验时作为分类筛选, 否则忽略(避免脏值命中空集)
     if (cat && validateCuid(cat)) where.categoryId = cat

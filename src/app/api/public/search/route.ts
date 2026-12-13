@@ -14,6 +14,8 @@ export async function GET(req: Request) {
 
     const books = await db.book.findMany({
       where: {
+        // 无封面书一律不进图文区(与 books 路由同口径, cover String @default("") 永不为 null)
+        cover: { not: '' },
         OR: [
           { name: { contains: q } },
           { author: { contains: q } },
