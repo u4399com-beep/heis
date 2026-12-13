@@ -1,6 +1,7 @@
 // 前台分类图文展示 — 非空分类 + 每分类字数最高带封面书作代表(首页 6 分类封面卡)
 import { db } from '@/lib/db'
 import { ok } from '@/lib/api'
+import { isCoverUsable } from '@/lib/crawl/cover-guard'
 import { withGuard, clampInt } from '../../_lib/http'
 
 /**
@@ -37,10 +38,12 @@ export async function GET(req: Request) {
       select: { id: true, name: true, cover: true, categoryId: true },
     })
 
-    // 每分类取首条(已按 wordCount desc 排序, 首条即字数最高)
+    // 每分类取首个封面文件有效(存在且非"暂无封面"占位图)的代表书 — 坏封面书跳过
+    // 顺延下一位(用户需求: cover 文件存在性校验/占位图不进图文区)。典型每分类
+    // 1~3 次文件校验即命中, 缓存后零 IO; 极端全坏时最多遍历 5000 条候选池
     const withCoverByCat = new Map<string, { id: string; name: string; cover: string }>()
     for (const b of withCover) {
-      if (b.categoryId && !withCoverByCat.has(b.categoryId)) {
+      if (b.categoryId && !withCoverByCat.has(b.categoryId) && (await isCoverUsable(b.cover))) {
         withCoverByCat.set(b.categoryId, { id: b.id, name: b.name, cover: b.cover })
       }
     }
@@ -52,6 +55,7 @@ export async function GET(req: Request) {
       rep: withCoverByCat.get(c.id) || null,
     }))
 
-    return ok({ items })
+    // 分类卡是图文区: 文件级过滤后无有效代表书的分类整卡不展示(避免渐变占位卡)
+    return ok({ items: items.filter((it) => it.rep) })
   })
 }

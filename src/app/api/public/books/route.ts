@@ -1,6 +1,7 @@
 // 前台书籍列表 — 支持站群偏移量/分类/搜索/分页
 import { db } from '@/lib/db'
 import { ok } from '@/lib/api'
+import { filterUsableCovers } from '@/lib/crawl/cover-guard'
 import { withGuard, str, likeSafe, clampInt, validateCuid } from '../../_lib/http'
 
 export async function GET(req: Request) {
@@ -51,11 +52,16 @@ export async function GET(req: Request) {
       }),
     ])
 
+    // 文件级兜底(用户需求: cover 文件存在性校验): cover 非空但本地文件缺失/为
+    // "暂无封面"占位图的书同样不进图文区。外链封面本地无法校验 → 放行(前端
+    // <img> onError 回退渐变占位)。total 为 DB 计数, 与实际展示数可能有少量偏差
+    const usableBooks = await filterUsableCovers(books)
+
     return ok({
       total: Math.max(0, total - offset),
       page,
       size,
-      books: books.map((b) => ({
+      books: usableBooks.map((b) => ({
         id: b.id,
         name: b.name,
         author: b.author,

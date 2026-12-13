@@ -1,6 +1,7 @@
 // 关键词独立访问页 — 下拉关键词作为关联词, 页面均指向主书籍信息页
 import { db } from '@/lib/db'
 import { ok } from '@/lib/api'
+import { filterUsableCovers } from '@/lib/crawl/cover-guard'
 import { withGuard, str } from '../../_lib/http'
 
 export async function GET(req: Request) {
@@ -21,7 +22,11 @@ export async function GET(req: Request) {
     })
 
     // 相关词: 同一本书的其他标签(命中均已保证有封面)
-    const mainBook = hits[0]?.book ?? null
+    // 文件级兜底(与 books 路由同口径): 占位图/文件缺失的封面书不进图文区
+    const usableBooks = await filterUsableCovers(hits.map((h) => h.book))
+    const usableIds = new Set(usableBooks.map((b) => b.id))
+    const usableHits = hits.filter((h) => usableIds.has(h.book.id))
+    const mainBook = usableHits[0]?.book ?? null
     let related: string[] = []
     if (mainBook) {
       const tags = await db.bookTag.findMany({
@@ -46,7 +51,7 @@ export async function GET(req: Request) {
             category: mainBook.category?.name || '未分类',
           }
         : null,
-      otherBooks: hits.slice(1).map((h) => ({ id: h.book.id, name: h.book.name, author: h.book.author })),
+      otherBooks: usableHits.slice(1).map((h) => ({ id: h.book.id, name: h.book.name, author: h.book.author })),
       related,
     })
   })

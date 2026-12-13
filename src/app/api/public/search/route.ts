@@ -1,6 +1,7 @@
 // 前台搜索
 import { db } from '@/lib/db'
 import { ok } from '@/lib/api'
+import { filterUsableCovers } from '@/lib/crawl/cover-guard'
 import { withGuard, likeSafe, clampInt } from '../../_lib/http'
 
 export async function GET(req: Request) {
@@ -33,9 +34,11 @@ export async function GET(req: Request) {
       take: 12,
       include: { book: { select: { id: true, name: true } } },
     })
+    // 文件级兜底(与 books 路由同口径): 占位图/文件缺失的封面不进图文区
+    const usableBooks = await filterUsableCovers(books)
     return ok({
       q,
-      books: books.map((b) => ({
+      books: usableBooks.map((b) => ({
         id: b.id, name: b.name, author: b.author, intro: (b.intro || '').slice(0, 150),
         cover: b.cover, status: b.status, wordCount: b.wordCount,
         category: b.category?.name || '未分类',

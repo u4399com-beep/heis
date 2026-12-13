@@ -16,6 +16,7 @@ import { ensureFontMap } from './fontmap'
 import { shingles, jaccard } from './compare'
 import { reorderToc } from './sorter'
 import { saveChapterTxt, saveCoverWebp, saveContentImage, deleteBookTxt, ensureDirs } from './storage'
+import { isPlaceholderSourceBytes } from './cover-guard'
 import { smartCategory, smartCompleteDetect } from './smart'
 import { fetchSuggestKeywords, mergeSuggestWords } from './suggest'
 import { autoTranslateBook } from '@/lib/translate'
@@ -1942,6 +1943,12 @@ export class TaskRunner {
     try {
       const bin = await fetchBinary(coverUrl, { ...buildFetch(rule, fetchOverride, taskId), engine: 'http' })
       if (!bin) return
+      // 占位封面识别(用户需求): 源站对无封面书返回"暂无封面"样图 → 不转存, cover 保持''
+      // (查询层 cover not '' 过滤空值, 图文区不再出现占位图卡片)
+      if (await isPlaceholderSourceBytes(bin.buf)) {
+        await this.log(taskId, 'info', `封面为"暂无封面"占位图, 已跳过转存: ${coverUrl.slice(0, 120)}`).catch(() => {})
+        return
+      }
       const saved = await saveCoverWebp(bin.buf, `book_${Date.now()}_${Math.floor(Math.random() * 9999)}`)
       if (!saved) return
       // 回填 cover: P2025(书被并发删除)静默跳过; 其余 DB 故障也静默(cover 非关键)

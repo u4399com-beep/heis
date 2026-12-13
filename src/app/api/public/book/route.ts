@@ -1,6 +1,7 @@
 // 前台书籍详情 + 目录(TDK/SEO数据源)
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
+import { isCoverUsable } from '@/lib/crawl/cover-guard'
 import { withGuard, str, clampInt, validateCuid } from '../../_lib/http'
 
 export async function GET(req: Request) {
@@ -47,13 +48,17 @@ export async function GET(req: Request) {
       ])
     const realWordCount = wcAgg._sum.wordCount || 0
 
+    // cover 文件失效(缺失/占位图) → 归一化为空: 详情页在图文区之外, 书仍展示,
+    // 但封面区回退渐变占位而非渲染"暂无封面"样图/碎图
+    const coverUsable = await isCoverUsable(book.cover)
+
     return ok({
       book: {
         id: book.id,
         name: book.name,
         author: book.author,
         intro: book.intro,
-        cover: book.cover,
+        cover: coverUsable ? book.cover : '',
         status: book.status,
         keywords: book.keywords,
         // 字数以章节聚合为准 (book.wordCount 可能为 0 或过期)
