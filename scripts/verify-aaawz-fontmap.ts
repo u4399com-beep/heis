@@ -117,8 +117,19 @@ async function main() {
     font?: { url?: string }
   }
   if (!chap.content) throw new Error('chapter 响应无 content')
+  console.log(`chapter 响应 font.url: ${chap.font?.url ?? '(无)'} ${chap.font?.url && chap.font.url === toc.font?.url ? '(=toc 同字体)' : '(≠toc 独立字体!)'}`)
+  // 关键: toc 与 content 是两个独立 API, 各自响应携带各自 font.url(字形分配独立,
+  // 实测不同) —— 正文必须用 api-chapter 自己的字体映射, 生产链路 runner contentFontMap
+  // 即按响应字体独立 ensureFontMap
+  let contentMap = map
+  if (chap.font?.url) {
+    const chapFontUrl = new URL(chap.font.url, BASE).toString()
+    if (chapFontUrl !== fontUrl) {
+      contentMap = await ensureFontMap(chapFontUrl, (m) => console.log(`  [fontmap-content] ${m}`))
+    }
+  }
   const contentRaw = chap.content.startsWith('{') || chap.content.startsWith('[') ? chap.content : LZString.decompressFromBase64(chap.content) || chap.content
-  const contentMapped = applyMap(contentRaw, map)
+  const contentMapped = applyMap(contentRaw, contentMap)
   // 常用字占比(还原后文本应为常用汉字, 错配会产出生僻字)
   const sample = contentMapped.replace(/<[^>]+>/g, '')
   const cjk = [...sample].filter((c) => /[\u4E00-\u9FFF]/.test(c))
