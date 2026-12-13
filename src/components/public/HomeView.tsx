@@ -15,6 +15,7 @@ import { CategoryShowcase } from './CategoryShowcase'
 // —— 布局仅在本组件内引用且站点/主题经客户端 fetch 获知, SSR 首屏只会命中 shelf,
 //    非默认布局只会在数据到达后的客户端渲染分支中触发 chunk 拉取, 无首屏闪烁/CLS 回归面
 import { HomeJiuxiao } from './layouts/HomeJiuxiao'
+import { HomeIjj } from './layouts/HomeIjj'
 import { Pagination } from './Pagination'
 import type { BookItem } from './types'
 
@@ -154,6 +155,8 @@ export function HomeView({ page, cat }: { page: number; cat?: string }) {
         <EmptyState />
       ) : !loading && !books.length ? (
         <EmptyState text="本页暂无书籍" hint="换个分类或翻页看看" />
+      ) : theme.layout === 'ijj' ? (
+        <HomeIjj books={books} loading={loading} />
       ) : (
         <HomeJiuxiao books={books} loading={loading} />
       )}

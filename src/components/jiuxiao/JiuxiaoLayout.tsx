@@ -15,6 +15,7 @@ import { JiuxiaoHome } from './JiuxiaoHome'
 import { JiuxiaoBook } from './JiuxiaoBook'
 import { JiuxiaoRead } from './JiuxiaoRead'
 import { JiuxiaoCategory } from './JiuxiaoCategory'
+import { HomeIjj } from '../public/layouts/HomeIjj'
 import { fetchBooks } from '../public/data'
 import type { BookItem } from '../public/types'
 import { usePublic } from '../public/ctx'
@@ -30,7 +31,7 @@ export interface JiuxiaoViewParams {
 }
 
 function HomeContainer() {
-  const { site } = usePublic()
+  const { site, theme } = usePublic()
   const [books, setBooks] = useState<BookItem[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -42,10 +43,13 @@ function HomeContainer() {
     return () => { alive = false }
   }, [site.id])
 
+  // 主题布局分发: ijj 主题(久久小说下载网 1:1 复刻)渲染 HomeIjj, 其余渲染 JiuxiaoHome
+  if (theme.layout === 'ijj') return <HomeIjj books={books} loading={loading} />
   return <JiuxiaoHome books={books} loading={loading} />
 }
 
 export function JiuxiaoLayout({ view }: { view: JiuxiaoViewParams }) {
+  const { theme } = usePublic()
   const isReadView = view.view === 'read'
 
   // 前后台模版分离 (关键):
@@ -83,7 +87,10 @@ export function JiuxiaoLayout({ view }: { view: JiuxiaoViewParams }) {
           {!isBookView && <JxSectionsNav />}
         </>
       )}
-      <main className="min-h-screen bg-gray-50 dark:bg-[#0a0a0a] transition-colors duration-300">
+      <main
+        className="min-h-screen transition-colors duration-300"
+        style={{ background: theme.vars.bg, color: theme.vars.text, fontFamily: theme.vars.fontFamily }}
+      >
         {view.view === 'home' && <HomeContainer />}
         {view.view === 'book' && <JiuxiaoBook bookId={view.bookId} />}
         {view.view === 'read' && <JiuxiaoRead chapterId={view.chapterId} />}

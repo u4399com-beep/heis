@@ -113,6 +113,12 @@ const AAAWZ_RULE = {
     normalize: true,
     // 字体反爬还原: 字符"蛐"(字形"分") → 真实字"分"
     fontMapFile: 'scripts/aaawz-font-map.json',
+    // 短章节标记: 正文 <500 字标 contentStatus='truncated', 增量更新时优先重采覆盖
+    // (源站部分章节初期可能内容不全/被截断, 后续补全后增量重采可恢复)
+    minChapterTextLength: 500,
+    // 鉴黄守卫: 书名+简介+正文检测非法色情内容, 命中拒绝采集(书级跳过/章级清空标blocked)
+    // aaawz 聚合多子库内容, 部分子库可能混入擦边/色情小说, 入口即拦截不入库
+    contentGuard: { enabled: true, threshold: 3, sampleContentLength: 3000 },
   },
 }
 

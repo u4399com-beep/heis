@@ -1,0 +1,32 @@
+{
+  "title": "久久小说下载网-txt小说下载-全本txt电子书资源免费下载",
+  "bodyBg": "rgb(243, 239, 231)",
+  "bodyFont": "\"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Helvetica Neue\", Arial, sans-serif",
+  "nav": [
+    {
+      "tag": "nav",
+      "cls": "top-float-nav",
+      "text": " "
+    }
+  ],
+  "sections": [
+    {
+      "tag": "div",
+      "cls": "wrap",
+      "id": "",
+      "text": " "
+    },
+    {
+      "tag": "section",
+      "cls": "",
+      "id": "",
+      "text": " 你最近读过的书，点一下接着前处读 最新上传今日 +26全部只看新书女生男生纯美百合无CP其它 "
+    },
+    {
+      "tag": "section",
+      "cls": "hero",
+      "id": "",
+      "text": " 数据统计数据每30分钟更新 每天更新热门小说，覆盖穿越、重生、都市、玄幻等主流分类；支持在线阅读与TXT免费下载。 "
+    }
+  ]
+}

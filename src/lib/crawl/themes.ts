@@ -60,7 +60,7 @@ export interface ThemeDef {
   id: string
   name: string
   desc: string
-  layout: 'grid' | 'list' | 'shelf' | 'magazine' | 'minimal' | 'theater' | 'pili' | 'jiuxiao'
+  layout: 'grid' | 'list' | 'shelf' | 'magazine' | 'minimal' | 'theater' | 'pili' | 'jiuxiao' | 'ijj'
   dark: boolean
   read?: ThemeReadConfig
   vars: {
@@ -83,8 +83,8 @@ export interface ThemeDef {
 }
 
 // ============================================================
-// 唯一主题: 九霄中文网 1:1 复刻
-// 所有 CSS 值从 jiuxiaozw.com 实测 CSS 文件提取
+// 主题注册表 — 九霄中文网 + 久久小说下载网 两套 1:1 复刻
+// 所有 CSS 值从源站实测 CSS 文件提取
 // ============================================================
 export const THEMES: ThemeDef[] = [
   {
@@ -98,38 +98,63 @@ export const THEMES: ThemeDef[] = [
       indent: true, justify: false, toolbar: 'floating', texture: 'paper', chapterDeco: 'none',
     },
     vars: {
-      // --home-background: #fffaf7 (暖纸白)
       bg: '#fffaf7',
-      // --home-surface: #ffffff (白卡片)
       surface: '#ffffff',
-      // --home-soft: #f7f0eb (暖浅米)
       surfaceAlt: '#f7f0eb',
-      // --home-text: #181614 (暖棕黑)
       text: '#181614',
-      // --home-muted: #85786e (灰棕)
       textMuted: '#85786e',
-      // --home-accent: #ce3b42 (红珊瑚)
       primary: '#ce3b42',
       primaryText: '#ffffff',
-      // --home-accent-soft: #fae7e5 (浅粉)
       accent: '#e2a38b',
-      // --home-border: #e8ddd3 (浅米边框)
       border: '#e8ddd3',
-      // border-radius 实测: 8px(主), 12px(卡片), 4px(封面), 14px(banner)
       radius: '8px',
-      // body font 实测
       fontFamily: '-apple-system,BlinkMacSystemFont,"Helvetica Neue","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif',
-      // --ml-shadow: 0 6px 14px #34241233
       cardShadow: '0 6px 14px #34241233',
       headerStyle: 'solid',
-      // --ml-name (band标题字体): Jiutian List Serif → Songti SC fallback
       titleFont: '"Songti SC","SimSun","Noto Serif SC",serif',
     },
     preview: ['#fffaf7', '#ce3b42', '#e2a38b'],
   },
+  {
+    // 久久小说下载网(www.ijjxsxzw.com) 1:1 复刻 —— Jieqi CMS yellow 主题
+    // CSS 值从 skin/yellow/style.css + home.css 实测提取:
+    //   --bg:#f3efe7(暖米) --paper:#fffdf8(纸白) --ink:#1f2937(深石板)
+    //   --brand:#0f766e(墨绿) --accent:#b45309(琥珀) --line:#e5dccd(米线)
+    //   --radius:14px --shadow:0 10px 30px rgba(17,24,39,0.08)
+    id: 'ijj',
+    name: '久久书库',
+    desc: '久久小说下载网 1:1 复刻·暖米底·墨绿主色+琥珀强调·最新上传/分类热门/热榜/书单',
+    layout: 'ijj',
+    dark: false,
+    read: {
+      layout: 'classic', measure: 800, lineHeight: 1.85, fontBase: 18,
+      indent: true, justify: false, toolbar: 'floating', texture: 'paper', chapterDeco: 'rule',
+    },
+    vars: {
+      bg: '#f3efe7',
+      surface: '#fffdf8',
+      surfaceAlt: '#eef9f7',
+      text: '#1f2937',
+      textMuted: '#6b7280',
+      primary: '#0f766e',
+      primaryText: '#ffffff',
+      accent: '#b45309',
+      border: '#e5dccd',
+      radius: '14px',
+      fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Helvetica Neue",Arial,sans-serif',
+      cardShadow: '0 10px 30px rgba(17,24,39,0.08)',
+      headerStyle: 'solid',
+      titleFont: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
+    },
+    preview: ['#f3efe7', '#0f766e', '#b45309'],
+  },
 ]
 
-/** 取主题 — 始终返回 jiuxiao (唯一主题) */
-export function getTheme(_id: string | null | undefined): ThemeDef {
+/** 取主题 — 按 id 返回对应主题, 缺省回退 jiuxiao */
+export function getTheme(id: string | null | undefined): ThemeDef {
+  if (id) {
+    const t = THEMES.find((x) => x.id === id)
+    if (t) return t
+  }
   return THEMES[0]
 }

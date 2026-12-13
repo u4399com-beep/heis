@@ -55,6 +55,9 @@ model Book {
   sinceId       String    @default("")
   // 增量断点: 最后采集的章节 idx, 下轮从此之后开始优先采
   lastChapterIdx Int     @default(0)
+  // 去噪归一书名+作者键(去标点/书名号/SEO后缀/全半角统一/繁简/小写), 同书变体去重精确匹配。
+  // 空串=书名归一后为空(纯符号), 跳过 titleKey 去重走 sourceUrl/name+author 兜底
+  titleKey      String    @default("")
   // db | txt
   storageMode   String    @default("db")
   collectedAt   DateTime?
@@ -76,6 +79,8 @@ model Book {
   @@index([author])
   // 19-A: public/books & admin/books 按 status 过滤
   @@index([status])
+  // titleKey 同书变体去重: runner.ts findFirst({ where: { titleKey } }) 精确匹配, 加索引避全表扫
+  @@index([titleKey])
 }
 
 // ==================== 章节 ====================

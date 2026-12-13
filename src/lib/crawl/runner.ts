@@ -11,12 +11,13 @@ import { type RuleConfig, type TocItem, type FetchConfig, parseRuleConfig, sanit
 import { fetchPage, fetchBinary, checkBrowser, type FetchResult, effectiveHostGateLimit } from './fetcher'
 import { acquireHostGate, releaseHostGate, reportHostSuccess, reportHostFailure, reportHostRateLimited, hostGateSnapshot, hostGateKeyOf } from './hostgate'
 import { parseList, parseBook, parseToc, parseContent, parseJsonBody, absolutize } from './parser'
-import { cleanContentHtml, cleanIntro, cleanChapterTitle, cleanTextField, applyFontMap } from './cleaner'
+import { cleanContentHtml, cleanIntro, cleanChapterTitle, cleanTextField, applyFontMap, t2sText } from './cleaner'
 import { ensureFontMap } from './fontmap'
 import { shingles, jaccard } from './compare'
 import { reorderToc } from './sorter'
 import { saveChapterTxt, saveCoverWebp, saveContentImage, deleteBookTxt, ensureDirs } from './storage'
 import { isPlaceholderSourceBytes } from './cover-guard'
+import { detectIllegalBook, detectIllegalChapter, type ContentGuardConfig } from './content-guard'
 import { smartCategory, smartCompleteDetect } from './smart'
 import { fetchSuggestKeywords, mergeSuggestWords } from './suggest'
 import { autoTranslateBook } from '@/lib/translate'
@@ -75,6 +76,8 @@ interface TaskStats {
   suggestWords: number
   /** 正文内嵌图片本地化计数(对标关关 DownImage) */
   imagesSaved?: number
+  /** 鉴黄拦截/书级过滤跳过的书籍计数(content-guard + filterNovelNames) */
+  skipped?: number
 }
 
 function emptyProgress(): TaskProgress {
@@ -609,9 +612,32 @@ export class TaskRunner {
             // bookUrl 而非 url —— 原 ['url'] 单字段取法使列表页整库采集模式对全部真实规则
             // 静默失效(发现 0 本书)。双字段都做 absolutize, 取值时 url 优先 bookUrl 兜底
             const parsed = parseList(res.html, url, listRule, ['url', 'bookUrl'])
-            const pageUrls = parsed.items.map((i) => i.fields.url || i.fields.bookUrl).filter(Boolean)
+            // list.filter: 按 field=value 过滤列表项(多数据源分别采集, 如 aaawz 按 siteid 分子库)
+            let filterSkipped = 0
+            const filteredItems = listRule.filter
+              ? parsed.items.filter((i) => {
+                  const fv = String(i.fields[listRule.filter!.field] ?? '').trim()
+                  const want = listRule.filter!.value
+                  const mode = listRule.filter!.mode || 'include'
+                  if (mode === 'in') {
+                    const inList = want.split(',').map((s) => s.trim()).filter(Boolean)
+                    return inList.includes(fv)
+                  }
+                  if (mode === 'exclude') {
+                    if (fv === want) { filterSkipped++; return false }
+                    return true
+                  }
+                  // include
+                  if (fv !== want) { filterSkipped++; return false }
+                  return true
+                })
+              : parsed.items
+            if (listRule.filter && (filterSkipped > 0 || filteredItems.length > 0)) {
+              await this.log(taskId, 'info', `列表过滤[${listRule.filter.field}=${listRule.filter.value}]: ${parsed.items.length}→${filteredItems.length}本 (过滤${filterSkipped}本)`)
+            }
+            const pageUrls = filteredItems.map((i) => i.fields.url || i.fields.bookUrl).filter(Boolean)
             urls.push(...pageUrls)
-            for (const it of parsed.items) {
+            for (const it of filteredItems) {
               const u = it.fields.url || it.fields.bookUrl
               if (!u || listFields.has(u)) continue
               if (it.fields.name || it.fields.author || it.fields.intro || it.fields.category) {
@@ -962,6 +988,20 @@ export class TaskRunner {
     const intro = cleanIntro(parsed.intro, 2000, adPats) || cleanIntro(listFields?.intro || '', 2000, adPats)
     const author = cleanTextField(parsed.author, 60, adPats) || cleanTextField(listFields?.author, 60, adPats) || '佚名'
 
+    // 鉴黄守卫(对标关关 FilterNovel 扩展): 书名+简介检测非法色情内容, 命中即拒绝采集跳过。
+    // rule.clean.contentGuard 配置可选(enabled缺省true, extraHardKeywords/threshold可调);
+    // 医学/正规言情等误杀敏感站点可设 enabled:false 关闭。命中硬关键词/组合模式/软词阈值
+    // 任一即 block, 整本书不入库(不创建 Book 行), 任务统计计 skipped
+    const guardCfg = (rule.clean as any)?.contentGuard as ContentGuardConfig | undefined
+    if (guardCfg?.enabled !== false) {
+      const verdict = detectIllegalBook(bookName, intro, guardCfg)
+      if (verdict.blocked) {
+        stats.skipped = (stats.skipped || 0) + 1
+        await this.log(taskId, 'warn', `鉴黄拦截: 《${bookName}》${verdict.reason}, 拒绝采集跳过`)
+        return 'skipped'
+      }
+    }
+
     // 书级过滤(对标关关 FilterNovel + FilterFinish)
     const filterNames: string[] = (rule.clean as any)?.filterNovelNames || []
     if (filterNames.length > 0 && filterNames.some((f) => f && bookName.includes(f))) {
@@ -1009,24 +1049,41 @@ export class TaskRunner {
     }
 
     // ---------- 2. 建库/更新书籍(封面 fire-and-forget) ----------
-    // 同书检测: sourceUrl 相同=同一URL更新; 真实书名+作者相同但URL不同=SEO长尾词变体(同书不同URL)
-    const existing = await db.book.findFirst({ where: { OR: [{ sourceUrl: bookUrl }, { name: bookName, author }, { name: rawBookName, author }] } })
-    // SEO 变体去重: existing 存在且 sourceUrl 不同 → 同一本书的长尾词变体(站点SEO重复生成)
-    // 只采一本: 跳过当前变体; 若已入库书名仍是长尾词, 更新为真实书名
+    // 同书检测(三层):
+    //   ① titleKey 去噪归一匹配(主) —— 去标点/书名号/SEO后缀/全半角/繁简后书名+作者相同
+    //      → 同书变体(《X》全文阅读 / X(新) / X·精校 → 同一 titleKey), 只采一本
+    //   ② sourceUrl 相同=同一URL更新; name+author 相同=同书不同URL(SEO长尾词变体)
+    //   ③ 简介指纹兜底 —— 书名完全变形(人物名替换/前缀替换)但简介相同
+    const titleKey = computeTitleKey(bookName, author)
+    const existing = await db.book.findFirst({
+      where: {
+        OR: [
+          ...(titleKey ? [{ titleKey }] : []),
+          { sourceUrl: bookUrl },
+          { name: bookName, author },
+          { name: rawBookName, author },
+        ],
+      },
+    })
+    // 变体去重: existing 存在且 sourceUrl 不同 → 同一本书的不同书名/URL变体(站点SEO重复生成)
+    // 只采一本: 跳过当前变体; 若已入库书名是噪声变体(长尾词/括号注释), 更新为真实书名+补 titleKey
     if (existing && existing.sourceUrl !== bookUrl) {
       const existingReal = cleanSeoBookName(existing.name)
       if (existingReal !== existing.name && existingReal === bookName) {
-        // 已入库书名是长尾词变体, 更新为真实书名
-        await db.book.update({ where: { id: existing.id }, data: { name: bookName } }).catch(() => {})
+        // 已入库书名是长尾词变体, 更新为真实书名 + titleKey
+        await db.book.update({ where: { id: existing.id }, data: { name: bookName, ...(titleKey ? { titleKey } : {}) } }).catch(() => {})
         await this.log(taskId, 'info', `同书去重(SEO): 更新书名《${existing.name}》→《${bookName}》(去长尾词后缀)`)
+      } else if (!existing.titleKey && titleKey) {
+        // 已入库书无 titleKey(历史数据), 补写以便后续去重命中
+        await db.book.update({ where: { id: existing.id }, data: { titleKey } }).catch(() => {})
       }
-      await this.log(taskId, 'info', `同书去重(SEO): 跳过长尾词变体《${rawBookName}》(同《${existing.name}》同作者${author}, URL不同)`)
+      await this.log(taskId, 'info', `同书去重(变体): 跳过《${rawBookName}》(同《${existing.name}》同作者${author}, titleKey/url/name 命中)`)
       return 'skipped'
     }
-    // 简介指纹去重(SEO 变体终极兜底): 站点把同一本书用书名变形(前缀替换/人物名后缀/
-    // 纯人物名)重复生成多本, 书名完全不同但简介相同。cleanSeoBookName 只去末尾后缀,
-    // 无法处理"大佬十代单传我为他一胎生四宝" vs "一胎四宝薄宴沉唐暖宁" vs "薄宴沉唐暖宁"
-    // 这类变形。用简介前150字(去空白)指纹匹配同作者已入库的书, 命中即跳过只采一本。
+    // 简介指纹去重(变体终极兜底): 站点把同一本书用书名变形(前缀替换/人物名后缀/
+    // 纯人物名)重复生成多本, 书名完全不同但简介相同。cleanSeoBookName/titleKey 只做字符级
+    // 归一, 无法处理"大佬十代单传我为他一胎生四宝" vs "一胎四宝薄宴沉唐暖宁" vs "薄宴沉唐暖宁"
+    // 这类语义变形。用简介前150字(去空白)指纹匹配同作者已入库的书, 命中即跳过只采一本。
     if (!existing && intro) {
       const introFp = intro.replace(/\s/g, '').slice(0, 150)
       if (introFp.length > 20) {
@@ -1052,6 +1109,7 @@ export class TaskRunner {
     const prefillLatest = cleanTextField(parsed.latestChapter, 100, adPats) || ''
     const bookData = {
       name: bookName, author, categoryId, intro, status: detectedStatus,
+      ...(titleKey ? { titleKey } : {}),
       ...(prefillLatest ? { latestChapter: prefillLatest } : {}),
       sourceUrl: bookUrl, sourceRuleId: taskCfg.ruleId, storageMode: taskCfg.storageMode, collectedAt: new Date(),
     }
@@ -1062,7 +1120,7 @@ export class TaskRunner {
         await db.book.update({ where: { id: existing.id }, data: { ...bookData, cover: '', wordCount: 0, latestChapter: '' } })
         await this.log(taskId, 'warn', `完全覆盖重采集: 清除《${existing.name}》旧数据`)
       } else {
-        const upd: { name: string; author: string; categoryId: string | null; intro: string; status?: 'completed' | 'ongoing' | 'unknown'; sourceUrl: string; sourceRuleId: string; storageMode: string; collectedAt: Date } = { ...bookData }
+        const upd: { name: string; author: string; categoryId: string | null; intro: string; status?: 'completed' | 'ongoing' | 'unknown'; sourceUrl: string; sourceRuleId: string; storageMode: string; collectedAt: Date; titleKey?: string; latestChapter?: string } = { ...bookData }
         if (detectedStatus !== 'unknown') {
           upd.status = detectedStatus
         } else {
@@ -1353,10 +1411,12 @@ export class TaskRunner {
         }
       }
     }
-    // 增量优先: 非 ok 章回 queue 重采(对标关关 checktxt)
+    // 增量优先: 非 ok 章回 queue 重采(对标关关 checktxt), 但 blocked(鉴黄永久拦截)除外
+    // truncated(短章节<minChapterTextLength)入重采队列 —— 源站后续可能补全内容, 增量覆盖
     if (!isFull) {
       const moveFinalIdx = new Map(moves.map((m) => [m.id, m.to]))
-      const unfetched = existChapters.filter((c) => !c.fetched || (c.contentStatus && c.contentStatus !== 'ok'))
+      const unfetched = existChapters.filter((c) =>
+        !c.fetched || (c.contentStatus && c.contentStatus !== 'ok' && c.contentStatus !== 'blocked'))
       for (const c of unfetched) {
         if (c.url && !idMap.has(c.url)) {
           queue.push({ chId: c.id, title: c.title, url: c.url, volume: c.volume || '', idx: tailMoves.get(c.id) ?? moveFinalIdx.get(c.id) ?? c.idx })
@@ -1554,13 +1614,33 @@ export class TaskRunner {
         rel = await saveChapterTxt(bookId, q.idx, q.title, plainForTxt)
       }
       const storage = taskCfg.storageMode === 'txt' ? 'txt' : 'db'
-      // 内容完整性校验(checktxt): empty → failed(errPattern) → truncated(minLen) → ok
+      // 内容完整性校验(checktxt): blocked(鉴黄) → empty → failed(errPattern) → truncated(minLen) → ok
       const length = cleaned.replace(/<[^>]+>/g, '').replace(/&[a-z]+;/gi, '').replace(/\s+/g, '').length
       let cStatus = 'ok'
       const cLen = length
       if (!cleaned || length === 0) {
         cStatus = 'empty'
       } else {
+        // 鉴黄检测(章节级): 书级检测漏网的色情正文在此拦截。命中即清空正文(content=null)
+        // 并标 contentStatus='blocked' —— 不展示非法内容, 也不入增量重采队列(scanBookCompleteness
+        // 仅重采 empty/truncated/failed, blocked 永久跳过避免反复抓取同一非法章)
+        const chGuard = (rule.clean as any)?.contentGuard as ContentGuardConfig | undefined
+        if (chGuard?.enabled !== false) {
+          const chV = detectIllegalChapter(plainForTxt, chGuard)
+          if (chV.blocked) {
+            stats.skipped = (stats.skipped || 0) + 1
+            await this.log(taskId, 'warn', `章节鉴黄拦截: 《${q.title.slice(0, 40)}》${chV.reason}, 清空内容标记blocked`)
+            // 清空正文不入库(content=null), 标 blocked 永久跳过; txt 模式 rel 已写盘 → 不引用(留孤儿文件)
+            const blockedCleaned = ''
+            const blockedLen = 0
+            if (chId0) {
+              shared.pendingUpdates.push({ bookId, chId: chId0, q, rel: '', cleaned: blockedCleaned, plainLen: blockedLen, storage, contentStatus: 'blocked', contentLength: 0, sourceRuleId: taskCfg.id || '' })
+            } else {
+              shared.pendingCreates.push({ bookId, q, rel: '', cleaned: blockedCleaned, plainLen: blockedLen, storage, contentStatus: 'blocked', contentLength: 0, sourceRuleId: taskCfg.id || '' })
+            }
+            return 'ok'
+          }
+        }
         if (errPattern) {
           try { if (new RegExp(errPattern, 'i').test(cleaned)) cStatus = 'failed' } catch { /* 无效正则 */ }
         }
@@ -1857,9 +1937,17 @@ export class TaskRunner {
     const MAX_ROUNDS = 2
     for (let round = 1; round <= MAX_ROUNDS; round++) {
       if (rt.stopped || rt.epoch !== myEpoch) return
-      // 查询未完整章节: fetched=false(从未采) 或 contentStatus != 'ok'(empty/truncated/failed)
+      // 查询未完整章节: fetched=false(从未采) 或 contentStatus in [empty/truncated/failed](非ok且非blocked)
+      // blocked=鉴黄永久拦截章, 不入增量重采(反复抓同一非法章无意义且消耗配额); truncated=短章节
+      // (正文<minChapterTextLength), 增量重采覆盖(源站可能后续补全内容)
       const missing = await db.chapter.findMany({
-        where: { bookId: manifest.bookId, OR: [{ fetched: false }, { contentStatus: { not: 'ok' } }] },
+        where: {
+          bookId: manifest.bookId,
+          OR: [
+            { fetched: false },
+            { contentStatus: { in: ['empty', 'truncated', 'failed'] } },
+          ],
+        },
         select: { id: true, url: true, title: true, volume: true, idx: true },
         take: 100000,
       })
@@ -1868,7 +1956,7 @@ export class TaskRunner {
         break
       }
       await this.log(taskId, round === 1 ? 'info' : 'warn',
-        `《${manifest.bookName}》扫描补漏第${round}轮: 发现 ${missing.length} 章未完整(未采/empty/truncated/failed), 增量补采`)
+        `《${manifest.bookName}》扫描补漏第${round}轮: 发现 ${missing.length} 章未完整(未采/empty/truncated/failed), 增量补采(blocked章已永久跳过)`)
       manifest.queue = missing.map((c) => ({ chId: c.id, title: c.title, url: c.url, volume: c.volume || '', idx: c.idx }))
       manifest.remaining = manifest.queue.length
       await this.crawlBookContent(taskId, manifest, rt, myEpoch, progress, stats, nextThreads, nextInterval)
@@ -2140,6 +2228,54 @@ function cleanSeoBookName(name: string): string {
     }
   }
   return cleaned.length >= 2 ? cleaned : name
+}
+
+/** 书名去噪归一化 —— 用于同书变体去重的精确匹配键。
+ *  处理站点对同一本书的书名变体噪声: 《》【】书名号 / 括号注释(新)(全)(上)(完结) /
+ *  全半角差异 / 标点符号 / 大小写 / SEO 长尾词后缀(复用 cleanSeoBookName) / 前后空白。
+ *  归一化后"《重生之都市修仙》(全文阅读)" "重生之都市修仙" "重生之都市修仙·全" → 同一 key
+ *  "zhongshengzhidushixiuxian", 变体去重只采一本。
+ *  注意: 不做语义近音/同义词替换(无法可靠判定), 仅做字符级归一; 同名不同作者的书
+ *  由 computeTitleKey 拼接作者区分 */
+function normalizeBookTitle(name: string): string {
+  if (!name) return ''
+  // 先过 cleanSeoBookName 去 SEO 长尾词后缀(如"全文阅读"/"笔趣阁")
+  let s = cleanSeoBookName(name).trim()
+  // 去书名号/方括号(保留内容)
+  s = s.replace(/[《【「『]/g, '').replace(/[》】」』]/g, '')
+  // 去括号注释: (新)(全)(上)(下)(中)(完结)(全文)(精校)... 全/半角括号均处理
+  s = s.replace(/[（(][^）()（）]*[）)]/g, '')
+  // 全角→半角(字母数字标点), 使 NP/3P/SM 等关键词在全角写法下仍统一
+  s = s.replace(/[\uff01-\uff5e]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+  // 繁→简(检测未命中原样返回): 同书繁简变体("復仇" vs "复仇")归一
+  s = t2sText(s)
+  // 去所有标点/符号/空白(只保留字母数字与 CJK), \p{L}\p{N} 覆盖中日韩文字
+  s = s.replace(/[^\p{L}\p{N}]/gu, '')
+  // 小写(英文部分)
+  s = s.toLowerCase()
+  return s
+}
+
+/** 作者归一化 —— 去标点/空白/全半角统一/繁简, 小写。与 normalizeBookTitle 同口径但更宽松
+ *  (作者名更短, 不去 SEO 后缀)。用于 titleKey 拼接区分同名不同作者 */
+function normalizeAuthor(author: string): string {
+  if (!author) return ''
+  let s = String(author).trim()
+  s = s.replace(/[\uff01-\uff5e]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+  s = t2sText(s)
+  s = s.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
+  return s
+}
+
+/** 计算书籍去重键: normalizeBookTitle + '|' + normalizeAuthor。
+ *  同书变体(书名噪声不同但实质同一本)归一后 titleKey 相同 → 去重只采一本;
+ *  同名不同作者 titleKey 不同 → 各自独立入库。
+ *  截断 120 字符(SQLite TEXT 无上限但索引性能考量), 归一后超长极少 */
+function computeTitleKey(name: string, author: string): string {
+  const t = normalizeBookTitle(name)
+  const a = normalizeAuthor(author)
+  if (!t) return '' // 书名归一后为空(纯符号/纯空白)无法去重, 返回空串跳过 titleKey 查询
+  return (t + '|' + a).slice(0, 120)
 }
 function clampMin(a: number, b: number): number {
   return Math.min(a || 1, b || 1)

@@ -69,6 +69,15 @@ export interface PageRule {
   urlTemplate?: string
   /** 列表项容器规则(列表页/目录页), 从中再提取字段 */
   itemSelector?: FieldRule
+  /** 列表页专用: 列表项过滤规则 —— 从已提取字段中按 field=value 过滤, 仅采符合条件的项。
+   *  用于同一 api-list 返回多 siteid 子库混合时, 按站点子库/分类分别建独立规则采集。
+   *  filter.field 指向 fields 中已提取的字段名(如 'siteid'), filter.value 为匹配值(字符串等值比较);
+   *  filter.mode='include'(默认, 值相等才采) | 'exclude'(值相等跳过) | 'in'(值在逗号列表中) */
+  filter?: {
+    field: string
+    value: string
+    mode?: 'include' | 'exclude' | 'in'
+  }
   /** 字段规则 */
   fields: PageFields
   /** 目录页专用: 目录在独立页面时, 从书籍页提取"目录页链接" */
@@ -528,6 +537,20 @@ export function sanitizePageRule(v: unknown): PageRule | undefined {
   if (urlTemplate !== undefined) out.urlTemplate = urlTemplate
   const itemSelector = sanitizeFieldRule(r.itemSelector)
   if (itemSelector) out.itemSelector = itemSelector
+  // list.filter: 列表项字段过滤(按 field=value 过滤, 用于多数据源分别采集)
+  if (r.filter && typeof r.filter === 'object' && !Array.isArray(r.filter)) {
+    const f = r.filter as Record<string, unknown>
+    const fField = safeStr(f.field, 40)
+    const fValue = safeStr(f.value, 200)
+    const fMode = safeStr(f.mode, 20)
+    if (fField !== undefined && fValue !== undefined) {
+      out.filter = {
+        field: fField,
+        value: fValue,
+        ...(fMode === 'include' || fMode === 'exclude' || fMode === 'in' ? { mode: fMode } : {}),
+      }
+    }
+  }
   const tocLink = sanitizeFieldRule(r.tocLink)
   if (tocLink) out.tocLink = tocLink
   if (r.fields && typeof r.fields === 'object' && !Array.isArray(r.fields)) {
