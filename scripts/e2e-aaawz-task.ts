@@ -45,10 +45,13 @@ async function main() {
   const start = await TaskRunner.instance.control(task.id, 'start')
   console.log('启动:', JSON.stringify(start))
 
-  // 轮询直至终态(上限 12 分钟)
+  // 轮询直至终态或采够核验样本(上限 12 分钟; 1496 章全量采太久, 采够 STOP_AFTER
+  // 章即 stop, 只验全链路正确性)
+  const STOP_AFTER = 20
   const DEADLINE = Date.now() + 12 * 60_000
   let lastAt = new Date(0)
   let status = 'pending'
+  let stoppedForSample = false
   while (Date.now() < DEADLINE) {
     await new Promise((r) => setTimeout(r, 6000))
     const t = await db.task.findUnique({ where: { id: task.id } })
@@ -62,6 +65,15 @@ async function main() {
       console.log(`  [${l.level}] ${(l.message || '').slice(0, 150)}`)
     }
     if (['done', 'error', 'stopped'].includes(status)) break
+    // 样本够了: 停任务提前验收(Phase B 章节队列长, 全量采集耗时无必要)
+    const okCount = await db.chapter.count({
+      where: { book: { sourceRuleId: rule.id }, contentStatus: 'ok', contentLength: { gt: 300 } },
+    })
+    if (okCount >= STOP_AFTER && !stoppedForSample) {
+      stoppedForSample = true
+      console.log(`\n(样本已采 ${okCount} 章, 提前停止验收…)`)
+      await TaskRunner.instance.control(task.id, 'stop')
+    }
   }
 
   const fin = await db.task.findUnique({ where: { id: task.id } })
@@ -76,7 +88,7 @@ async function main() {
     const chapCount = await db.chapter.count({ where: { bookId: book.id } })
     const sample = await db.chapter.findMany({
       where: { bookId: book.id, idx: { lte: 3 } }, orderBy: { idx: 'asc' }, take: 3,
-      select: { idx: true, title: true, content: true, cached: true },
+      select: { idx: true, title: true, content: true, fetched: true },
     })
     console.log(`\n===== 入库核验 =====`)
     console.log(`书名: 《${book.name}》 作者: ${book.author}`)

@@ -998,8 +998,14 @@ export class TaskRunner {
       }
     }
     let bookId: string
+    // latestChapter 预填(源站字段): finalizeBook 全量完成后才回写真实末章, 期间
+    // 书籍卡片"最新章节"空窗(1496 章长跑可能数小时)。源站 lastchapter 字段
+    // (aaawz api-info 实测明文中文)先行占位, finalizeBook 落库时以实采末章覆盖;
+    // book 字段不经 fontMap(与 articlename/intro 同口径, 见上方字体还原注释)
+    const prefillLatest = cleanTextField(parsed.latestChapter, 100, adPats) || ''
     const bookData = {
       name: bookName, author, categoryId, intro, status: detectedStatus,
+      ...(prefillLatest ? { latestChapter: prefillLatest } : {}),
       sourceUrl: bookUrl, sourceRuleId: taskCfg.ruleId, storageMode: taskCfg.storageMode, collectedAt: new Date(),
     }
     if (existing) {
