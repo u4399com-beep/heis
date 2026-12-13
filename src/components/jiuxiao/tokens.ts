@@ -138,10 +138,13 @@ export interface HomeBand {
 /**
  * 按分类聚合成 band(与源站一致: 标题+blurb+全部N本→列表页),
  * 跳过空分类, 最多 12 个 band(源站也是 12 个)。
+ * 无封面书一律不进图文区(用户需求): 入口处二次过滤(兜底 API 层之外的双保险,
+ * 防其他调用方/历史缓存数据漏网)。
  */
 export function buildBands(books: BookItem[]): HomeBand[] {
   const byCat = new Map<string, BookItem[]>()
   for (const b of books) {
+    if (!b.cover) continue
     const c = (b.category || '').trim() || '其他'
     const arr = byCat.get(c)
     if (arr) arr.push(b)
@@ -170,11 +173,9 @@ export function mobileTone(i: number): number {
   return (i % 6) + 1
 }
 
-/** 今日推薦(rl-hero / mh-carousel): 最近更新的 3 本, 带封面的优先, 不足时用无封面的补齐 */
+/** 今日推薦(rl-hero / mh-carousel): 最近更新的 3 本(均带封面, 无封面书已在 API/buildBands 过滤) */
 export function pickFeatured(books: BookItem[], n = 3): BookItem[] {
-  const withCovers = books.filter((b) => !!b.cover)
-  const without = books.filter((b) => !b.cover)
-  return [...withCovers, ...without].slice(0, n)
+  return books.filter((b) => !!b.cover).slice(0, n)
 }
 
 // ---------------- 链接映射 ----------------

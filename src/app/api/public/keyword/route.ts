@@ -11,17 +11,17 @@ export async function GET(req: Request) {
 
     if (!tag) return ok({ tag: '', book: null, related: [] })
 
-    // 主书籍: 命中该标签的书籍(按词频); 无封面书一律不进图文区 → include.book 加
-    // cover 过滤(to-one 关系 include.where 不匹配则 book 为 null, 不占位不展示)
+    // 主书籍: 命中该标签的书籍(按词频); 无封面书一律不进图文区 → relation filter
+    // 直接过滤掉无封面书的 tag 记录(to-one include.where Prisma 不支持, 用关系过滤等价实现)
     const hits = await db.bookTag.findMany({
-      where: { tag },
+      where: { tag, book: { cover: { not: '' } } },
       orderBy: { hits: 'desc' },
-      include: { book: { where: { cover: { not: '' } }, include: { category: true } } },
+      include: { book: { include: { category: true } } },
       take: 10,
     })
 
-    // 相关词: 同一本书的其他标签(mainBook 取首个有封面命中, 空命中已被过滤)
-    const mainBook = hits.find((h) => h.book)?.book ?? null
+    // 相关词: 同一本书的其他标签(命中均已保证有封面)
+    const mainBook = hits[0]?.book ?? null
     let related: string[] = []
     if (mainBook) {
       const tags = await db.bookTag.findMany({
@@ -46,7 +46,7 @@ export async function GET(req: Request) {
             category: mainBook.category?.name || '未分类',
           }
         : null,
-      otherBooks: hits.filter((h) => h.book).slice(1).map((h) => ({ id: h.book!.id, name: h.book!.name, author: h.book!.author })),
+      otherBooks: hits.slice(1).map((h) => ({ id: h.book.id, name: h.book.name, author: h.book.author })),
       related,
     })
   })

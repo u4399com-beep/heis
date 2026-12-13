@@ -42,7 +42,7 @@ export function applyFontMap(text: string, cfgOverride?: Partial<CleanConfig>): 
   if (dyn && dyn.size > 0) {
     let out = ''
     for (const ch of text) {
-      const cp = ch.codePointAt(0)
+      const cp = ch.codePointAt(0)!
       const real = dyn.get(cp)
       out += real !== undefined ? String.fromCodePoint(real) : ch
     }
@@ -54,7 +54,7 @@ export function applyFontMap(text: string, cfgOverride?: Partial<CleanConfig>): 
   if (!m) return text
   let out = ''
   for (const ch of text) {
-    const cp = ch.codePointAt(0)
+    const cp = ch.codePointAt(0)!
     const real = m.get(cp)
     out += real !== undefined ? String.fromCodePoint(real) : ch
   }

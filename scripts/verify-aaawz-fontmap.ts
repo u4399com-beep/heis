@@ -150,7 +150,7 @@ async function main() {
     at: new Date().toISOString(),
   }
   const outPath = 'scripts/font-maps/verify-report.json'
-  await Bun.write(outPath, JSON.stringify(report, null, 1))
+  await import('fs').then((fs) => fs.promises.writeFile(outPath, JSON.stringify(report, null, 1)))
   console.log(`\n报告: ${outPath}`)
 
   await db.$disconnect()

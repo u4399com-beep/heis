@@ -19,7 +19,7 @@ function fixChapterPattern(title: string): string {
 function applyMap(text: string, map: Map<number, number>): string {
   let out = ''
   for (const ch of text) {
-    const cp = ch.codePointAt(0)
+    const cp = ch.codePointAt(0)!
     const real = map.get(cp)
     out += real !== undefined ? String.fromCodePoint(real) : ch
   }
