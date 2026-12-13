@@ -761,7 +761,8 @@ export class TaskRunner {
   /**
    * Phase A —— 列表书籍批量并行抓取书籍页(名称/作者/类别/状态/简介/封图) + 目录页,
    * 入库 book + chapter 行(含 idx 重排), 产出 BookManifest[] 供 Phase B 正文并行消费.
-   * 并发度钳 4(元信息+目录请求量少, HostGate 按站限流保护同站; 跨站天然并行).
+   * 并发度钳 6(hh-a: 原 4; 元信息+目录请求量少(每书2请求), HostGate 按站限流保护同站;
+   * 跨站天然并行 —— 钳制只影响同时处理的书籍数, 提到 6 缩短 Phase A 尾延迟).
    * 借鉴关关多任务并行模型: 任务间强隔离(scope=taskId cookieJar) + 单本内串行(book→toc 顺序).
    */
   private async runMetaPool(
@@ -774,7 +775,7 @@ export class TaskRunner {
     stats: TaskStats,
     cfg: { rule: RuleConfig; fetchOverride: Partial<FetchConfig>; task: any; threads: () => number; interval: () => number },
   ): Promise<BookManifest[]> {
-    const concurrency = Math.max(1, Math.min(cfg.threads(), 4))
+    const concurrency = Math.max(1, Math.min(cfg.threads(), 6))
     const manifests: BookManifest[] = []
     progress.phase = 'meta'
     progress.metaDone = 0
@@ -1527,11 +1528,21 @@ export class TaskRunner {
       pendingUpdates: [], pendingCreates: [],
       done: 0, batchSeq: 0, lastLoggedThread: -1, lastLoggedInterval: -1, lastLoggedSpeedupLevel: -1,
     }
-    await this.log(taskId, 'info', `《${manifest.bookName}》正文采集: ${manifest.queue.length}章`)
+    await this.log(taskId, 'info', `《${manifest.bookName}》正文采集: ${manifest.queue.length}章(流水线)`)
 
-    const WRITE_FLUSH_THRESHOLD = 24
+    const WRITE_FLUSH_THRESHOLD = 32
+
+    // hh-a flush swap-out: 取走当前 pending 后清空 shared 引用 —— flush 事务进行中
+    // 其它 worker 新 push 的条目落在【新数组】上, 不会被结尾清空误删(丢章修复);
+    // 失败回退条目(p2025Fallens/create 失败)push 回新数组等下一轮。
+    // 旧批间 barrier 模式下 flush 只在 Promise.all 之后调用(无并发 push)才安全,
+    // worker pool 下必须 swap-out。
     const flushPending = async (): Promise<void> => {
-      if (shared.pendingUpdates.length === 0 && shared.pendingCreates.length === 0) return
+      const updates = shared.pendingUpdates
+      const creates = shared.pendingCreates
+      if (updates.length === 0 && creates.length === 0) return
+      shared.pendingUpdates = []
+      shared.pendingCreates = []
       const now = new Date()
       const rawUpdate = (w: PendingWrite) => {
         const content = w.storage === 'txt' ? null : w.cleaned
@@ -1539,16 +1550,16 @@ export class TaskRunner {
         return db.$executeRaw`UPDATE "Chapter" SET "content" = ${content}, "filePath" = ${filePath}, "storage" = ${w.storage}, "wordCount" = ${w.plainLen}, "fetched" = ${1}, "contentStatus" = ${w.contentStatus}, "contentLength" = ${w.contentLength}, "sourceRuleId" = ${w.sourceRuleId}, "updatedAt" = ${now} WHERE "id" = ${w.chId}`
       }
       const p2025Fallens: PendingWrite[] = []
-      if (shared.pendingUpdates.length > 0) {
+      if (updates.length > 0) {
         try {
-          const results = await db.$transaction(shared.pendingUpdates.map((w) => rawUpdate(w)))
-          shared.pendingUpdates.forEach((w, i) => {
+          const results = await db.$transaction(updates.map((w) => rawUpdate(w)))
+          updates.forEach((w, i) => {
             const r = results[i]
             if (typeof r !== 'number' || r === 0) p2025Fallens.push(w)
           })
         } catch {
-          const results = await Promise.allSettled(shared.pendingUpdates.map((w) => rawUpdate(w)))
-          shared.pendingUpdates.forEach((w, i) => {
+          const results = await Promise.allSettled(updates.map((w) => rawUpdate(w)))
+          updates.forEach((w, i) => {
             const r = results[i]
             if (r.status === 'rejected') p2025Fallens.push(w)
             else if (r.value === 0) p2025Fallens.push(w)
@@ -1556,7 +1567,7 @@ export class TaskRunner {
         }
       }
       const allCreates: PendingWrite[] = [
-        ...shared.pendingCreates.map((c) => ({ ...c, chId: '' })),
+        ...creates.map((c) => ({ ...c, chId: '' })),
         ...p2025Fallens,
       ]
       let createFailures = 0
@@ -1596,7 +1607,7 @@ export class TaskRunner {
           }
         }
       }
-      const successCount = (shared.pendingUpdates.length - p2025Fallens.length) + (allCreates.length - createFailures)
+      const successCount = (updates.length - p2025Fallens.length) + (allCreates.length - createFailures)
       stats.chaptersUpdated += successCount
       shared.done += successCount
       progress.contentDone = (progress.contentDone || 0) + successCount  // 全局累加(跨书并行安全: JS 单线程 await 协作式)
@@ -1609,76 +1620,123 @@ export class TaskRunner {
           await this.log(taskId, 'info', `⚡ 《${manifest.bookName}》自适应加速: 站点稳定, 间隔降至 ×${SPEEDUP_MULTIPLIERS[shared.speedupLevel]} (档位 ${shared.speedupLevel}/${SPEEDUP_MULTIPLIERS.length - 1})`)
         }
       }
-      shared.pendingUpdates.length = 0
-      shared.pendingCreates.length = 0
       await this.saveProgress(taskId, progress, stats)
     }
 
-    while (manifest.queue.length > 0) {
-      if (rt.stopped || rt.epoch !== myEpoch) break
-      while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
-      if (rt.stopped || rt.epoch !== myEpoch) break
+    // worker pool 并发安全 flush: 单飞(同时只有一个 flush 在跑) + 条件判定。
+    // 第二个 worker 走到这里时等在飞的 flush 结束即可(它的条目在 swap-out 后的新数组, 下一轮 flush 处理)。
+    let flushInFlight: Promise<void> | null = null
+    const maybeFlush = async (): Promise<void> => {
+      const pendingCount = shared.pendingUpdates.length + shared.pendingCreates.length
+      if (pendingCount === 0) return
+      const shouldFlush = pendingCount >= WRITE_FLUSH_THRESHOLD || shared.consecutiveErrs > 0 || manifest.queue.length === 0
+      if (!shouldFlush) return
+      if (flushInFlight) { await flushInFlight.catch(() => {}); return }
+      flushInFlight = flushPending().finally(() => { flushInFlight = null })
+      try { await flushInFlight } catch { /* flushPending 内部已逐条兜底, 不上抛断流水线 */ }
+    }
 
-      let threads = nextThreads()
-      let baseInterval = nextInterval()
-      if (shared.batchSeq === 0 || shared.batchSeq % 3 === 0) {
-        try {
-          const live = await db.task.findUnique({
-            where: { id: taskId },
-            select: { threadMin: true, threadMax: true, intervalMin: true, intervalMax: true, status: true },
-          })
-          if (live) {
-            if (live.status === 'stopped') { rt.stopped = true; rt.paused = false; break }
-            if (live.status === 'paused') {
-              if (!rt.paused) {
-                rt.paused = true
-                await this.log(taskId, 'warn', '检测到任务状态为暂停, 批次循环挂起(点击继续可恢复)')
-              }
-              continue
-            }
-            threads = randInt(clampMin(live.threadMin, live.threadMax), live.threadMax)
-            baseInterval = randInt(clampMin(live.intervalMin, live.intervalMax), live.intervalMax)
+    // hh-a 持续流水线(替换批间 barrier): 旧"splice 批 → Promise.all → 下一批"的批尾
+    // 空转(慢章拖累整批)消除 —— N 个 worker 持续从共享 queue 取章, 各自 gateFetch
+    // (HostGate 同站准入+限速保护不变), 完成即入 pending buffer, 攒够阈值异步落库。
+    // 在线调参/暂停/停止/熔断语义全保留:
+    //   - 暂停/停止: 每 worker 章循环开头检查(原批循环同款 600ms sleep)
+    //   - 在线调参: 每完成 CFG_REFRESH_CHAPTERS 章由单飞 refreshCfg 读 DB 快照
+    //   - 熔断: 任一 worker 发现连续错误达阈值 → circuitBreak 置位 → 全员退出 → 上抛
+    const CFG_REFRESH_CHAPTERS = 30
+    let refreshInFlight = false
+    let cfgChapters = 0
+    let circuitBreak = false
+    // 在线调参快照(容器对象: TS 对 let 的闭包赋值 narrowing 不可靠, 属性访问正常)
+    const liveCfg: { interval: { min: number; max: number } | null; threads: { min: number; max: number } | null } = {
+      interval: null, threads: null,
+    }
+
+    const refreshCfg = async (): Promise<void> => {
+      refreshInFlight = true
+      try {
+        const live = await db.task.findUnique({
+          where: { id: taskId },
+          select: { threadMin: true, threadMax: true, intervalMin: true, intervalMax: true, status: true },
+        })
+        if (live) {
+          if (live.status === 'stopped') rt.stopped = true
+          if (live.status === 'paused' && !rt.paused) {
+            rt.paused = true
+            await this.log(taskId, 'warn', '检测到任务状态为暂停, 流水线挂起(点击继续可恢复)')
           }
-        } catch { /* 读取失败沿用快照 */ }
-      }
+          liveCfg.threads = { min: clampMin(live.threadMin, live.threadMax), max: live.threadMax }
+          liveCfg.interval = { min: clampMin(live.intervalMin, live.intervalMax), max: live.intervalMax }
+        }
+      } catch { /* 读取失败沿用快照 */ }
+      refreshInFlight = false
+    }
+
+    // per-chapter interval: 基线(在线快照 randInt 保持随机抖动) × 退避 × 加速, 下限钳 SPEEDUP_FLOOR_MS
+    const chapterInterval = (): number => {
       const backoffMultiplier = shared.consecutiveErrs >= 3
         ? Math.min(8, Math.pow(2, Math.floor((shared.consecutiveErrs - 3) / 2) + 1))
         : 1
       const speedupMultiplier = SPEEDUP_MULTIPLIERS[shared.speedupLevel]
-      const interval = Math.max(SPEEDUP_FLOOR_MS, Math.round(baseInterval * backoffMultiplier * speedupMultiplier))
-      const batchSize = Math.min(interval >= 3000 ? threads : Math.max(threads, threads * 4), 24)
-      const batch = manifest.queue.splice(0, batchSize)
-      progress.lastThread = threads
-      progress.lastInterval = interval
-      shared.batchSeq++
-      if (shared.batchSeq === 1 || shared.batchSeq % 5 === 0 || threads !== shared.lastLoggedThread || interval !== shared.lastLoggedInterval || backoffMultiplier > 1 || shared.speedupLevel !== shared.lastLoggedSpeedupLevel) {
-        const backoffNote = backoffMultiplier > 1 ? ` ⚠退避${backoffMultiplier}x(连续${shared.consecutiveErrs}章失败)` : ''
-        const speedupNote = shared.speedupLevel > 0 ? ` ⚡加速${shared.speedupLevel}档(×${SPEEDUP_MULTIPLIERS[shared.speedupLevel]})` : ''
-        await this.log(taskId, 'info', `⚙ 《${manifest.bookName}》批次 #${shared.batchSeq}: ${threads}线程 × ${batch.length}章 (已采${shared.done}/剩余${manifest.queue.length})${backoffNote}${speedupNote}`)
-        shared.lastLoggedThread = threads
-        shared.lastLoggedInterval = interval
-        shared.lastLoggedSpeedupLevel = shared.speedupLevel
-      }
+      const li = liveCfg.interval
+      const base = li ? randInt(li.min, li.max) : nextInterval()
+      return Math.max(SPEEDUP_FLOOR_MS, Math.round(base * backoffMultiplier * speedupMultiplier))
+    }
 
-      await Promise.all(
-        batch.map(async (q) => {
-          await this.crawlChapterTask(taskId, manifest, q, interval, shared, rt, myEpoch, stats)
-        })
-      )
+    const running = new Set<Promise<void>>()
+    let widSeq = 0
 
-      const pendingCount = shared.pendingUpdates.length + shared.pendingCreates.length
-      if (pendingCount > 0 && (pendingCount >= WRITE_FLUSH_THRESHOLD || shared.consecutiveErrs > 0 || manifest.queue.length === 0)) {
-        await flushPending()
-      }
-      if (shared.consecutiveErrs >= CIRCUIT_ERROR_LIMIT) {
-        await this.log(taskId, 'error', `🔴 《${manifest.bookName}》熔断中止: 连续 ${shared.consecutiveErrs} 章失败(上游异常/被反爬), 停止继续请求; autoRefresh 任务将自动重试`)
-        await this.saveProgress(taskId, progress, stats)
-        const cbErr = new Error(`连续 ${shared.consecutiveErrs} 章采集失败, 触发连续错误熔断(阈值 ${CIRCUIT_ERROR_LIMIT})`)
-        ;(cbErr as any).isCircuitBreak = true
-        throw cbErr
+    const worker = async (wid: number): Promise<void> => {
+      while (true) {
+        if (rt.stopped || rt.epoch !== myEpoch) return
+        while (rt.paused && !rt.stopped && rt.epoch === myEpoch) await sleep(600)
+        if (rt.stopped || rt.epoch !== myEpoch) return
+        if (shared.consecutiveErrs >= CIRCUIT_ERROR_LIMIT) { circuitBreak = true; return }
+        const q = manifest.queue.shift()
+        if (!q) return
+        cfgChapters++
+        if (cfgChapters >= CFG_REFRESH_CHAPTERS && !refreshInFlight && manifest.queue.length > 0) {
+          cfgChapters = 0
+          void refreshCfg().then(() => {
+            // 在线调参 threads 上调 → 追加 worker(下调自然回落: 存量 worker 采完队列退出)
+            const lt = liveCfg.threads
+            if (lt && !rt.stopped && rt.epoch === myEpoch) {
+              const target = randInt(lt.min, lt.max)
+              while (running.size < target) {
+                const p = worker(++widSeq).finally(() => running.delete(p))
+                running.add(p)
+              }
+            }
+          })
+        }
+        const interval = chapterInterval()
+        const ltShow = liveCfg.threads
+        progress.lastThread = ltShow ? randInt(ltShow.min, ltShow.max) : 0
+        progress.lastInterval = interval
+        await this.crawlChapterTask(taskId, manifest, q, interval, shared, rt, myEpoch, stats)
+        await maybeFlush()
       }
     }
+
+    const startThreads = nextThreads()
+    const workerCount = Math.max(1, Math.min(startThreads, 24))
+    await this.log(taskId, 'info', `⚙ 《${manifest.bookName}》流水线启动: ${workerCount} worker × ${manifest.queue.length}章队列`)
+    for (let i = 0; i < workerCount; i++) {
+      const p = worker(++widSeq).finally(() => running.delete(p))
+      running.add(p)
+    }
+    // 等全部 worker 退出(含在线调参追加的): race 到最后一个
+    while (running.size > 0) {
+      await Promise.race([...running])
+    }
     await flushPending()
+    if (circuitBreak) {
+      await this.log(taskId, 'error', `🔴 《${manifest.bookName}》熔断中止: 连续 ${shared.consecutiveErrs} 章失败(上游异常/被反爬), 停止继续请求; autoRefresh 任务将自动重试`)
+      await this.saveProgress(taskId, progress, stats)
+      const cbErr = new Error(`连续 ${shared.consecutiveErrs} 章采集失败, 触发连续错误熔断(阈值 ${CIRCUIT_ERROR_LIMIT})`)
+      ;(cbErr as any).isCircuitBreak = true
+      throw cbErr
+    }
   }
 
   // ================== Phase B: 单本书扫描补漏(增量直到完整) ==================
@@ -1697,7 +1755,9 @@ export class TaskRunner {
     nextThreads: () => number,
     nextInterval: () => number,
   ): Promise<void> {
-    const MAX_ROUNDS = 3
+    // hh-a: MAX_ROUNDS 3→2 —— 一轮补漏 + 一轮验证足够(补漏 worker pool 已消除批尾
+    // 空转, 补漏轮成功率显著提升); 第 3 轮实际是重复扫描的尾延迟, 留给增量重试机制
+    const MAX_ROUNDS = 2
     for (let round = 1; round <= MAX_ROUNDS; round++) {
       if (rt.stopped || rt.epoch !== myEpoch) return
       // 查询未完整章节: fetched=false(从未采) 或 contentStatus != 'ok'(empty/truncated/failed)
@@ -1722,7 +1782,8 @@ export class TaskRunner {
   // ================== Phase B: 多本并行(按单本方式逐本采集+扫描补漏) ==================
   /**
    * 对每本 manifest 并行调 crawlBookContent → scanBookCompleteness(每本独立完整流程).
-   * 并发度钳 4(HostGate 按站限流保护同站; 跨站天然并行). 单本模式 manifests.length=1
+   * 并发度钳 6(hh-a: 原 4, HostGate 按站限流保护同站; 跨站天然并行 —— 提钳缩短
+   * 多书场景尾延迟; 单本书内 worker pool 自带并发, 此钳只影响同时采几本). 单本模式 manifests.length=1
    * 退化为专注一本书. 每本书采集完成后扫描补漏(contentStatus != ok 增量补采直到完整).
    * 单本失败不中断其他书(该书保持未完成, 下次增量重试).
    */
@@ -1736,7 +1797,7 @@ export class TaskRunner {
     nextThreads: () => number,
     nextInterval: () => number,
   ): Promise<void> {
-    const concurrency = Math.max(1, Math.min(nextThreads(), 4))
+    const concurrency = Math.max(1, Math.min(nextThreads(), 6))
     progress.phase = 'content'
     progress.tocTotal = manifests.reduce((s, m) => s + m.tocItems.length, 0)
     progress.contentDone = 0

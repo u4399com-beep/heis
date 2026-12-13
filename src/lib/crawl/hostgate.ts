@@ -52,6 +52,22 @@ export const HOST_GATE_RATE_LIMIT_DEFAULT_MS = 30_000
 /** 限流冷却上限钳制(zz-b): 服务端给出离谱大值时最多停手 120s */
 export const HOST_GATE_RATE_LIMIT_MAX_MS = 120_000
 
+// ---------- 速率自适应(hh-a: 效率优化, per-host 健康感知准入缩放) ----------
+// 现状瓶颈: minGapMs 是同站全局准入节流 → 同站吞吐恒等于 1/minGapMs(2000ms 配置=
+// 0.5 req/s), threads 并发被准入节奏锁死, 快站点在长间隔下大量空等。
+// 方案: 准入节奏实际判定用 minGapMs × rateScale —— 站点健康(连续成功)时 rateScale
+// 累进下调(最低 0.3, 即节奏压到基线 30% ≈ 3.3req/s@2000ms), 任一失败/429 立即回 1.0
+// (慢加急退, 与 per-book speedupMultiplier 对偶; HostGate 层是 per-host 细粒度,
+// 与 per-book 层叠加但不冲突 —— 前者看 host 健康度, 后者看书内成功链)。
+// 安全: 429 全站停手窗(rateLimitedUntil)与降额链(limit--)原样保留, rateScale 只缩
+// "准入间隔"不动"在飞上限"; 最低 0.3 保证 2000ms 配置下同站不低于 1.67req/s 的礼貌节奏。
+/** rateScale 累进步长(每次下调幅度) */
+const RATE_SCALE_STEP = 0.15
+/** rateScale 下限(基线节奏的 30%) */
+const RATE_SCALE_MIN = 0.3
+/** 连续成功 ≥N 次下调一档 rateScale */
+const RATE_SCALE_STREAK = 12
+
 interface Waiter {
   timer: ReturnType<typeof setTimeout> | null
   resolve: (ticket: HostGateTicket) => void
@@ -100,6 +116,10 @@ interface HostState {
   gapTimer: ReturnType<typeof setTimeout> | null
   /** 限流冷却到点唤醒定时器(单一定时器, 同款) */
   penaltyTimer: ReturnType<typeof setTimeout> | null
+  /** 准入节奏缩放(hh-a): 0.3~1.0, 健康累进下调, 失败/429 回 1.0(判定用 minGapMs×rateScale) */
+  rateScale: number
+  /** rateScale 下调计数链(连续成功累计, 达 RATE_SCALE_STREAK 下调一档并清零) */
+  rateScaleStreak: number
 }
 
 // ---------- globalThis 单例(防 dev 热重载多实例各记一套账) ----------
@@ -162,6 +182,8 @@ function stateOf(host: string, baseLimit: number): HostState {
       rateLimitedUntil: 0,
       gapTimer: null,
       penaltyTimer: null,
+      rateScale: 1.0,
+      rateScaleStreak: 0,
     }
     map.set(host, st)
   }
@@ -203,7 +225,7 @@ function pump(st: HostState) {
   }
   while (st.waiters.length > 0) {
     if (st.limit - st.inFlight <= 0) return // 并发余量不足: 等 release 触发下一次复查
-    if (Date.now() - st.lastAdmitAt < st.minGapMs) break // 节流未到点: 卡住整个队列(无 barge)
+    if (Date.now() - st.lastAdmitAt < st.minGapMs * st.rateScale) break // 节流未到点(×rateScale): 卡住整个队列(无 barge)
     const w = st.waiters.shift()!
     if (w.settled) continue
     w.settled = true
@@ -219,7 +241,7 @@ function pump(st: HostState) {
 /** 节流到点唤醒定时器(单一定时器, 重复先 clear 再设; unref 同等待者超时 timer) */
 function armGapTimer(st: HostState) {
   if (st.gapTimer) { clearTimeout(st.gapTimer); st.gapTimer = null }
-  const wait = st.lastAdmitAt + st.minGapMs - Date.now()
+  const wait = st.lastAdmitAt + st.minGapMs * st.rateScale - Date.now()
   if (wait <= 0) return // 已到点(pump 判定路径理论不可达, 保险不设负延时)
   const t = setTimeout(() => {
     st.gapTimer = null
@@ -276,7 +298,7 @@ export function acquireHostGate(
     st.waiters.length === 0 &&
     st.limit - st.inFlight > 0 &&
     now >= st.rateLimitedUntil &&
-    now - st.lastAdmitAt >= st.minGapMs
+    now - st.lastAdmitAt >= st.minGapMs * st.rateScale
   ) {
     st.inFlight++
     st.lastAdmitAt = Date.now()
@@ -321,7 +343,9 @@ export function releaseHostGate(ticket: HostGateTicket): void {
   pump(st)
 }
 
-/** 同 host 连续成功≥10 次 → limit+1(不超过配置基准); 任一失败清零成功链 */
+/** 同 host 连续成功≥10 次 → limit+1(不超过配置基准); 任一失败清零成功链。
+ *  hh-a: 连续成功 ≥RATE_SCALE_STREAK 次 → rateScale 下调一档(准入节奏累进提速,
+ *  最低 RATE_SCALE_MIN); 与 limit 回升独立计链(两个健康信号不互相干扰) */
 export function reportHostSuccess(url: string): void {
   const st = gates().get(hostGateKeyOf(url))
   if (!st) return
@@ -331,6 +355,14 @@ export function reportHostSuccess(url: string): void {
     st.limit = Math.min(st.baseLimit, st.limit + 1)
     st.successStreak = 0
     pump(st) // 上限回升, 排队者可准入(仍过节流判定)
+  }
+  if (st.rateScale > RATE_SCALE_MIN) {
+    st.rateScaleStreak++
+    if (st.rateScaleStreak >= RATE_SCALE_STREAK) {
+      st.rateScaleStreak = 0
+      st.rateScale = Math.max(RATE_SCALE_MIN, st.rateScale - RATE_SCALE_STEP)
+      pump(st) // 节奏缩放放宽, 排队者提前到点(仍过全部判定)
+    }
   }
 }
 
@@ -344,6 +376,9 @@ export function reportHostFailure(url: string): HostGateDerateEvent | null {
   if (!st) return null
   st.successStreak = 0
   st.failStreak++
+  // hh-a: 任一失败立即回退到基线节奏(慢加急退对偶: 提速是累进的, 回退是瞬时的)
+  st.rateScale = 1.0
+  st.rateScaleStreak = 0
   const now = Date.now()
   if (st.failStreak >= DERATE_FAIL_STREAK && now >= st.penaltyUntil) {
     st.penaltyUntil = now + DERATE_COOLDOWN_MS
@@ -376,6 +411,8 @@ export function reportHostRateLimited(url: string, retryAfterMs?: number): boole
   const until = Date.now() + cooldown
   if (until <= st.rateLimitedUntil) return false // 已有更晚的冷却期在效, 不回拨不重复报
   st.rateLimitedUntil = until
+  st.rateScale = 1.0 // hh-a: 限流冷却伴随节奏回退(冷却结束后从基线重新累进)
+  st.rateScaleStreak = 0
   pump(st) // 立即复查: 若有等待者则安排 penaltyTimer 到点唤醒(pump 内冷却判定会拦住放行)
   return true
 }
@@ -395,6 +432,8 @@ export function hostGateSnapshot(url: string): {
   minGapMs: number
   /** 上次准入时刻 ms(zz-b; 0=尚无准入) */
   lastAdmitAt: number
+  /** 准入节奏缩放(hh-a; 1.0=基线) */
+  rateScale: number
 } | null {
   const host = hostGateKeyOf(url)
   const st = gates().get(host)
@@ -410,6 +449,7 @@ export function hostGateSnapshot(url: string): {
     rateLimitedUntil: st.rateLimitedUntil,
     minGapMs: st.minGapMs,
     lastAdmitAt: st.lastAdmitAt,
+    rateScale: st.rateScale,
   }
 }
 
