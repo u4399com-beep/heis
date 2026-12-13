@@ -2,7 +2,8 @@
 // 添加/更新 AAA小说(www.aaawz.cc) 采集规则 — HTTP+lz-string 版(不依赖浏览器渲染列表)
 // 反爬体系: Vue SPA(hash路由) + lz-string API压缩 + 字体字形交换 + 动态字符替换
 // 攻克: list/book/toc 用 HTTP + api-list/api-info/api-chapterlist(parseJsonBody 自动 lz-string 解码);
-//   content 用 browser 渲染阅读页(浏览器完成解码+动态映射) + 字体映射表还原真实字
+//   content 用 api-chapter HTTP(JSON) + 响应独立字体映射表还原真实字(与 toc 字体不同!);
+//   search 用 POST /api-search multipart 表单(引擎 curl 链兜底 TLS 指纹拦截)
 import { db } from '../src/lib/db'
 
 const AAAWZ_RULE = {
@@ -34,6 +35,9 @@ const AAAWZ_RULE = {
       author: { type: 'json', expression: 'author' },
       intro: { type: 'json', expression: 'intro' },
       latestChapter: { type: 'json', expression: 'lastchapter' },
+      // 完结标志: fullflag=1 → 完结(采样实测: fullflag=1 全是完本书, 如遮天/龙族/
+      // 吞噬星空, lastchapter 为尾声/大结局/完本感言; =0 落空走简介/末章启发式)
+      status: { type: 'json', expression: 'fullflag', replaceFrom: '^1$', replaceTo: '完结' },
     },
   },
   toc: {
@@ -64,6 +68,25 @@ const AAAWZ_RULE = {
     },
     pagination: { enabled: false, maxPages: 1 },
   },
+  search: {
+    enabled: true,
+    // 单本模式书名搜索(对标关关 NovelSearchUrl): POST /api-search multipart 表单
+    // (playwright 实录: keyword/page/size 三字段, 响应 lz-string 压缩 JSON
+    // {code,msg,data:{books:[{tid,siteid,articlename(<em>高亮),author,lastchapter}]}})。
+    // 裸 fetch POST 被 TLS 指纹拦截(实测超时) → 引擎 curl 链(-F)兜底
+    urlTemplate: 'https://www.aaawz.cc/api-search',
+    method: 'POST',
+    bodyFields: { keyword: '{keyword}', page: '1', size: '10' },
+    // 结果数组定位 + 辅助字段(tid/siteid) → const 模板合成 api-info 书籍页 URL
+    resultSelector: { type: 'json', expression: 'data.books' },
+    resultFields: {
+      tid: { type: 'json', expression: 'tid' },
+      siteid: { type: 'json', expression: 'siteid' },
+    },
+    resultUrl: { type: 'const', expression: 'https://www.aaawz.cc/api-info-{tid}-{siteid}?format=g2' },
+    // articlename 带 <em> 关键词高亮标签 → stripTags 剥离后用于精确匹配
+    resultTitle: { type: 'json', expression: 'articlename', stripTags: true },
+  },
   fetch: { engine: 'http', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2 },
   clean: {
     removeSelectors: ['.top-nav', '.touch-areas', 'button', 'script', 'style', 'iframe'],
@@ -82,7 +105,7 @@ async function main() {
   }
   console.log('站点:', site.name, site.id)
 
-  const desc = 'aaawz.cc 采集(字体反爬攻克版,HTTP+lz-string)。list=api-list(lz-string自动解码,parseJsonBody兜底); book=api-info(lz-string); toc=api-chapterlist(标准JSON); content=browser渲染阅读页+字体映射表还原。tid从api-list字段提取(不依赖封面图加载)。'
+  const desc = 'aaawz.cc 采集(字体反爬攻克版,HTTP+lz-string)。list=api-list(lz-string自动解码,parseJsonBody兜底); book=api-info(lz-string,fullflag→完结状态); toc=api-chapterlist(标准JSON,动态字体映射); content=api-chapter(lz-string正文+响应独立字体映射,逐响应生成); search=POST api-search(multipart表单,curl链兜底TLS指纹拦截)。tid从api-list字段提取(不依赖封面图加载)。'
   const existing = await db.rule.findFirst({ where: { name: 'AAA小说(www.aaawz.cc)·首页列表采集' } })
   if (existing) {
     await db.rule.update({ where: { id: existing.id }, data: { config: JSON.stringify(AAAWZ_RULE), description: desc } })

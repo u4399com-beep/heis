@@ -167,6 +167,16 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
 
   const patch = (p: Partial<TaskForm>) => setForm((f) => ({ ...f, ...p }))
 
+  // 选中规则是否启用书名搜索(search 段) —— 单本模式 bookUrl 允许书名输入的前置条件
+  const selectedRuleHasSearch = (() => {
+    const r = rules.find((x) => x.id === form.ruleId)
+    if (!r) return false
+    try {
+      const cfg = JSON.parse(r.config || '{}') as { search?: { enabled?: boolean; urlTemplate?: string } }
+      return cfg?.search?.enabled === true && !!cfg?.search?.urlTemplate
+    } catch { return false }
+  })()
+
   const save = async () => {
     if (!form.name.trim()) {
       toast.error('请填写任务名称')
@@ -181,8 +191,9 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
         toast.error('单本模式必须填写书籍页 URL')
         return
       }
-      if (!/^https?:\/\//i.test(form.bookUrl.trim())) {
-        toast.error('书籍页 URL 需以 http:// 或 https:// 开头')
+      // 非 http 输入视为书名, 需规则启用 search 段(服务端同口径校验)
+      if (!/^https?:\/\//i.test(form.bookUrl.trim()) && !selectedRuleHasSearch) {
+        toast.error('书籍页 URL 需以 http:// 或 https:// 开头(填书名需规则支持书名搜索)')
         return
       }
     } else {
@@ -322,10 +333,15 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
 
             {form.mode === 'single' ? (
               <div className="space-y-1.5">
-                <Label className="text-xs text-zinc-400">书籍页 URL *</Label>
+                <Label className="text-xs text-zinc-400">
+                  书籍页 URL *
+                  {selectedRuleHasSearch && (
+                    <span className="ml-2 text-zinc-600">或填书名(规则已启用书名搜索)</span>
+                  )}
+                </Label>
                 <Input
                   className="h-9 border-zinc-700 bg-zinc-950 font-mono text-xs"
-                  placeholder="https://example.com/book/123.html"
+                  placeholder={selectedRuleHasSearch ? 'https://example.com/book/123.html 或 书名' : 'https://example.com/book/123.html'}
                   value={form.bookUrl}
                   onChange={(e) => patch({ bookUrl: e.target.value })}
                 />

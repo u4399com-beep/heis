@@ -150,6 +150,13 @@ export interface FetchConfig {
    *  —— parseToc/parseContent 翻页第2页起回传上一页 URL, 启用 refererChain 的调用方可把
    *  Referer 从"恒书籍页"升级为"翻页链逐页回溯"(真实浏览器翻页导航语义) */
   pageFetch?: (url: string, refererUrl?: string) => Promise<{ html: string }>
+  /** HTTP 提交方法(运行时注入项, sanitizeFetchConfig 白名单不透传): 'POST'=multipart
+   *  form-data 提交(单本模式书名搜索, SearchRule.method='POST' 时由 runner 注入);
+   *  缺省/GET = 现行 GET 语义(零回归) */
+  httpMethod?: 'GET' | 'POST'
+  /** httpMethod='POST' 的 multipart 表单字段(键值均为明文, {keyword} 占位符已由 runner
+   *  替换为书名原文; fetchHttp 用 FormData 编码, fetchViaCurl 用 -F 同义传输) */
+  httpForm?: Record<string, string>
   /** 通用 token 预取钩子(bb-d): 请求前先从 tokenUrl 预取动态 token 再注入请求。
    *  面向"可预取 token"形态(会话级/短时级); 按章变化的加密参数型(如 bqg713 AES)
    *  不属此形态, 需站点专属解密或外置转换代理(tokenUrl 可用 {url} 占位符对接) */
@@ -256,8 +263,23 @@ export interface SearchRule {
   /** 是否启用 */
   enabled: boolean
   /** 搜索页 URL 模板, 含 {keyword} 占位(自动 encodeURIComponent); 如:
-   *  https://www.example.com/search?q={keyword} */
+   *  https://www.example.com/search?q={keyword}。
+   *  method='POST' 时此为表单提交端点(GET 场景的 {keyword} 替换语义不再适用,
+   *  关键词经 bodyFields 表单字段提交, 原样不编码 —— FormData 自行处理) */
   urlTemplate: string
+  /** 提交方式: 'POST'=multipart/form-data 表单提交(aaawz api-search 实测形态:
+   *  裸 fetch POST 被 TLS 指纹拦, 引擎侧自动走 curl/浏览器升级链, 与 GET 同链路);
+   *  缺省/GET = 现行 URL 查询参数形态(零回归) */
+  method?: 'GET' | 'POST'
+  /** method='POST' 的表单字段(值支持 {keyword} 占位符=书名原文);
+   *  如 { keyword: '{keyword}', page: '1', size: '10' } */
+  bodyFields?: Record<string, string>
+  /** 搜索结果数组定位(JSON API 站: 如 { type:'json', expression:'data.books' };
+   *  缺省=响应体根/HTML 容器选择器, 现行行为不变) */
+  resultSelector?: FieldRule
+  /** 结果项辅助字段(tid/siteid 等), 供 resultUrl const 模板 {字段} 引用 ——
+   *  parseList 两阶段提取: 先取这些 json 字段, 再以 {tid}/{siteid} 合成书籍 URL */
+  resultFields?: Record<string, FieldRule>
   /** 从搜索结果页提取书籍 URL 的规则(取首个命中) */
   resultUrl: FieldRule
   /** 从搜索结果页提取书名的规则(可选, 用于按书名精确匹配首选结果) */
@@ -378,6 +400,29 @@ export function sanitizeSearchRule(v: unknown): SearchRule | undefined {
   const resultUrl = sanitizeFieldRule(r.resultUrl)
   if (!urlTemplate || !resultUrl) return undefined
   const out: SearchRule = { enabled, urlTemplate, resultUrl }
+  // POST 表单搜索(aaawz): method 白名单 + bodyFields 逐字段清洗(键剥控制字符防
+  // 分隔符注入, 值钳长防超大表单; {keyword} 占位符原样保留由 runner 运行时替换)
+  const method = r.method === 'POST' ? 'POST' : r.method === 'GET' ? 'GET' : undefined
+  if (method) out.method = method
+  if (r.bodyFields && typeof r.bodyFields === 'object' && !Array.isArray(r.bodyFields)) {
+    const fields: Record<string, string> = {}
+    for (const [k, val] of Object.entries(r.bodyFields as Record<string, unknown>)) {
+      const key = String(k).replace(/[\r\n\0]+/g, '').trim().slice(0, 60)
+      const sval = String(val ?? '').slice(0, 500)
+      if (key) fields[key] = sval
+    }
+    if (Object.keys(fields).length > 0) out.bodyFields = fields
+  }
+  const resultSelector = sanitizeFieldRule(r.resultSelector)
+  if (resultSelector) out.resultSelector = resultSelector
+  if (r.resultFields && typeof r.resultFields === 'object' && !Array.isArray(r.resultFields)) {
+    const fields: Record<string, FieldRule> = {}
+    for (const [k, val] of Object.entries(r.resultFields as Record<string, unknown>)) {
+      const fr = sanitizeFieldRule(val)
+      if (fr) fields[String(k).replace(/[\r\n\0{}]+/g, '').trim().slice(0, 40)] = fr
+    }
+    if (Object.keys(fields).length > 0) out.resultFields = fields
+  }
   const resultTitle = sanitizeFieldRule(r.resultTitle)
   if (resultTitle) out.resultTitle = resultTitle
   return out

@@ -28,12 +28,18 @@ export interface NormalizedTask {
  * 任务字段白名单规范化: 全量模式(POST)时给默认值, 增量模式(PUT)时仅返回出现的字段。
  * 返回 { data, error } — error 为面向用户的错误消息。
  *
+ * opts.allowBookName: 单本模式 bookUrl 允许书名输入(非 http/https) —— runner 侧
+ * "bookUrl 字段兼容书名输入"能力(对标关关 NovelSearchUrl)长期存在但 API 层
+ * 拦住, 书名经规则 search 段搜源站发现书籍 URL(如 aaawz POST api-search);
+ * 调用方仅在规则确实启用了 search 段时传 true, 否则书名输入仍按非法 URL 拒绝。
+ *
  * 19-A: body 类型由 Record<string, any> 收紧为 Record<string, unknown>;
  * 各字段在读取点用 `as string` / `isPlainObject` / `clampInt` 等显式窄化, 与原运行时行为一致。
  */
 export function normalizeTaskData(
   body: Record<string, unknown>,
-  mode: 'full' | 'partial'
+  mode: 'full' | 'partial',
+  opts?: { allowBookName?: boolean }
 ): { data: Partial<NormalizedTask> & Record<string, unknown>; error?: string } {
   const out: Record<string, unknown> = {}
   const full = mode === 'full'
@@ -55,11 +61,20 @@ export function normalizeTaskData(
     out.mode = body?.mode === 'single' ? 'single' : 'range'
   }
 
-  // URL 字段: 必须是合法 http(s) 或空串
+  // URL 字段: 必须是合法 http(s) 或空串; 单本模式书名搜索(allowBookName)除外 ——
+  // 非 URL 输入视为书名(钳长防滥用), runner 用规则 search 段搜源站
   if (full || body?.bookUrl !== undefined) {
     const u = httpUrl(body?.bookUrl) || ''
-    if (body?.bookUrl && !u) return { data: {}, error: '书籍页URL格式非法(需 http/https)' }
-    out.bookUrl = u
+    if (body?.bookUrl && !u) {
+      const nameOk = opts?.allowBookName === true
+        && out.mode === 'single'
+        && typeof body.bookUrl === 'string'
+        && body.bookUrl.trim().length > 0
+      if (!nameOk) return { data: {}, error: '书籍页URL格式非法(需 http/https; 或规则启用书名搜索后填书名)' }
+      out.bookUrl = body.bookUrl.trim().slice(0, 120)
+    } else {
+      out.bookUrl = u
+    }
   }
   if (full || body?.listUrl !== undefined) {
     const u = httpUrl(body?.listUrl) || ''

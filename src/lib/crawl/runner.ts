@@ -536,14 +536,36 @@ export class TaskRunner {
         if ((!singleUrl || looksLikeName) && cfg.rule.search?.enabled && cfg.rule.search.urlTemplate) {
           const keyword = (singleUrl || '').trim()
           if (keyword) {
-            const searchUrl = cfg.rule.search.urlTemplate.replace('{keyword}', encodeURIComponent(keyword))
-            await this.log(taskId, 'info', `单本模式按书名搜索源站: ${keyword} → ${searchUrl.slice(0, 120)}`)
+            const sr = cfg.rule.search
+            // POST 表单搜索(aaawz api-search 实测: POST multipart/form-data, 裸 fetch 被
+            // TLS 指纹拦 → 引擎 curl/浏览器升级链兜底): 关键词经 bodyFields 提交,
+            // {keyword} 占位符替换为书名【原文】(FormData 自行编码, 不预 encodeURIComponent);
+            // GET 沿用现行 urlTemplate {keyword} 替换语义(encodeURIComponent), 零回归
+            const isPost = sr.method === 'POST' && !!sr.bodyFields && Object.keys(sr.bodyFields).length > 0
+            const searchUrl = isPost
+              ? sr.urlTemplate
+              : sr.urlTemplate.replace('{keyword}', encodeURIComponent(keyword))
+            const httpForm = isPost
+              ? Object.fromEntries(Object.entries(sr.bodyFields!).map(([k, v]) => [k, v.replace('{keyword}', keyword)]))
+              : undefined
+            await this.log(taskId, 'info', `单本模式按书名搜索源站(${isPost ? 'POST表单' : 'GET'}): ${keyword} → ${searchUrl.slice(0, 120)}`)
             try {
-              const sres = await fetchPage(searchUrl, buildFetch(cfg.rule, cfg.fetchOverride, taskId))
+              const sres = await fetchPage(searchUrl, {
+                ...buildFetch(cfg.rule, cfg.fetchOverride, taskId),
+                ...(httpForm ? { httpMethod: 'POST' as const, httpForm } : {}),
+              })
               if (!sres.blocked && sres.html) {
+                // aaawz 类 JSON API 站: resultSelector 定位结果数组(data.books),
+                // resultFields 辅助字段(tid/siteid)供 resultUrl const 模板 {tid} 引用
+                // (parseList 两阶段提取: 先非const字段, 再const模板合成书籍URL)
                 const parsedSearch = parseList(sres.html, searchUrl, {
                   enabled: true,
-                  fields: { url: cfg.rule.search.resultUrl, ...(cfg.rule.search.resultTitle ? { title: cfg.rule.search.resultTitle } : {}) },
+                  ...(sr.resultSelector ? { itemSelector: sr.resultSelector } : {}),
+                  fields: {
+                    ...(sr.resultFields || {}),
+                    url: sr.resultUrl,
+                    ...(sr.resultTitle ? { title: sr.resultTitle } : {}),
+                  },
                 } as any, ['url'])
                 const hits = parsedSearch.items.map((it) => ({ url: it.fields.url || '', title: it.fields.title || '' })).filter((it) => it.url)
                 if (hits.length > 0) {

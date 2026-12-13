@@ -31,7 +31,15 @@ export async function POST(req: Request) {
     const rule = await db.rule.findUnique({ where: { id: ruleId } })
     if (!rule) return fail('规则不存在', 404)
 
-    const { data, error } = normalizeTaskData(body ?? {}, 'full')
+    // 单本模式书名搜索放行: 规则启用了 search 段时, bookUrl 允许书名输入
+    // (runner 用规则 search 段搜源站发现书籍 URL, 对标关关 NovelSearchUrl)
+    let ruleHasSearch = false
+    try {
+      const cfg = JSON.parse(rule.config || '{}') as { search?: { enabled?: boolean; urlTemplate?: string } }
+      ruleHasSearch = cfg?.search?.enabled === true && !!cfg?.search?.urlTemplate
+    } catch { /* 脏规则配置按无 search 处理 */ }
+
+    const { data, error } = normalizeTaskData(body ?? {}, 'full', { allowBookName: ruleHasSearch })
     if (error) return fail(error)
     const pairErr = validateTaskPair(data.mode, data.bookUrl, data.listUrl)
     if (pairErr) return fail(pairErr)

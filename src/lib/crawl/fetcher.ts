@@ -1206,6 +1206,21 @@ function pickFingerprintVariant(): number {
  *  - 27-A: Cookie 调用改 `cookieJar.get(url)` 传完整 URL(启用 path 过滤, 与 CookieJar 新
  *    实现配合); 原传 origin 仅能做域过滤
  *  - 合并次序: 基础头 → 指纹头组 → 66 指纹变体抖动 → cfg.headers(规则显式配置最优先, 可覆盖任意单项) */
+/** POST 表单指纹头组自洽(双传输共用, native fetchHttp 与 curl fetchViaCurl 同口径):
+ *  导航形态头(buildHeaders 默认 dest=document/mode=navigate/Upgrade-Insecure-Requests)
+ *  叠加 POST 表单体 = WAF 可识别矛盾指纹。真实浏览器页内 fetch 提交表单为
+ *  dest=empty/mode=cors/site=same-origin(无 Sec-Fetch-User), 不发
+ *  Upgrade-Insecure-Requests, Priority 降为默认 fetch 档(u=4, i), 并带 Origin */
+function applyPostFormHeaders(headers: Record<string, string>, url: string): void {
+  headers['Sec-Fetch-Dest'] = 'empty'
+  headers['Sec-Fetch-Mode'] = 'cors'
+  headers['Sec-Fetch-Site'] = 'same-origin'
+  headers['Origin'] = new URL(url).origin
+  delete headers['Sec-Fetch-User']
+  delete headers['Upgrade-Insecure-Requests']
+  if (headers['Priority']) headers['Priority'] = 'u=4, i'
+}
+
 function buildHeaders(url: string, cfg: FetchConfig, ua: string, opts?: { fingerprint?: boolean; referer?: string }): Record<string, string> {
   let origin = ''
   try { origin = new URL(url).origin } catch { /* ignore */ }
@@ -1656,6 +1671,17 @@ async function fetchHttp(url: string, cfg: FetchConfig, ua: string, proxy = '', 
       // (Bun 运行时扩展生效, 不依赖 bun-types 全局声明)
       const init: RequestInit & { proxy?: string } = { headers, redirect: 'manual', signal: controller.signal }
       if (proxy) init.proxy = proxy
+      // POST multipart 表单搜索(aaawz api-search 实测形态): SearchRule.method='POST'
+      // 时 runner 注入 httpMethod/httpForm —— FormData 自带 multipart boundary,
+      // buildHeaders 不预设 Content-Type(避免与 FormData 自生成的 boundary 头冲突)。
+      // 逐跳重建 body: 3xx 重定向跟随时空 init.method 落回 GET(curl -L 同语义)
+      if (cfg.httpMethod === 'POST' && cfg.httpForm && Object.keys(cfg.httpForm).length > 0) {
+        const fd = new FormData()
+        for (const [k, v] of Object.entries(cfg.httpForm)) fd.append(k, String(v))
+        init.method = 'POST'
+        init.body = fd
+        applyPostFormHeaders(headers, hopUrl)
+      }
       // gg 中继桥: transport='relay' 时逐跳经 bun 中继服务发起(响应重组为 Response 形态,
       // status/location/getSetCookie/arrayBuffer 全保持 —— 逐跳重定向/Cookie 收集/超时/
       // 指纹头组语义全部复用本循环, 与 native 传输唯一差异在底层传输介质)
@@ -1816,6 +1842,16 @@ export async function fetchViaCurl(url: string, cfg: FetchConfig, ua: string, pr
   if (proxy) {
     // 出口代理: -x 全形态; 控制字符清洗与头注入同口径(curl 按行解析参数值)
     args.push('-x', proxy.replace(/[\r\n\0]+/g, ''))
+  }
+  // POST multipart 表单(aaawz api-search): -F 隐含 POST + multipart/form-data,
+  // 与 native 链 FormData 同义传输; 值无需预处理(curl 以 argv 传输, 边界自动生成)
+  const isPostForm = cfg.httpMethod === 'POST' && cfg.httpForm && Object.keys(cfg.httpForm).length > 0
+  if (isPostForm) applyPostFormHeaders(headers, url)
+  if (cfg.httpMethod === 'POST' && cfg.httpForm && Object.keys(cfg.httpForm).length > 0) {
+    for (const [k, v] of Object.entries(cfg.httpForm)) {
+      const key = String(k).replace(/[\r\n\0]+/g, '').trim()
+      if (key) args.push('-F', `${key}=${String(v)}`)
+    }
   }
   args.push('--', url)
   const { spawn } = await import('node:child_process')

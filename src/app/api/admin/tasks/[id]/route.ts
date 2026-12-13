@@ -24,7 +24,17 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     const exist = await db.task.findUnique({ where: { id } })
     if (!exist) return fail('任务不存在', 404)
 
-    const { data, error } = normalizeTaskData({ ...exist, ...body }, 'partial')
+    // 单本模式书名搜索放行: 生效规则(ruleId 变更时取目标规则, 否则现规则)启用 search
+    // 段时, bookUrl 允许书名输入(runner 用规则 search 段搜源站发现书籍 URL)
+    const effRuleId = body?.ruleId !== undefined ? str(body.ruleId, 64).trim() : exist.ruleId
+    let ruleHasSearch = false
+    try {
+      const effRule = effRuleId ? await db.rule.findUnique({ where: { id: effRuleId } }) : null
+      const cfg = effRule ? (JSON.parse(effRule.config || '{}') as { search?: { enabled?: boolean; urlTemplate?: string } }) : null
+      ruleHasSearch = cfg?.search?.enabled === true && !!cfg?.search?.urlTemplate
+    } catch { /* 脏规则配置按无 search 处理 */ }
+
+    const { data, error } = normalizeTaskData({ ...exist, ...body }, 'partial', { allowBookName: ruleHasSearch })
     if (error) return fail(error)
 
     // ruleId 变更时校验目标规则存在, 防FK 500

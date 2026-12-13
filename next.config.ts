@@ -21,6 +21,10 @@ const nextConfig: NextConfig = {
       "recharts",
       "react-day-picker",
     ],
+    // 4GB 沙箱实测: turbopack dev 持久缓存恢复/回写把 next-server RSS 推到 2.6GB+
+    // 触发系统级 OOM kill, 进程被杀后缓存库损坏 → 下次启动 "Failed to restore
+    // task data" panic。禁用后按需即时编译(无持久层), 内存稳定在 ~1GB 内
+    turbopackFileSystemCacheForDev: false,
   },
 };
 
