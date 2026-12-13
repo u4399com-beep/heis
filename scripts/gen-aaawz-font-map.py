@@ -31,10 +31,14 @@ from fontTools.ttLib import TTFont
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 
 # 参照字体: 多字体投票用(缺任一自动跳过, ≥1 个可运行)
+# 覆盖面越广, 未知母字体场景(字形源不在参照集)的投票/签名命中越准:
+#   Noto Sans/Serif(aaawz 同系设计) + WQY(老黑体) + Sarasa(等宽黑) + WenKai(楷体)
 REF_FONTS = [
     ('NotoSansSC',  '/usr/share/fonts/truetype/chinese/NotoSansSC-Regular.ttf', None),
     ('NotoSerifSC', '/usr/share/fonts/truetype/noto-serif-sc/NotoSerifSC-Regular.ttf', None),
     ('WQYZenHei',   '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc', 0),
+    ('SarasaMonoSC', '/usr/share/fonts/truetype/chinese/SarasaMonoSC-Regular.ttf', None),
+    ('LXGWWenKai',  '/usr/share/fonts/truetype/lxgw-wenkai/LXGWWenKai-Regular.ttf', None),
 ]
 BITMAP_SIZE = 64          # bbox 裁剪后方形边长
 RENDER_PX = 96            # 先大字号渲染再裁剪缩放(抗锯齿质量)
@@ -43,9 +47,10 @@ REF_CACHE = '/home/z/my-project/scripts/font-maps/ref-cache.npz'
 
 # ---------- 轮廓提取 ----------
 def load_outlines(font_path, font_number=None, codes=None):
-    """提取字形轮廓: {codepoint: [contour[(x,y),...]], ...}
+    """提取字形轮廓: {codepoint: [np.int32(n_points,2) 轮廓, ...]}
     DecomposingRecordingPen 展开复合字形; qCurveTo/curveTo 的控制点+锚点全收
-    (两字体同一处理方式, 对比一致)"""
+    (两字体同一处理方式, 对比一致)。numpy 紧凑存储: 5 款参照全驻留内存不 OOM
+    (tuple 列表内存 ≈10x, 5 款实测 OOM kill)"""
     f = TTFont(font_path, fontNumber=font_number) if font_number is not None else TTFont(font_path)
     gs = f.getGlyphSet()
     cmap = f.getBestCmap()
@@ -73,21 +78,20 @@ def load_outlines(font_path, font_number=None, codes=None):
                     contours.append(cur)
                 cur = []
         if contours:
-            out[cp] = contours
+            out[cp] = [np.asarray(c, dtype=np.int32) for c in contours]
     return out
 
 def glyph_signature(contours):
     """结构签名: (轮廓数, 各轮廓点数升序) —— 平移/缩放/字形交换不变"""
-    return (len(contours), tuple(sorted(len(c) for c in contours)))
+    return (len(contours), tuple(sorted(int(c.shape[0]) for c in contours)))
 
 def bbox_norm_outline(contours, grid=EXACT_GRID):
     """T1 轮廓归一化: bbox 平移到原点+最长边缩放到 1000, 坐标按 grid 取整,
     轮廓按(点数,首点)排序消 contour 顺序差异"""
-    xs = [p[0] for c in contours for p in c]
-    ys = [p[1] for c in contours for p in c]
-    x0, y0 = min(xs), min(ys)
-    w = (max(xs) - x0) or 1
-    h = (max(ys) - y0) or 1
+    pts = np.concatenate(contours)
+    x0, y0 = int(pts[:, 0].min()), int(pts[:, 1].min())
+    w = int(pts[:, 0].max()) - x0 or 1
+    h = int(pts[:, 1].max()) - y0 or 1
     s = 1000.0 / max(w, h)
     cs = [tuple((round((p[0] - x0) * s / grid), round((p[1] - y0) * s / grid)) for p in c) for c in contours]
     cs.sort(key=lambda c: (len(c), c[0] if c else (0, 0)))
@@ -133,7 +137,7 @@ def load_ref_cache(cache_key):
         try:
             d = np.load(REF_CACHE, allow_pickle=True)
             if str(d['key']) == cache_key:
-                return {k: d[k].astype(np.float32) for k in d.files if k != 'key'}
+                return {k: d[k] for k in d.files if k != 'key'}  # 保持 float16(计算处 astype)
         except Exception:
             pass
     return None
@@ -196,9 +200,11 @@ def main():
         else:
             mat = render_ref_batch(fp, fnum, ref_codes)
             print(f'  {name}: 渲染 {mat.shape[0]} 字位图')
+        # float16 存储(5 款 float32 实测 OOM); 归一化在 float32 完成, 点积前 astype
+        mat16 = normalize_rows(mat.astype(np.float32)).astype(np.float16)
         refs.append({'name': name, 'path': fp, 'fnum': fnum, 'outlines': outlines,
                      'sig_index': sig_index, 'codes': ref_codes,
-                     'mat': normalize_rows(mat), 'code_row': {cp: i for i, cp in enumerate(ref_codes)}})
+                     'mat': mat16, 'code_row': {cp: i for i, cp in enumerate(ref_codes)}})
     if not cached and len(refs) >= 2:
         save_ref_cache(cache_key, {r['name']: r['mat'] for r in refs})
     print(f'参照字体就绪: {[r["name"] for r in refs]} ({time.time() - T0:.1f}s)')
@@ -229,7 +235,7 @@ def main():
         for cp in cand_cps:
             per_font = []
             for ri, row in ref_rows.get(cp, []):
-                v = refs[ri]['mat'][row]
+                v = refs[ri]['mat'][row].astype(np.float32)
                 per_font.append(float(np.dot(AAA[ai], v)))
             if per_font:
                 scored.append((cp, max(per_font), sum(per_font) / len(per_font)))
@@ -273,15 +279,27 @@ def main():
                 best, best_s, _ = bitmap_best(cp, cands)
                 chosen, tier, score = (best or cands[0]), 'sig-vote', best_s
         if chosen is None:
-            # T3: 全集投票(签名无候选时的兜底, 理论上不应触发)
-            best_cp, best_s = None, -1.0
+            # T3: 全集投票(签名无候选时的兜底): 每款参照字体独立给出 top1 票,
+            # 得票多者胜(真投票, 多字体对"同形"的独立确认), 平票用 max 相似度破
             ai = aaa_row.get(cp)
             if ai is not None:
+                votes = {}
+                best_sims = {}
                 for r in refs:
-                    sims = r['mat'] @ AAA[ai]
+                    sims = None
+                    M = r['mat']
+                    for lo in range(0, M.shape[0], 1024):
+                        part = M[lo:lo + 1024].astype(np.float32) @ AAA[ai]
+                        sims = part if sims is None else np.concatenate([sims, part])
                     j = int(np.argmax(sims))
-                    if float(sims[j]) > best_s:
-                        best_s, best_cp = float(sims[j]), r['codes'][j]
+                    top_cp = r['codes'][j]
+                    votes[top_cp] = votes.get(top_cp, 0) + 1
+                    best_sims[top_cp] = max(best_sims.get(top_cp, 0.0), float(sims[j]))
+                if votes:
+                    max_votes = max(votes.values())
+                    winners = [c for c, n in votes.items() if n == max_votes]
+                    best_cp = max(winners, key=lambda c: best_sims[c])
+                    best_s = best_sims[best_cp]
             if best_cp is not None:
                 chosen, tier, score = best_cp, 'full-vote', best_s
         if chosen is None:
@@ -318,12 +336,19 @@ def main():
 
     # 6. 位图管线哨兵: aaawz 渲染若为豆腐块(与任意参照字相似度都低)则整体失败, 非零退出
     #    触发条件: PIL/FreeType 不支持该字体格式(woff2 直渲染) —— 防止生成全错映射表
-    #    取首字形与三个高频参照字的 max 相似度, 任一 ≥0.55 即位图管线正常
-    sent_cp = aaa_codes[0]
-    sent_sims = [bitmap_sims(sent_cp, [c])[0] for c in (0x6E05, 0x7AE0, 0x5206)]
-    sent_max = max(bitmap_best(sent_cp, [c])[1] for c in (0x6E05, 0x7AE0, 0x5206))
-    print(f'哨兵自检: 首字形 vs 清/章/分 max相似度 = {sent_max:.4f}')
-    if sent_max < 0.55:
+    #    取 20 个抽样字形与全部参照位图的最佳相似度中位数 —— 豆腐块特征是"与任何
+    #    参照字都低且集中"(v2 误报修复: 旧版取首字形 vs 3 个高频字, mock/生僻首字误报)
+    sample_cps = aaa_codes[:: max(1, len(aaa_codes) // 20)][:20]
+    sample_best = []
+    for scp in sample_cps:
+        ai = aaa_row.get(scp)
+        if ai is None:
+            continue
+        all_best = max(float((r['mat'] @ AAA[ai]).max()) for r in refs)
+        sample_best.append(all_best)
+    sent = float(np.median(sample_best)) if sample_best else 0.0
+    print(f'哨兵自检: 抽样20字形 vs 全参照 best相似度中位数 = {sent:.4f}')
+    if sent < 0.55:
         print('哨兵失败: aaawz 位图渲染异常(豆腐块/空图), 拒绝输出映射表')
         sys.exit(3)
 

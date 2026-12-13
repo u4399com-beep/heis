@@ -9,8 +9,9 @@
 // 方案: 以字体 URL 哈希为缓存键, 首次遇到新字体时:
 //   1. 下载 woff2 → scripts/font-maps/<hash>.woff2
 //   2. spawn python3 scripts/gen-aaawz-font-map.py(字形级联匹配:
-//      bbox 归一化精确轮廓 51.6% + 结构签名唯一候选 45.8% + 多字体
-//      位图投票 2.6%, 全部参照 Noto Sans/Serif + WQY 三字体)
+//      T1 bbox 归一化精确轮廓 + T2 结构签名唯一候选 + T3 多字体投票,
+//      参照 Noto Sans/Serif + WQY + Sarasa + WenKai 五字体;
+//      mock 基准: 参照集内母字体 100%, 同源异字重 99.97%, 混合多源 100%)
 //   3. 产出 <hash>.json 映射表 → 进程内存缓存
 // 同一字体 URL 的映射表磁盘+内存双缓存, 后续命中零开销; 会话轮换后
 // 新 URL 触发再生, 旧表保留(增量重采时回退兼容)。
@@ -45,6 +46,34 @@ function loadMapFromDisk(fontUrl: string): Map<number, number> | null {
     return m.size > 0 ? m : null
   } catch {
     return null
+  }
+}
+
+// browser 兜底下载: 部分站点/CDN 按 TLS 指纹区分浏览器与脚本流量(实测 aaawz 对
+// 裸 fetch ECONNRESET/SSL EOF, playwright 正常) —— 裸 fetch 失败时经页面同源
+// fetch 下载(浏览器 TLS 栈), base64 回传写盘。低频路径(新字体 URL 首见才触发)。
+async function downloadFontViaBrowser(fontUrl: string): Promise<string> {
+  const outPath = mapPathFor(fontUrl).replace(/\.json$/, '.woff2')
+  const { chromium } = await import('playwright')
+  const b = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
+  try {
+    const p = await b.newPage()
+    const origin = new URL(fontUrl).origin
+    await p.goto(origin + '/', { waitUntil: 'commit', timeout: DOWNLOAD_TIMEOUT_MS })
+    const b64 = await p.evaluate(async (u) => {
+      const buf = await (await fetch(u)).arrayBuffer()
+      let s = ''
+      const arr = new Uint8Array(buf)
+      for (let i = 0; i < arr.length; i += 0x8000) s += String.fromCharCode(...arr.subarray(i, i + 0x8000))
+      return btoa(s)
+    }, fontUrl)
+    const buf = Buffer.from(b64, 'base64')
+    if (buf.length < 1000) throw new Error(`browser 下载字体过小(${buf.length}B)`)
+    await fs.mkdir(resolve(process.cwd(), MAP_DIR), { recursive: true })
+    await fs.writeFile(outPath, buf)
+    return outPath
+  } finally {
+    await b.close().catch(() => {})
   }
 }
 
@@ -118,9 +147,15 @@ export async function ensureFontMap(fontUrl: string, log?: (msg: string) => void
       memCache.set(fontUrl, m)
       return m
     }
-    // 2. 下载 + 生成
+    // 2. 下载 + 生成(裸 fetch 失败 → browser TLS 栈兜底)
     log?.(`动态字体映射生成中(字体随会话轮换, 首见 URL): ${fontUrl.slice(-40)} …`)
-    const fontPath = await downloadFont(fontUrl)
+    let fontPath: string
+    try {
+      fontPath = await downloadFont(fontUrl)
+    } catch (e) {
+      log?.(`裸 fetch 字体下载失败, browser 兜底: ${e instanceof Error ? e.message.slice(0, 80) : String(e).slice(0, 80)}`)
+      fontPath = await downloadFontViaBrowser(fontUrl)
+    }
     const outJson = mapPathFor(fontUrl)
     await runGenerator(fontPath, outJson)
     m = loadMapFromDisk(fontUrl)
