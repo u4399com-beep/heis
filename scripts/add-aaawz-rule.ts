@@ -10,25 +10,28 @@ const AAAWZ_RULE = {
   list: {
     enabled: true,
     // api-list-{page}: lz-string compressToBase64 编码的 JSON 数组(parseJsonBody 自动解码)
-    // 解码后字段: tid(书ID), siteid, articlename(书名,字体字符码), author, intro, imgurl(封面), chapters(章节数)
+    // 解码后字段: tid(书ID), siteid(站点子库ID!每本书不同: 17/8/21/1/10/3/9/22/2/6/35...),
+    //   articlename(书名), author, intro, imgurl(封面), chapters(章节数)
+    // ⚠️ siteid 必须从列表项提取后传入 bookUrl 模板 —— 写死任意值(如 17)会让其它子库
+    //   的书全部返回 {"error":"获取数据失败"}(HTTP 200 但无任何书籍字段, 实测 siteid=17
+    //   只有 4/16 本书可采; 修正后 16/16)
     urlTemplate: 'https://www.aaawz.cc/api-list-{page}',
     itemSelector: { type: 'json', expression: '.' },  // 根数组
     fields: {
       title: { type: 'json', expression: 'articlename' },
       tid: { type: 'json', expression: 'tid' },
+      siteid: { type: 'json', expression: 'siteid' },
       // bookUrl = api-info URL(HTTP JSON, lz-string 自动解码); book 段访问此 URL 提取元数据
-      // (hash URL #/book/{tid}/17 HTTP 抓不到 SPA 内容, 改用 api-info API)
-      bookUrl: { type: 'const', expression: 'https://www.aaawz.cc/api-info-{tid}-17?format=g2' },
+      // (hash URL #/book/{tid}/{siteid} HTTP 抓不到 SPA 内容, 改用 api-info API)
+      // {tid}/{siteid} 均为上方已提取字段(parseList 两阶段: 非 const 先行, const 模板引用)
+      bookUrl: { type: 'const', expression: 'https://www.aaawz.cc/api-info-{tid}-{siteid}?format=g2' },
     },
     pagination: { enabled: true, maxPages: 1 },
   },
   book: {
     enabled: true,
-    // bookUrl 是 hash URL(#/book/{tid}/17), HTTP 抓不到 SPA 内容
-    // 改用 api-info-{tid}-{siteid}?format=g2: lz-string 编码的 JSON(自动解码)
-    // 但 book 段的 URL 是 bookUrl(hash), 需要 tocLink 改写为 api-info
-    // 简化: book 段直接用 api-info(通过 tocLink 规则的 URL 重写)
-    // 这里 book.fields 用 json 从 api-info 提取(bookUrl 被 tocLink 重写为 api-info URL)
+    // bookUrl 已由 list 段模板合成为 api-info-{tid}-{siteid}(siteid 从列表项提取,
+    // 每本书不同 —— 不能写死); api-info 响应: lz-string 编码的 JSON(自动解码)
     fields: {
       name: { type: 'json', expression: 'articlename' },
       cover: { type: 'json', expression: 'imgurl' },
@@ -43,7 +46,7 @@ const AAAWZ_RULE = {
   toc: {
     enabled: true,
     // tocLink: 从 bookUrl(api-info-{tid}-{siteid}) 提取 tid/siteid → api-chapterlist
-    // d.0 = bookUrl path 第一个数字(tid), d.1 = siteid
+    // d.0 = bookUrl path 第一个数字(tid), d.1 = siteid(真实值, 随书变化)
     tocLink: {
       type: 'const', expression: 'https://www.aaawz.cc/api-chapterlist-{d.0}-{d.1}?format=g2',
     },
@@ -87,7 +90,13 @@ const AAAWZ_RULE = {
     // articlename 带 <em> 关键词高亮标签 → stripTags 剥离后用于精确匹配
     resultTitle: { type: 'json', expression: 'articlename', stripTags: true },
   },
-  fetch: { engine: 'http', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2 },
+  // engine=auto: aaawz 按 TLS 指纹/IP 频率间歇性拦截脚本流量(实测裸 fetch ECONNRESET,
+  // curl 链偶发 28 超时, 封锁窗口期两者全灭) —— HTTP 多轮失败后自动升级 browser:
+  // fetcher.renderWithBrowser 已适配纯 JSON API 响应(contentType 嗅探 → 页面同源 fetch
+  // 回传原始体, 绕开 Chromium <pre> 包裹), 实测 browser TLS 可过封锁窗口。
+  // 已知降级: search 段 POST 表单在 browser 升级链无 POST 形态(渲染只支持 GET),
+  // HTTP 全败时搜索回退用户输入的 bookUrl 原值 —— curl 链仍是搜索主路径, 影响可控
+  fetch: { engine: 'auto', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2 },
   clean: {
     removeSelectors: ['.top-nav', '.touch-areas', 'button', 'script', 'style', 'iframe'],
     adPatterns: [],
@@ -105,7 +114,7 @@ async function main() {
   }
   console.log('站点:', site.name, site.id)
 
-  const desc = 'aaawz.cc 采集(字体反爬攻克版,HTTP+lz-string)。list=api-list(lz-string自动解码,parseJsonBody兜底); book=api-info(lz-string,fullflag→完结状态); toc=api-chapterlist(标准JSON,动态字体映射); content=api-chapter(lz-string正文+响应独立字体映射,逐响应生成); search=POST api-search(multipart表单,curl链兜底TLS指纹拦截)。tid从api-list字段提取(不依赖封面图加载)。'
+  const desc = 'aaawz.cc 采集(字体反爬攻克版,HTTP+lz-string)。list=api-list(lz-string自动解码,parseJsonBody兜底,siteid逐书提取→bookUrl模板); book=api-info-{tid}-{siteid}(lz-string,fullflag→完结状态; siteid写死会让非17子库书全部返回业务错误); toc=api-chapterlist(标准JSON,动态字体映射); content=api-chapter(lz-string正文+响应独立字体映射,逐响应生成); search=POST api-search(multipart表单,curl链兜底TLS指纹拦截)。tid从api-list字段提取(不依赖封面图加载)。'
   const existing = await db.rule.findFirst({ where: { name: 'AAA小说(www.aaawz.cc)·首页列表采集' } })
   if (existing) {
     await db.rule.update({ where: { id: existing.id }, data: { config: JSON.stringify(AAAWZ_RULE), description: desc } })

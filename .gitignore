@@ -85,3 +85,6 @@ tmp-shots/
 # 注: install.log 已被上面 *.log 规则覆盖, 无需重复
 .heis-installed-version
 mini-services/translate-service/models/
+
+# 字体映射运行时缓存(aaawz 字体随会话轮换, 可再生, 不入库防仓库膨胀)
+scripts/font-maps/

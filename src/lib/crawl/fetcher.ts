@@ -886,6 +886,21 @@ export function looksBlocked(html: string): boolean {
   if (!html) return true
   // 用 isJsChallenge 区分: 极短 JS 跳转壳直接判拦
   if (isJsChallenge(html)) return true
+  // aaawz 类纯 JSON API 站业务错误体(HTTP 200 + 整体为短 JSON 对象且带非零/非空 error 字段,
+  // 实测 {"error":"获取数据失败"} / {"error":"1"}): 解析器取不出任何字段, 属"形似成功实为
+  // 失败" —— 纳入拦截判定让既有重试/浏览器升级链生效(auto 引擎升级 browser 后同源重取,
+  // 天然换窗口重试; 实测同 URL 半数窗口返回真实数据)。判据从严: 仅整体 JSON.parse 成功的
+  // 对象体(数组/带 data 的正常响应/HTML 均不命中), error 须为非空字符串/非零数字/true
+  // ({"error":0,"data":…} 是"无错误"语义, 不判拦)
+  if (html.length < 4096) {
+    try {
+      const j = JSON.parse(html) as { error?: unknown }
+      if (j && typeof j === 'object' && !Array.isArray(j) && 'error' in j) {
+        const err = (j as { error?: unknown }).error
+        if ((typeof err === 'number' && err !== 0) || (typeof err === 'string' && err.trim() !== '') || err === true) return true
+      }
+    } catch { /* 非纯 JSON 体 */ }
+  }
   const lower = html.toLowerCase()
   // CF JS Detections 脚本(challenge-platform/scripts/jsd/main.js)是 Bot Management 下
   // 正常页面普遍内嵌的探测脚本, 不代表当前是挑战页 —— 页面有正常标题且足够长时豁免,
@@ -1145,6 +1160,22 @@ async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): 
       const clicked = await clickSelectorAnywhere(page, cfg.clickSelector)
       if (clicked) await page.waitForTimeout(1200)
     }
+    // JSON/纯文本响应适配(aaawz 类纯 JSON API 站): Chromium 对 JSON/text/plain 响应
+    // 包 <pre> 渲染, page.content() 产物以 '<' 开头, parseJsonBody 读不出 —— 命中
+    // document.contentType JSON/text 时改用页面同源 fetch 回传原始响应体(浏览器 TLS 栈,
+    // 与 fontmap.downloadFontViaBrowser / verify browserFetchText 同策略, 实测可过该站
+    // TLS 指纹拦截); 判定未命中再走 content(), HTML/SPA 站行为零变化
+    const ctype = await page.evaluate(() => document.contentType || '').catch(() => '')
+    if (/^application\/([a-z.]+\+)?json|^text\/plain/i.test(ctype)) {
+      const raw = await page.evaluate(async (u) => {
+        try { return await (await fetch(u)).text() } catch { return '' }
+      }, url).catch(() => '')
+      if (raw && raw.trim().length > 0) {
+        await ctx.close()
+        ctx = null
+        return raw
+      }
+    }
     let html: string
     try {
       html = await page.content()
@@ -1153,6 +1184,14 @@ async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): 
       // 退避后重试一次拿导航后的真实内容, 仍失败才向上抛
       await page.waitForTimeout(1500)
       html = await page.content()
+    }
+    // 兜底嗅探: 响应 Content-Type 未标 JSON 但 Chromium 以"空 head + body 纯文本"形态
+    // 渲染(实测个别 API 返回 text/html 却载 lz-string/JSON 体) —— 提取 body 文本回传,
+    // 形态不符(真 SPA/HTML 站)原样返回, 零影响
+    const bareBody = /^<html[^>]*><head><\/head><body[^>]*>([\s\S]+)<\/body><\/html>$/i.exec(html.trim())
+    if (bareBody && bareBody[1]) {
+      const inner = bareBody[1].replace(/^<pre[^>]*>/i, '').replace(/<\/pre>$/i, '').trim()
+      if (inner && /^(N|[A-Za-z0-9+/=]{100,}|\{|\[)/.test(inner)) return inner
     }
     await ctx.close()
     ctx = null
@@ -2663,6 +2702,16 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
       if ((gotNewCookieOk || isJsChallenge(html)) && cookieRetries < MAX_COOKIE_RETRIES) {
         cookieRetries++
         // 59-A: 200+挑战壳重试时换 UA 家族 —— WAF 可能按 UA 家族封锁, 同家族 UA 换版本无效
+        ua = pickUaFromDifferentFamily(domain, ua, cfg)
+        await new Promise((r) => setTimeout(r, 350))
+        continue
+      }
+      // 极短拦截体(纯 JSON 业务错误/空壳, <4KB, 非 JS 挑战页): browser 升级收益低,
+      // 先换 UA 家族 HTTP 级重试 —— 实测 aaawz 按"TLS+UA 组合"间歇封锁(同刻 Safari UA
+      // 直连成功 / Chrome UA 全链路被拦), 固定 UA 换传输层无效, 家族轮换才能命中放行窗口;
+      // 判据用短体而非 challenge 特征, 真挑战页(内容丰富)不在此续耗, 照旧升级浏览器
+      if (html.length < 4096 && cookieRetries < MAX_COOKIE_RETRIES) {
+        cookieRetries++
         ua = pickUaFromDifferentFamily(domain, ua, cfg)
         await new Promise((r) => setTimeout(r, 350))
         continue

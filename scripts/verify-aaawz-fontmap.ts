@@ -73,21 +73,36 @@ async function main() {
   const tid = process.argv[2]
   // 1. 拿一本书: 参数优先, 否则 api-list-1 首本
   let bookTid: string
+  let bookSiteid = '17' // 默认值仅作兜底 —— siteid 每本书不同(17/8/21/1/10/3...), 写死任意值
+  // 会让其它子库的书返回 {"error":"获取数据失败"}
   if (tid) {
     bookTid = tid
   } else {
     const list = (await apiJson(`${BASE}/api-list-1`)) as Array<Record<string, unknown>>
     if (!Array.isArray(list) || !list.length) throw new Error('api-list 空列表')
     bookTid = String(list[0].tid)
-    console.log(`[list] api-list-1: ${list.length} 本, 取 tid=${bookTid}`)
+    bookSiteid = String(list[0].siteid ?? '17')
+    console.log(`[list] api-list-1: ${list.length} 本, 取 tid=${bookTid} siteid=${bookSiteid}`)
+  }
+
+  // 1.5 参数模式未给 siteid: 从列表反查(遍历前 5 页, 找不到再落默认值)
+  if (tid) {
+    outer: for (let p = 1; p <= 5; p++) {
+      try {
+        const list = (await apiJson(`${BASE}/api-list-${p}`)) as Array<Record<string, unknown>>
+        if (!Array.isArray(list)) continue
+        const hit = list.find((it) => String(it.tid) === tid)
+        if (hit) { bookSiteid = String(hit.siteid ?? '17'); console.log(`[list] tid=${tid} 反查 siteid=${bookSiteid}`); break outer }
+      } catch { /* 翻页失败容忍, 继续下一页 */ }
+    }
   }
 
   // 2. api-info 书信息
-  const info = (await apiJson(`${BASE}/api-info-${bookTid}-17?format=g2`)) as Record<string, unknown>
+  const info = (await apiJson(`${BASE}/api-info-${bookTid}-${bookSiteid}?format=g2`)) as Record<string, unknown>
   console.log(`[info] 书名(字符码): ${String(info.articlename).slice(0, 20)} | 章节: ${info.lastchapter}`)
 
   // 3. api-chapterlist 目录(携带 font.url)
-  const toc = (await apiJson(`${BASE}/api-chapterlist-${bookTid}-17?format=g2`)) as {
+  const toc = (await apiJson(`${BASE}/api-chapterlist-${bookTid}-${bookSiteid}?format=g2`)) as {
     font?: { url?: string }
     chapters?: Array<{ cid: number; title: string }>
   }
@@ -112,7 +127,7 @@ async function main() {
 
   // 6. 正文还原验证: 取第 1 章
   const cid = toc.chapters[0].cid
-  const chap = (await apiJson(`${BASE}/api-chapter-${bookTid}-17-${cid}?format=g2`)) as {
+  const chap = (await apiJson(`${BASE}/api-chapter-${bookTid}-${bookSiteid}-${cid}?format=g2`)) as {
     content?: string
     font?: { url?: string }
   }

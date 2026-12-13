@@ -735,6 +735,13 @@ export class TaskRunner {
     const ticket = await acquireHostGate(url, { limit: effectiveHostGateLimit(cfg), minGapMs: opts?.minGapMs })
     try {
       const res = await fetchPage(url, cfg)
+      // aaawz 类纯 JSON API 站业务错误体(HTTP 200 + {"error":"…"}): 形似成功实为失败
+      // (tid/siteid 不匹配/源站瞬时故障), 按失败计账让 hostGate 连败降额链可见,
+      // 防止错误响应被当成功喂入解析器后继续原速硬敲
+      const resJson = !res.blocked ? parseJsonBody(res.html) : undefined
+      const apiErrBody =
+        !!resJson && typeof resJson === 'object' && !Array.isArray(resJson) &&
+        (typeof (resJson as { error?: unknown }).error === 'string' || typeof (resJson as { error?: unknown }).error === 'number')
       if (res.blocked && parseJsonBody(res.html) === undefined) {
         // zz-b: 429 特征壳页 → 限流冷却而非连败降额(降额链只对 403/验证码等真拦截特征);
         // ab-b: 壳页路径无响应头可抢救, 维持缺省 → 30s 兜底(精确 Retry-After 走下方抛错路径)
@@ -751,6 +758,9 @@ export class TaskRunner {
           const ev = reportHostFailure(url)
           if (ev) await this.log(taskId, 'info', `同站连续失败${ev.failStreak}次, 并发上限降至${ev.newLimit} (${ev.host})`)
         }
+      } else if (apiErrBody) {
+        const ev = reportHostFailure(url)
+        if (ev) await this.log(taskId, 'info', `同站连续失败${ev.failStreak}次, 并发上限降至${ev.newLimit} (${ev.host})`)
       } else {
         reportHostSuccess(url)
       }
@@ -890,9 +900,19 @@ export class TaskRunner {
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
     const bookRes = await this.gateFetch(taskId, bookUrl, { ...buildFetch(rule, fetchOverride, taskId) }, { minGapMs: nextInterval() })
     const bookBlocked = bookRes.blocked && parseJsonBody(bookRes.html) === undefined
-    if (bookBlocked) {
+    // aaawz 类纯 JSON API 站的业务错误嗅探: HTTP 200 + {"error":"获取数据失败"} 形态
+    // (tid/siteid 不匹配/源站瞬时故障), parseJsonBody 命中合法 JSON → blocked 判定放行,
+    // parseBook 全字段落空 → 误走"无封面图, 过滤跳过"分支(修前实例: bookUrl siteid 写死
+    // 17, 其它子库书籍全部误报无封面)。命中即明确报错并按拦截计数(不计成功, hostGate
+    // 连败降额链可见), 与"真无封面"区分
+    const apiErrObj = parseJsonBody(bookRes.html) as { error?: unknown } | undefined
+    const errVal = apiErrObj && typeof apiErrObj === 'object' && !Array.isArray(apiErrObj) ? apiErrObj.error : undefined
+    const apiBusinessError = typeof errVal === 'string' || typeof errVal === 'number'
+    if (bookBlocked || apiBusinessError) {
       stats.errors++
-      await this.log(taskId, 'error', `书籍页疑似被拦截(验证码/JS挑战), 跳过本书: ${bookUrl}`)
+      await this.log(taskId, 'error', apiBusinessError
+        ? `API 业务错误"${String(errVal).slice(0, 50)}", 跳过本书(疑 tid/siteid 不匹配或源站限流): ${bookUrl}`
+        : `书籍页疑似被拦截(验证码/JS挑战), 跳过本书: ${bookUrl}`)
       return 'blocked'
     }
     await this.log(taskId, 'info', `书籍页: ${bookUrl} (引擎:${bookRes.engine}, ${bookRes.html.length}字节)`)
@@ -1892,8 +1912,11 @@ export class TaskRunner {
       where: { id: bookId },
       data: { wordCount: (agg as any)._sum.wordCount || 0, latestChapter },
     }).catch(() => {})
-    // WAL checkpoint per-book
-    await db.$executeRaw`PRAGMA wal_checkpoint(PASSIVE)`.catch(() => {})
+    // WAL checkpoint per-book —— wal_checkpoint 返回结果行(busy/log/checkpointed 三列),
+    // SQLite 连接器禁止 $executeRaw 执行"返回结果的语句"(实测每书报
+    // "Execute returned results, which is not allowed in SQLite"), 改 $queryRaw;
+    // .catch(() => {}) 保留: checkpoint 失败不影响采集主链路
+    await db.$queryRaw`PRAGMA wal_checkpoint(PASSIVE)`.catch(() => {})
 
     if (rt.stopped || rt.epoch !== myEpoch) return
     const phNote = manifest.placeholderSkipped > 0 ? ` (占位跳过${manifest.placeholderSkipped}章, 下次增量重试)` : ''

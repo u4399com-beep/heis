@@ -253,12 +253,18 @@ export function parseJsonBody(html: string): unknown | undefined {
     try { return JSON.parse(s) } catch { return undefined }
   }
   // lz-string 压缩兜底(对标 aaawz.cc api-list/api-info): 响应是 lz-string
-  // compressToBase64 编码的 JSON 字符串(非 {/[ 开头), 解码后再 JSON.parse
+  // compressToBase64 编码的 JSON 字符串(非 {/[ 开头), 解码后再 JSON.parse。
+  // 双层压缩兜底(实测 aaawz 个别 api 双层 compressToBase64 —— 解码一次得到的仍是
+  // 压缩串而非 JSON, verify-aaawz-fontmap.ts 同款策略): 再解一层, 命中 {/[ 即解析
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { decompressFromBase64 } = require('lz-string')
     const dec = decompressFromBase64(s)
     if (dec && (dec[0] === '{' || dec[0] === '[')) return JSON.parse(dec)
+    if (dec && dec !== s) {
+      const dec2 = decompressFromBase64(dec)
+      if (dec2 && (dec2[0] === '{' || dec2[0] === '[')) return JSON.parse(dec2)
+    }
   } catch { /* lz-string 未安装或非该格式 */ }
   return undefined
 }
