@@ -894,9 +894,9 @@ export function looksBlocked(html: string): boolean {
   // ({"error":0,"data":…} 是"无错误"语义, 不判拦)
   if (html.length < 4096) {
     try {
-      const j = JSON.parse(html) as { error?: unknown }
-      if (j && typeof j === 'object' && !Array.isArray(j) && 'error' in j) {
-        const err = (j as { error?: unknown }).error
+      const j = JSON.parse(html) as Record<string, unknown>
+      if (j && typeof j === 'object' && !Array.isArray(j) && 'error' in j && Object.keys(j).length <= 5) {
+        const err = j.error
         if ((typeof err === 'number' && err !== 0) || (typeof err === 'string' && err.trim() !== '') || err === true) return true
       }
     } catch { /* 非纯 JSON 体 */ }
@@ -1185,13 +1185,21 @@ async function renderWithBrowserRaw(url: string, cfg: FetchConfig, ua: string): 
       await page.waitForTimeout(1500)
       html = await page.content()
     }
-    // 兜底嗅探: 响应 Content-Type 未标 JSON 但 Chromium 以"空 head + body 纯文本"形态
-    // 渲染(实测个别 API 返回 text/html 却载 lz-string/JSON 体) —— 提取 body 文本回传,
-    // 形态不符(真 SPA/HTML 站)原样返回, 零影响
-    const bareBody = /^<html[^>]*><head><\/head><body[^>]*>([\s\S]+)<\/body><\/html>$/i.exec(html.trim())
-    if (bareBody && bareBody[1]) {
-      const inner = bareBody[1].replace(/^<pre[^>]*>/i, '').replace(/<\/pre>$/i, '').trim()
-      if (inner && /^(N|[A-Za-z0-9+/=]{100,}|\{|\[)/.test(inner)) return inner
+    // 兜底嗅探: 响应 Content-Type 未标 JSON 但 Chromium 以"<pre> 纯文本"形态渲染
+    // (实测 aaawz API 返回 text/html 却载 lz-string/JSON 体, head 含 color-scheme 注入元素,
+    // JSON 查看器尾随 <div class="json-formatter-container"> 装饰节点/尾部换行) ——
+    // 直接提取 body 首个 <pre> 块内容(载荷无 '<' 标签判据, 真 SPA/HTML 页的 pre 块
+    // 含代码标签或过短不命中), 形态不符原样返回, 零影响
+    const preM = /<body[^>]*>\s*<pre[^>]*>([\s\S]+?)<\/pre>/i.exec(html)
+    if (preM && preM[1].length > 40 && !preM[1].includes('<')) {
+      return preM[1].trim()
+    }
+    // Chrome 导航错误页嗅探: goto 失败(TLS 阻断/连接拒绝/超时)时 Chrome 不抛错而是
+    // 返回错误页 DOM(带"正常"title 绕过 looksBlocked, 解析器取出全空字段 —— 实测 aaawz
+    // 封锁窗口 2855B 错误页被当内容吞掉) —— 识别后抛错, 让上层跨窗口重试感知传输失败
+    const navErrCode = /ERR_[A-Z_]{3,}/.exec(html)?.[0]
+    if (navErrCode || (html.length < 8000 && /This site can.?t be reached|无法访问此网站|网页无法正常运作/.test(html))) {
+      throw new Error(`browser 导航失败(${navErrCode || 'NAV_ERROR'})`)
     }
     await ctx.close()
     ctx = null
@@ -1724,7 +1732,7 @@ async function fetchHttp(url: string, cfg: FetchConfig, ua: string, proxy = '', 
       // gg 中继桥: transport='relay' 时逐跳经 bun 中继服务发起(响应重组为 Response 形态,
       // status/location/getSetCookie/arrayBuffer 全保持 —— 逐跳重定向/Cookie 收集/超时/
       // 指纹头组语义全部复用本循环, 与 native 传输唯一差异在底层传输介质)
-      const res = transport === 'relay' && proxy
+      const res = transport === 'relay'
         ? await relayHop(hopUrl, headers, proxy, controller.signal, timeoutMs)
         : await fetch(hopUrl, init)
       if (cfg.autoCookie !== false) {
@@ -2274,6 +2282,20 @@ async function fetchViaScraplingBridge(url: string, cfg: FetchConfig, mode: Scra
  *  挑战壳(200+JS跳转)不在此处理, 由上层 Cookie 重试/浏览器升级链负责。
  *  代理尝试在 node 运行时直接走 curl(undici 静默忽略 proxy, 见 PROXY_FETCH_SUPPORTED) */
 async function fetchHttpWithCurlSingle(url: string, cfg: FetchConfig, ua: string, proxy: string): Promise<string> {
+  // relay 优先(cfg.relayTransport + 桥在位): bun 级 TLS 栈(BoringSSL)代发 —— 面向 node
+  // 运行时 undici/OpenSSL 指纹被目标站限流层区别对待的站点(实测 aaawz: 同 URL 同头组,
+  // node-undici 恒 {"error":"1"} 业务错误, bun 直抓 DATA); 仅中继层失败(RelayTransportError)
+  // 降级 native 链, 目标侧真实响应(含 4xx/5xx)如实上抛(fetchHttp relay 路径内已重组);
+  // 代理场景既有 relay 优先语义并入此分支(proxy 仍透传桥)。AbortError 不降级(超时分类不变)
+  if (cfg.relayTransport && (await checkRelay())) {
+    try {
+      return await fetchHttp(url, cfg, ua, proxy, 'relay')
+    } catch (e: any) {
+      if (e?.name === 'AbortError' || e?.code === 'ABORT_ERR') throw e
+      if (!(e instanceof RelayTransportError)) throw e
+      console.warn('[fetcher] 中继桥失败, 落 native 链:', String(e?.message || e).slice(0, 140))
+    }
+  }
   if (proxy && !PROXY_FETCH_SUPPORTED) {
     // node 运行时 + 代理: 内置 fetch 不支持 proxy 选项(静默忽略→伪装直连)。
     // gg 中继桥优先(若 bun 中继服务在位): bun 级 TLS 指纹过 WAF(wanben GoEdge 实录
@@ -2294,6 +2316,10 @@ async function fetchHttpWithCurlSingle(url: string, cfg: FetchConfig, ua: string
     return await fetchHttp(url, cfg, ua, proxy)
   } catch (e: any) {
     if (e?.name === 'AbortError' || e?.code === 'ABORT_ERR') throw e
+    // noCurlFallback(可选开关): curl 兜底整链禁用, native 失败原样上抛 —— 面向 curl
+    // 指纹被目标站业务层区别对待的站点(aaawz 实测: curl 传输恒返回 {"error":"1"} 业务
+    // 错误体, HTTP 200 会被上层当"成功"喂入重试链, 每轮徒劳多一次请求且加深封锁)
+    if (cfg.noCurlFallback) throw e
     try {
       return await fetchViaCurl(url, cfg, ua, proxy)
     } catch (curlErr: any) {
@@ -2707,13 +2733,14 @@ async function fetchPageOnce(url: string, cfg: FetchConfig): Promise<FetchResult
         continue
       }
       // 极短拦截体(纯 JSON 业务错误/空壳, <4KB, 非 JS 挑战页): browser 升级收益低,
-      // 先换 UA 家族 HTTP 级重试 —— 实测 aaawz 按"TLS+UA 组合"间歇封锁(同刻 Safari UA
-      // 直连成功 / Chrome UA 全链路被拦), 固定 UA 换传输层无效, 家族轮换才能命中放行窗口;
-      // 判据用短体而非 challenge 特征, 真挑战页(内容丰富)不在此续耗, 照旧升级浏览器
-      if (html.length < 4096 && cookieRetries < MAX_COOKIE_RETRIES) {
+      // 先换 UA 家族 HTTP 级重试一次 —— 实测 aaawz 对"突发连发"极敏感(6 请求/12s 脉冲
+      // 即触发 error:1, 单请求/45s 持续放行), 家族轮换至多 1 次 + 3s 间隔压低突发度,
+      // 深度恢复交给调用方跨窗口重试; 判据用短体而非 challenge 特征, 真挑战页(内容
+      // 丰富)不在此续耗, 照旧升级浏览器
+      if (html.length < 4096 && cookieRetries < 1) {
         cookieRetries++
         ua = pickUaFromDifferentFamily(domain, ua, cfg)
-        await new Promise((r) => setTimeout(r, 350))
+        await new Promise((r) => setTimeout(r, 3000))
         continue
       }
       lastErr = new Error('内容疑似被拦截(验证码/JS挑战)')

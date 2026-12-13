@@ -738,10 +738,7 @@ export class TaskRunner {
       // aaawz 类纯 JSON API 站业务错误体(HTTP 200 + {"error":"…"}): 形似成功实为失败
       // (tid/siteid 不匹配/源站瞬时故障), 按失败计账让 hostGate 连败降额链可见,
       // 防止错误响应被当成功喂入解析器后继续原速硬敲
-      const resJson = !res.blocked ? parseJsonBody(res.html) : undefined
-      const apiErrBody =
-        !!resJson && typeof resJson === 'object' && !Array.isArray(resJson) &&
-        (typeof (resJson as { error?: unknown }).error === 'string' || typeof (resJson as { error?: unknown }).error === 'number')
+      const apiErrBody = !res.blocked && isApiErrorBody(parseJsonBody(res.html))
       if (res.blocked && parseJsonBody(res.html) === undefined) {
         // zz-b: 429 特征壳页 → 限流冷却而非连败降额(降额链只对 403/验证码等真拦截特征);
         // ab-b: 壳页路径无响应头可抢救, 维持缺省 → 30s 兜底(精确 Retry-After 走下方抛错路径)
@@ -898,17 +895,47 @@ export class TaskRunner {
     // ---------- 1. 书籍信息页 ----------
     await waitIfPaused()
     if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
-    const bookRes = await this.gateFetch(taskId, bookUrl, { ...buildFetch(rule, fetchOverride, taskId) }, { minGapMs: nextInterval() })
+    // aaawz 类站点封锁窗口秒级翻转(实测同 URL 交替返回 数据/{"error":"1"}/TLS 断连,
+    // 窗口周期 30-60s): fetchPage 内 6 次传输重试挤在同一窗口全灭 —— 书籍页按 30s 间隔
+    // 跨窗口重试(最多 3 轮 ≈ 90s), 命中放行窗口即恢复; 用尽仍失败才按既有错误分支处理
+    let bookRes: FetchResult | null = null
+    let bookFetchErr: unknown = null
+    for (let bookAttempt = 1; bookAttempt <= 3; bookAttempt++) {
+      try {
+        bookRes = await this.gateFetch(taskId, bookUrl, { ...buildFetch(rule, fetchOverride, taskId) }, { minGapMs: nextInterval() })
+        bookFetchErr = null
+      } catch (e) {
+        bookFetchErr = e
+        bookRes = null
+      }
+      // API 业务错误体(裸 {"error":…})视为本轮失败 → 跨窗口重试; 真实数据(即便自带
+      // error 标志字段)/挑战壳跳出
+      const isApiErr = bookRes ? isApiErrorBody(parseJsonBody(bookRes.html)) : false
+      if (bookRes && !isApiErr) break
+      if (bookAttempt < 3) {
+        await this.log(taskId, 'info', `书籍页第${bookAttempt}轮未取到数据(${bookRes
+          ? `API业务错误"${String((parseJsonBody(bookRes.html) as { error?: unknown } | undefined)?.error).slice(0, 30)}"`
+          : String((bookFetchErr as any)?.message || bookFetchErr).slice(0, 60)}), 30s 后跨窗口重试`)
+        await sleep(30_000)
+        await waitIfPaused()
+        if (rt.stopped || rt.epoch !== myEpoch) return 'stopped'
+      }
+    }
+    if (!bookRes) {
+      stats.errors++
+      await this.log(taskId, 'error', `书籍页抓取失败(3轮跨窗口重试用尽): ${bookUrl}`)
+      return 'blocked'
+    }
     const bookBlocked = bookRes.blocked && parseJsonBody(bookRes.html) === undefined
     // aaawz 类纯 JSON API 站的业务错误嗅探: HTTP 200 + {"error":"获取数据失败"} 形态
     // (tid/siteid 不匹配/源站瞬时故障), parseJsonBody 命中合法 JSON → blocked 判定放行,
     // parseBook 全字段落空 → 误走"无封面图, 过滤跳过"分支(修前实例: bookUrl siteid 写死
     // 17, 其它子库书籍全部误报无封面)。命中即明确报错并按拦截计数(不计成功, hostGate
     // 连败降额链可见), 与"真无封面"区分
-    const apiErrObj = parseJsonBody(bookRes.html) as { error?: unknown } | undefined
-    const errVal = apiErrObj && typeof apiErrObj === 'object' && !Array.isArray(apiErrObj) ? apiErrObj.error : undefined
-    const apiBusinessError = typeof errVal === 'string' || typeof errVal === 'number'
+    const apiErrHtml = parseJsonBody(bookRes.html)
+    const apiBusinessError = isApiErrorBody(apiErrHtml)
     if (bookBlocked || apiBusinessError) {
+      const errVal = (apiErrHtml as { error?: unknown } | undefined)?.error
       stats.errors++
       await this.log(taskId, 'error', apiBusinessError
         ? `API 业务错误"${String(errVal).slice(0, 50)}", 跳过本书(疑 tid/siteid 不匹配或源站限流): ${bookUrl}`
@@ -1092,17 +1119,38 @@ export class TaskRunner {
           const link = extractField(html, $, null, null, rule.toc.tocLink, { vars: urlVars(baseUrl) })
           const abs = absolutize(link, baseUrl)
           if (abs && /^https?:\/\//.test(abs) && abs !== baseUrl) {
-            let page: Awaited<ReturnType<typeof fetchPage>>
-            try {
-              page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() })
-            } catch (firstErr) {
-              await new Promise((r) => setTimeout(r, 800 + Math.random() * 400))
-              page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() })
+            // 目录页跨窗口重试: 封锁窗口秒级翻转, 原一次性重试(800ms)挤在同一窗口无效 ——
+            // 3 轮 × 20s 间隔(与书籍页 30s 同策略, 略短: 目录请求更轻), 全灭才落回书籍页兜底
+            let page: Awaited<ReturnType<typeof fetchPage>> | null = null
+            let tocFetchErr: unknown = null
+            for (let tocAttempt = 1; tocAttempt <= 3; tocAttempt++) {
+              try {
+                page = await this.gateFetch(taskId, abs, fetchCfg, { minGapMs: nextInterval() })
+                tocFetchErr = null
+              } catch (e) {
+                tocFetchErr = e
+                page = null
+              }
+              // API 业务错误体同样视为本轮失败(目录 URL 也会被限流窗口拒绝)
+              const tIsApiErr = page ? isApiErrorBody(parseJsonBody(page.html)) : false
+              if (page && !tIsApiErr) break
+              if (tocAttempt < 3) {
+                await this.log(taskId, 'info', `目录页第${tocAttempt}轮未取到数据(${page
+                  ? `API业务错误"${String((parseJsonBody(page.html) as { error?: unknown } | undefined)?.error).slice(0, 30)}"`
+                  : String((tocFetchErr as any)?.message || tocFetchErr).slice(0, 60)}), 20s 后跨窗口重试`)
+                await sleep(20_000)
+                await waitIfPaused()
+                if (rt.stopped || rt.epoch !== myEpoch) return { items: [], pages: 0, tocUrl: baseUrl }
+              }
             }
-            await this.log(taskId, 'info', `目录页(tocLink): ${abs} (${page.html.length}字节)`)
-            detectedFontUrl = await sniffFontUrl(page.html, abs)
-            const r1 = await parseToc(abs, page.html, rule.toc, tocFetchCfg)
-            if (r1.items.length) return { items: r1.items, pages: r1.pages, tocUrl: abs }
+            if (!page) {
+              await this.log(taskId, 'warn', `目录页抓取失败(3轮跨窗口重试用尽): ${String((tocFetchErr as any)?.message || tocFetchErr).slice(0, 80)}`)
+            } else {
+              await this.log(taskId, 'info', `目录页(tocLink): ${abs} (${page.html.length}字节)`)
+              detectedFontUrl = await sniffFontUrl(page.html, abs)
+              const r1 = await parseToc(abs, page.html, rule.toc, tocFetchCfg)
+              if (r1.items.length) return { items: r1.items, pages: r1.pages, tocUrl: abs }
+            }
           }
         } catch (e: any) {
           await this.log(taskId, 'warn', `tocLink 解析失败: ${e?.message?.slice(0, 80)}`)
@@ -2030,6 +2078,21 @@ export class TaskRunner {
 void TaskRunner.instance.recoverOnBoot().catch((e: unknown) => {
   console.error('[runner] recoverOnBoot failed:', (e as Error | undefined)?.message || e)
 })
+
+
+/** aaawz 类纯 JSON API 站业务错误体判定(修复: 真实响应自带 error 字段误伤 —— 实测
+ *  aaawz api-info 成功载荷含 32 个业务字段且 error:"1" 是"无错误"标志, 修前把成功
+ *  响应整书跳过)。判据: 含非空 error 字段 且 字段数 ≤5(裸错误体 {"error":"…"},
+ *  真实业务响应字段远多于此), error:0 是"无错误"语义不命中 */
+function isApiErrorBody(json: unknown): boolean {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return false
+  const j = json as Record<string, unknown>
+  const v = j.error
+  if (typeof v === 'number') { if (v === 0) return false }
+  else if (typeof v === 'string') { if (v.trim() === '') return false }
+  else return false
+  return Object.keys(j).length <= 5
+}
 
 // ---------- 工具 ----------
 function randInt(min: number, max: number): number {

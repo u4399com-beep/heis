@@ -91,12 +91,21 @@ const AAAWZ_RULE = {
     resultTitle: { type: 'json', expression: 'articlename', stripTags: true },
   },
   // engine=auto: aaawz 按 TLS 指纹/IP 频率间歇性拦截脚本流量(实测裸 fetch ECONNRESET,
-  // curl 链偶发 28 超时, 封锁窗口期两者全灭) —— HTTP 多轮失败后自动升级 browser:
-  // fetcher.renderWithBrowser 已适配纯 JSON API 响应(contentType 嗅探 → 页面同源 fetch
-  // 回传原始体, 绕开 Chromium <pre> 包裹), 实测 browser TLS 可过封锁窗口。
-  // 已知降级: search 段 POST 表单在 browser 升级链无 POST 形态(渲染只支持 GET),
-  // HTTP 全败时搜索回退用户输入的 bookUrl 原值 —— curl 链仍是搜索主路径, 影响可控
-  fetch: { engine: 'auto', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2 },
+  // 封锁窗口期连接全灭) —— HTTP 失败后自动升级 browser: fetcher.renderWithBrowser 已
+  // 适配纯 JSON API 响应(contentType 嗅探 → 页面同源 fetch 回传原始体, 绕开 Chromium
+  // <pre> 包裹)。
+  // relayTransport=true: 引擎跑在 node 运行时(next dev)时 undici/OpenSSL TLS 指纹被
+  // 站点限流层区别对待(实测: 同 URL 同头组, node-undici 恒 {"error":"1"} 业务错误,
+  // bun 直抓 DATA) —— HTTP 请求交 bun 中继桥(mini-services/fetch-relay:3011)代发,
+  // 桥不在时自动降级 native 链(需先启动: bun mini-services/fetch-relay)。
+  // noCurlFallback=true: curl 传输(OpenSSL 指纹)同样被限流层恒拒, 兜底只会把错误体当
+  // 成功喂入重试链, 整链禁用。
+  // retries=0(单轮): 站点限流对"突发连发"极敏感(实测 6 请求/12s 脉冲即触发 error:1,
+  // 单请求/45s 持续放行) —— fetchPage 内多层重试挤同一窗口只会加深封锁, 改由 runner 层
+  // 跨窗口重试(书籍页 30s×3轮 / 目录页 20s×3轮, 间隔拉到限流窗口外)承担恢复。
+  // 已知降级: search 段 POST 表单依赖 curl 链, relayTransport 下走桥内 bun fetch POST
+  // FormData(实测可用), HTTP 全败时搜索回退用户输入的 bookUrl 原值
+  fetch: { engine: 'auto', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 0, noCurlFallback: true, relayTransport: true },
   clean: {
     removeSelectors: ['.top-nav', '.touch-areas', 'button', 'script', 'style', 'iframe'],
     adPatterns: [],

@@ -88,3 +88,5 @@ mini-services/translate-service/models/
 
 # 字体映射运行时缓存(aaawz 字体随会话轮换, 可再生, 不入库防仓库膨胀)
 scripts/font-maps/
+scripts/ijjxs-recon/
+scripts/recon-ijjxs.ts

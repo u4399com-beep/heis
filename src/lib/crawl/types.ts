@@ -201,6 +201,17 @@ export interface FetchConfig {
   /** scrapling 桥地址(fetchMode=scrapling-* 时生效), 缺省 http://127.0.0.1:3012
    *  (可用环境变量 SCRAPLING_BRIDGE_URL 改全局缺省); 桥服务见 mini-services/scrapling-bridge */
   scraplingBridgeUrl?: string
+  /** 禁用 curl 兜底传输(可选): 缺省 false = 既有链路(native 失败 → curl 同轮兜底);
+   *  true = native 失败直接抛原错, 不落 curl。面向 curl 指纹被目标站业务层
+   *  区别对待的站点(实测 aaawz: bun native fetch HTTP/2 交替返回真实数据, curl 传输
+   *  恒返回 {"error":"1"} 业务错误 —— curl 的 HTTP/1.1+指纹被限流层拒绝, 兜底反而
+   *  把错误体当成功喂入重试链, 每轮多一次徒劳请求加深封锁) */
+  noCurlFallback?: boolean
+  /** 经 bun 中继桥代发(可选): fetchHttpWithCurlSingle 优先把 HTTP 请求交 mini-services/fetch-relay
+   *  (bun 运行时 BoringSSL 栈)代发, 仅中继层失败降级 native。面向 node 运行时 undici/OpenSSL
+   *  TLS 指纹被目标站限流层区别对待的场景(实测 aaawz: 同 URL 同头组, node-undici 恒
+   *  {"error":"1"} 业务错误, bun 直抓 DATA) —— 桥服务需先启动(bun mini-services/fetch-relay) */
+  relayTransport?: boolean
 }
 
 /** 内容清洗配置 */
@@ -612,6 +623,12 @@ export function sanitizeFetchConfig(v: unknown): Partial<FetchConfig> {
   // parseRuleConfig 经 base.fetch 合并缺省 3
   const hostGateLimit = safeNum(r.hostGateLimit, 1, 10)
   if (hostGateLimit !== undefined) out.hostGateLimit = hostGateLimit
+  // noCurlFallback: 禁 curl 兜底传输(面向 curl 指纹被目标站业务层区别对待的站点, aaawz 实测)
+  const noCurlFallback = safeBool(r.noCurlFallback)
+  if (noCurlFallback !== undefined) out.noCurlFallback = noCurlFallback
+  // relayTransport: bun 中继桥代发(node undici TLS 指纹被目标站区别对待时的逃生门, aaawz 实测)
+  const relayTransport = safeBool(r.relayTransport)
+  if (relayTransport !== undefined) out.relayTransport = relayTransport
   // 通用 token 预取钩子(bb-d): 白名单同步(字符串钳长/枚举白名单), 非法类型丢弃。
   // pageFetch 为运行时注入项刻意不进白名单(函数不可 JSON 序列化, 规则 JSON 同名键自然丢弃)
   const tokenUrl = safeStr(r.tokenUrl, 1000)
