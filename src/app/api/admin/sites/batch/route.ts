@@ -1,13 +1,14 @@
-// 站点批量操作: delete(默认站保护跳过) / theme(校验 THEMES 注册表) / offset(clampInt 钳制) / wheel(链轮参与开关)
+// 站点批量操作: delete(默认站保护跳过) / theme(校验 THEMES 注册表) / offset(clampInt 钳制) / wheel(链轮参与开关) / pseudostatic(伪静态风格)
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { THEMES } from '@/lib/crawl/themes'
+import { PSEUDO_STYLE_IDS } from '@/lib/pseudo-styles'
 import { withGuard, clampInt, errText } from '../../../_lib/http'
 import { parseBatchBody, payloadString, skipItem, type BatchSkippedItem } from '../../../_lib/batch'
 
 export async function POST(req: Request) {
   return withGuard(async () => {
-    const parsed = parseBatchBody(await readBody(req), ['delete', 'theme', 'offset', 'wheel'])
+    const parsed = parseBatchBody(await readBody(req), ['delete', 'theme', 'offset', 'wheel', 'pseudostatic'])
     if (!parsed.ok) return fail(parsed.message)
     const { action, ids, payload } = parsed
     const skipped: BatchSkippedItem[] = []
@@ -62,6 +63,15 @@ export async function POST(req: Request) {
       case 'wheel': {
         const inLinkWheel = payload.inLinkWheel !== false
         const res = await db.site.updateMany({ where: { id: { in: ids } }, data: { inLinkWheel } })
+        return ok({ affected: res.count, skipped })
+      }
+
+      // ---------------- 批量设伪静态风格: 必须是注册表内的风格 id(含 query=恢复默认查询串;
+      // 单条 PUT 对非法值静默回退 query, 批量显式传非法值视为配置错误报错) ----------------
+      case 'pseudostatic': {
+        const styleId = payloadString(payload, 'pseudoStatic', 30) || ''
+        if (!PSEUDO_STYLE_IDS.includes(styleId)) return fail('未知的伪静态规则')
+        const res = await db.site.updateMany({ where: { id: { in: ids } }, data: { pseudoStatic: styleId } })
         return ok({ affected: res.count, skipped })
       }
 

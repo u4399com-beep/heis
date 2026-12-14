@@ -1,11 +1,17 @@
 import type { NextConfig } from "next";
+// 伪静态 rewrite 表与前台/后台共用同一注册表(src/lib/pseudo-styles.ts 纯模块, 零依赖,
+// 可被 next.config 安全导入): 12 种 URL 形态全部内部重写回唯一前台路由 /?view=..,
+// 不新增页面路由。rewrite 是服务端内部行为 —— 浏览器地址栏保持伪静态路径, 前台
+// parseView 从 pathname 反解视图(ctx.tsx)
+import { pseudoRewrites } from "./src/lib/pseudo-styles";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  /* SEO: /sitemap.xml 与 /robots.txt 直接可用 */
+  /* SEO: /sitemap.xml 与 /robots.txt 直接可用; 伪静态: 12 种风格路径 → /?view=.. */
   async rewrites() {
     return [
       { source: "/sitemap.xml", destination: "/api/public/sitemap" },
+      ...pseudoRewrites(),
     ];
   },
   /* config options here */

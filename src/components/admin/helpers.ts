@@ -176,6 +176,8 @@ export interface SiteRow {
   geoRegion: string
   geoPlacename: string
   offset: number
+  /** 伪静态风格 id(@/lib/pseudo-styles 12 种); 旧数据缺字段 → 按 query 处理 */
+  pseudoStatic?: string
   isDefault: boolean
   status: boolean
   /** 是否参与站群链轮(页脚互链); 缺省参与 — 旧数据可能缺字段 */

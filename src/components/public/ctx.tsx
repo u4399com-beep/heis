@@ -5,6 +5,7 @@
 
 import { createContext, useContext } from 'react'
 import type { ThemeDef } from '@/lib/crawl/themes'
+import { matchPseudoPath, pseudoPathOf, pseudoParamOf, styleOf, PSEUDO_DEFAULT_ID, PSEUDO_PARAM_KEY, type PseudoViewKey } from '@/lib/pseudo-styles'
 import type { SiteInfo } from './types'
 
 export type PublicView = 'home' | 'book' | 'read' | 'search' | 'keyword' | 'category'
@@ -44,8 +45,51 @@ export function usePublicOptional(): PublicCtxValue | null {
   return useContext(PublicCtx)
 }
 
-/** 视图参数 → 查询串（/?view=book&id=xx&site=xx） */
-export function viewToUrl(v: ViewParams, siteId: string): string {
+/** PublicView → 伪静态视图键(home 无伪静态路径; keyword 的模板键为 tag) */
+const PUBLIC_TO_PSEUDO: Record<PublicView, PseudoViewKey | null> = {
+  home: null, book: 'book', read: 'read', search: 'search', keyword: 'tag', category: 'category',
+}
+/** 伪静态视图键 → PublicView(路径反解回前台视图) */
+const PSEUDO_TO_PUBLIC: Record<PseudoViewKey, PublicView> = {
+  book: 'book', read: 'read', category: 'category', tag: 'keyword', search: 'search',
+}
+/** 视图参数 → 该视图的主参数值 */
+function mainValueOf(v: ViewParams): string | undefined {
+  if (v.view === 'book') return v.bookId
+  if (v.view === 'read') return v.chapterId
+  if (v.view === 'category') return v.cat
+  if (v.view === 'keyword') return v.tag
+  if (v.view === 'search') return v.q
+  return undefined
+}
+
+/**
+ * 视图参数 → 导航地址。pseudoStyle=站点伪静态风格 id(Site.pseudoStatic):
+ * - 'query'(缺省/历史调用) → 原生查询串 /?view=book&id=xx&site=xx
+ * - 其余风格 → 该风格的伪静态路径(/book/xx.html 等); site/page 仍以查询串附加在
+ *   路径后(/book/xx.html?site=..&page=2), rewrite 原样透传;
+ *   必需参数缺失(如 book 视图无 bookId)时该次导航回退查询串, 保证落在真实路由上;
+ *   php 风格模板无路径参数, 主参数同样走查询串(/book.php?id=xx)
+ */
+export function viewToUrl(v: ViewParams, siteId: string, pseudoStyle?: string): string {
+  const style = pseudoStyle || PSEUDO_DEFAULT_ID
+  const extra = new URLSearchParams()
+  if (siteId) extra.set('site', siteId)
+  if (v.page && v.page > 1) extra.set('page', String(v.page))
+  const extraQs = extra.toString()
+  const pview = PUBLIC_TO_PSEUDO[v.view]
+  if (style !== PSEUDO_DEFAULT_ID && pview) {
+    // 首页(pview=null)不设伪静态路径: 应用约定 / 为后台入口, 前台首页统一 /?view=home
+    const value = mainValueOf(v)
+    const path = pseudoPathOf(style, pview, value)
+    if (path) {
+      // php 风格模板无路径参数 → 主参数以查询串附加(/book.php?id=xx)
+      if (value && !pseudoParamOf(styleOf(style)[pview])) extra.set(PSEUDO_PARAM_KEY[pview], value)
+      const qs = extra.toString()
+      return qs ? `${path}?${qs}` : path
+    }
+  }
+  // 原生查询串(query 风格 / 首页 / 缺参回退): 参数顺序与历史一致(view→id→chapter→q→tag→cat→page→site)
   const sp = new URLSearchParams()
   sp.set('view', v.view)
   if (v.bookId) sp.set('id', v.bookId)
@@ -61,12 +105,38 @@ export function viewToUrl(v: ViewParams, siteId: string): string {
 
 const VIEW_LIST: PublicView[] = ['home', 'book', 'read', 'search', 'keyword', 'category']
 
-/** 查询串 → 视图参数 */
-export function parseView(search: string): ViewParams {
+/**
+ * 查询串 → 视图参数。传入 pathname 时先按伪静态路径反解(浏览器前进/后退与直达
+ * 链接场景: rewrite 是服务端内部行为, 地址栏仍是 /book/xx.html 且查询串为空, 必须
+ * 从路径取视图); 非伪静态路径(含 query 风格)回退查询串解析。
+ * php 风格路径只定视图, 参数值在查询串(?id=xx 原样透传)。
+ * 首载直达伪静态链接时视图参数由 SSR(page.tsx 搜索串)提供, 本函数只在 popstate
+ * 与无 initialView 的兜底路径使用。
+ */
+export function parseView(search: string, pathname?: string): ViewParams {
   const sp = new URLSearchParams(search)
+  const pageN = Number(sp.get('page')) || 1
+  const page = pageN > 0 ? pageN : 1
+  const site = sp.get('site') || undefined
+  if (pathname) {
+    const m = matchPseudoPath(pathname)
+    if (m) {
+      const key = m.key || PSEUDO_PARAM_KEY[m.view]
+      const value = m.key ? m.value : (sp.get(key) || undefined)
+      return {
+        view: PSEUDO_TO_PUBLIC[m.view],
+        bookId: m.view === 'book' ? value : undefined,
+        chapterId: m.view === 'read' ? value : undefined,
+        q: m.view === 'search' ? value : undefined,
+        tag: m.view === 'tag' ? value : undefined,
+        cat: m.view === 'category' ? value : undefined,
+        page,
+        site,
+      }
+    }
+  }
   const raw = sp.get('view') || 'home'
   const view: PublicView = (VIEW_LIST as string[]).includes(raw) ? (raw as PublicView) : 'home'
-  const pageN = Number(sp.get('page')) || 1
   return {
     view,
     bookId: sp.get('id') || undefined,
@@ -74,7 +144,7 @@ export function parseView(search: string): ViewParams {
     q: sp.get('q') || undefined,
     tag: sp.get('tag') || undefined,
     cat: sp.get('cat') || undefined,
-    page: pageN > 0 ? pageN : 1,
-    site: sp.get('site') || undefined,
+    page,
+    site,
   }
 }

@@ -154,7 +154,7 @@ export async function computeWheelLinks(cfg: WheelConfig, excludeSiteId?: string
       inLinkWheel: true,
       ...(excludeSiteId ? { id: { not: excludeSiteId } } : {}),
     },
-    select: { id: true, name: true, title: true, domain: true },
+    select: { id: true, name: true, title: true, domain: true, pseudoStatic: true },
   })
   if (!sites.length) return []
   const order = shuffled(sites)
@@ -202,7 +202,9 @@ export async function computeWheelLinks(cfg: WheelConfig, excludeSiteId?: string
       const s = bookSites[bi % bookSites.length]
       const dom = normalizeSiteDomain(s.domain)
       if (!dom) continue
-      const url = `https://${dom}${buildBookUrl(b.id)}`
+      // 跨站书籍链按「目标站点」的伪静态风格生成地址(各站 URL 形态不同, 用本站风格
+      // 会指向目标站未 rewrite 的路径)
+      const url = `https://${dom}${buildBookUrl(b.id, s.pseudoStatic)}`
       if (seenUrls.has(url)) continue
       seenUrls.add(url)
       result[bookSlotIdx[bi]] = { text: (b.name || '未知书籍').trim().slice(0, 60), url }

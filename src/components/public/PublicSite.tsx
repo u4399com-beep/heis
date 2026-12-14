@@ -44,7 +44,7 @@ export default function PublicSite({
       const { theme: _themeOverride, ...rest } = initialView
       return rest as ViewParams
     }
-    if (typeof window !== 'undefined') return parseView(window.location.search)
+    if (typeof window !== 'undefined') return parseView(window.location.search, window.location.pathname)
     return { view: 'home' }
   })
   const [loadErr, setLoadErr] = useState('')
@@ -63,7 +63,7 @@ export default function PublicSite({
   // 挂载：加载站点列表并选定站点
   useEffect(() => {
     let alive = true
-    const parsed = initialView ? ({ ...initialView } as ViewParams) : parseView(window.location.search)
+    const parsed = initialView ? ({ ...initialView } as ViewParams) : parseView(window.location.search, window.location.pathname)
     const wantedSite = initialSiteId || parsed.site || ''
     fetchSites()
       .then((list) => {
@@ -87,9 +87,10 @@ export default function PublicSite({
   }, [])
 
   // 浏览器前进/后退：同步 URL → 内部 state（pushState 写入的历史可回退恢复）
+  // 传 pathname: 伪静态风格下地址栏是 /book/xx.html(查询串为空), 视图需从路径反解
   useEffect(() => {
     const onPop = () => {
-      const p = parseView(window.location.search)
+      const p = parseView(window.location.search, window.location.pathname)
       setView(p)
       if (p.site && sites.some((s) => s.id === p.site)) setSiteId(p.site)
     }
@@ -97,14 +98,19 @@ export default function PublicSite({
     return () => window.removeEventListener('popstate', onPop)
   }, [sites])
 
+  const site = useMemo(() => sites.find((s) => s.id === siteId) || null, [sites, siteId])
+  // 当前站伪静态风格(未加载/旧数据缺字段 → query 原生查询串)
+  const pseudoStyle = site?.pseudoStatic || 'query'
+
   // 站内导航：setState + pushState（保留历史，后退可回上一视图）+ 回顶
+  // 地址按当前站伪静态风格生成(query 风格即原生查询串, 旧调用零变化)
   const navigate = useCallback(
     (p: ViewParams) => {
       setView(p)
-      window.history.pushState(null, '', viewToUrl(p, siteId))
+      window.history.pushState(null, '', viewToUrl(p, siteId, pseudoStyle))
       window.scrollTo({ top: 0 })
     },
-    [siteId],
+    [siteId, pseudoStyle],
   )
 
   // embedMode 站点切换：切站点回首页并带 site 参数；同时解除主题预览覆盖(还原站点自身主题)
@@ -114,13 +120,14 @@ export default function PublicSite({
       setThemeOverride(null)
       const p: ViewParams = { view: 'home', site: id }
       setView(p)
-      window.history.pushState(null, '', viewToUrl(p, id))
+      // 地址栏按「目标站」风格回首页: 清掉上一视图残留的伪静态路径(如 /book/x.html),
+      // 否则首页视图挂在书籍路径上, 刷新会被 rewrite 回书籍页(首页本身统一 /?view=home)
+      window.history.pushState(null, '', viewToUrl(p, id, sites.find((s) => s.id === id)?.pseudoStatic))
       window.scrollTo({ top: 0 })
     },
-    [],
+    [sites],
   )
 
-  const site = useMemo(() => sites.find((s) => s.id === siteId) || null, [sites, siteId])
   // 主题解析: 预览覆盖(?theme=)优先于站点自身主题; getTheme 对非法 id 自带回退
   const theme = useMemo(() => {
     const base = getTheme(themeOverride || site?.themeId)

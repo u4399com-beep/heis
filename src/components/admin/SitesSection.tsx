@@ -41,6 +41,7 @@ import {
 } from './batch'
 import { api, type SiteRow } from './helpers'
 import { Skeleton } from '@/components/ui/skeleton'
+import { PSEUDO_STYLES, styleOf, pseudoExample, type PseudoViewKey } from '@/lib/pseudo-styles'
 
 interface SiteTheme {
   id: string
@@ -61,6 +62,7 @@ interface SiteForm {
   geoRegion: string
   geoPlacename: string
   offset: number
+  pseudoStatic: string
   isDefault: boolean
   status: boolean
   inLinkWheel: boolean
@@ -77,6 +79,7 @@ const emptyForm: SiteForm = {
   geoRegion: 'CN',
   geoPlacename: '中国',
   offset: 0,
+  pseudoStatic: 'query',
   isDefault: false,
   status: true,
   inLinkWheel: true,
@@ -98,6 +101,8 @@ export function SitesSection() {
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false)
   const [pendingTheme, setPendingTheme] = useState('')
   const [pendingOffset, setPendingOffset] = useState('')
+  // ---- 批量伪静态: 下拉待应用的风格 id ----
+  const [pendingPseudo, setPendingPseudo] = useState('')
   // ---- 健康检查状态 (Task 23-A 新功能): 单次探活进行中的站点 ID 集合 ----
   const [healthChecking, setHealthChecking] = useState<Set<string>>(new Set())
 
@@ -145,6 +150,7 @@ export function SitesSection() {
       geoRegion: s.geoRegion,
       geoPlacename: s.geoPlacename,
       offset: s.offset,
+      pseudoStatic: s.pseudoStatic || 'query',
       isDefault: s.isDefault,
       status: s.status,
       inLinkWheel: s.inLinkWheel ?? true,
@@ -242,6 +248,16 @@ export function SitesSection() {
     void runSitesBatch(
       { action: 'offset', payload: { offset } },
       (r) => `已将 ${r.affected ?? 0} 个站点的书库偏移量设为 ${offset}`
+    )
+  }
+
+  // 批量应用伪静态风格(服务端校验注册表白名单)
+  const doBatchPseudo = () => {
+    if (!pendingPseudo) return
+    const st = styleOf(pendingPseudo)
+    void runSitesBatch(
+      { action: 'pseudostatic', payload: { pseudoStatic: pendingPseudo } },
+      (r) => `已将 ${r.affected ?? 0} 个站点的伪静态规则设为「${st.name}」`
     )
   }
 
@@ -352,6 +368,24 @@ export function SitesSection() {
         <BatchActionButton running={batchRunning} className="text-violet-400 hover:text-violet-300" onClick={doBatchOffset}>
           应用偏移
         </BatchActionButton>
+        <Select value={pendingPseudo} onValueChange={setPendingPseudo}>
+          <SelectTrigger className="h-7 w-40 border-zinc-700 bg-zinc-950 text-xs" aria-label="批量设置伪静态规则">
+            <SelectValue placeholder="伪静态规则" />
+          </SelectTrigger>
+          <SelectContent>
+            {PSEUDO_STYLES.map((st) => (
+              <SelectItem key={st.id} value={st.id} className="text-xs">
+                <span className="flex flex-col gap-0.5">
+                  <span>{st.name}</span>
+                  <span className="font-mono text-[10px] text-zinc-500">{pseudoExample(st.id)}</span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <BatchActionButton running={batchRunning} disabled={!pendingPseudo} className="text-violet-400 hover:text-violet-300" onClick={doBatchPseudo}>
+          应用伪静态
+        </BatchActionButton>
       </BatchBar>
 
       {loading && sites.length === 0 ? (
@@ -445,6 +479,16 @@ export function SitesSection() {
                         {theme.name} · {theme.layout}
                         {theme.dark ? ' · 暗色' : ''}
                       </Badge>
+                    </div>
+                  )}
+
+                  {/* 伪静态规则: 非 query 风格高亮显示名称 + 书籍页示例; query 为默认不加徽标 */}
+                  {s.pseudoStatic && s.pseudoStatic !== 'query' && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5" title={styleOf(s.pseudoStatic).desc}>
+                      <Badge variant="outline" className="border-teal-700/60 bg-teal-950/40 text-[10px] text-teal-300">
+                        伪静态 · {styleOf(s.pseudoStatic).name}
+                      </Badge>
+                      <span className="truncate font-mono text-[10px] text-zinc-500">{pseudoExample(s.pseudoStatic)}</span>
                     </div>
                   )}
 
@@ -554,6 +598,37 @@ export function SitesSection() {
                   ))}
                 </SelectContent>
               </Select>
+            </AdminField>
+            <AdminField
+              label={<>伪静态规则 <span className="text-zinc-600">内置 12 种 URL 形态</span></>}
+              className="sm:col-span-2"
+            >
+              <Select value={form.pseudoStatic || 'query'} onValueChange={(v) => setForm({ ...form, pseudoStatic: v })}>
+                <SelectTrigger className="h-9 border-zinc-700 bg-zinc-950 text-sm" aria-label="伪静态规则">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="admin-scroll max-h-72">
+                  {PSEUDO_STYLES.map((st) => (
+                    <SelectItem key={st.id} value={st.id} className="text-sm">
+                      <span className="flex flex-col gap-0.5 py-0.5">
+                        <span className="flex items-center gap-2">
+                          <span>{st.name}</span>
+                          {st.id === 'query' && (
+                            <span className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">默认</span>
+                          )}
+                        </span>
+                        <span className="text-[11px] text-zinc-500">{st.desc}</span>
+                        <span className="font-mono text-[10px] text-teal-400/80">
+                          {(['book', 'read', 'category'] as PseudoViewKey[]).map((v) => pseudoExample(st.id, v)).join('  ')}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="mt-1 text-[10px] leading-relaxed text-zinc-600">
+                按站点选择 URL 形态, 影响站内导航 / canonical / sitemap / 链轮跨站书籍链。切换即生效, 无需重启。
+              </p>
             </AdminField>
             <AdminField label={<>书库偏移量 <span className="text-zinc-600">不同站点展示不同切片</span></>}>
               <Input

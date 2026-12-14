@@ -206,6 +206,10 @@ model Site {
   geoPlacename String @default("中国")
   // 书籍列表偏移量(站群差异化)
   offset      Int    @default(0)
+  // 伪静态规则 ID(src/lib/pseudo-styles.ts 注册表 12 种: query/html/dir/hyphen/...);
+  // query=原生查询串 /?view=book&id=..(默认, 无需 rewrite); 其余经 next.config rewrites
+  // 映射回同一前台路由 —— URL 形态影响站内导航/ canonical / sitemap / 链轮跨站书籍链
+  pseudoStatic String @default("query")
   isDefault   Boolean @default(false)
   status      Boolean @default(true)
   // 站群链轮: 是否参与其他站点页脚的互链(缺省参与)

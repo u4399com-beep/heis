@@ -98,7 +98,11 @@ export function CategoryView({ cat, page }: { cat?: string; page: number }) {
     else sp.delete('sort')
     if (status !== 'all') sp.set('status', status)
     else sp.delete('status')
-    const next = `/?${sp.toString()}`
+    const nextSearch = sp.toString()
+    // 保留当前 pathname: 伪静态风格下分类视图地址是 /category/xx.html 形态(视图与
+    // 分类在路径里, 查询串只有 sort/status/page), 原先硬拼 /?.. 会把地址栏改写成
+    // 无 view/cat 的查询串 → 刷新/popstate 丢失分类。query 风格 pathname 为 /, 行为不变
+    const next = window.location.pathname + (nextSearch ? `?${nextSearch}` : '')
     const cur = window.location.pathname + window.location.search
     if (next !== cur) {
       window.history.replaceState(null, '', next)

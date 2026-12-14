@@ -17,6 +17,8 @@ export interface SiteInfo {
   geoRegion: string
   geoPlacename: string
   offset: number
+  /** 伪静态风格 id(12 种, 见 @/lib/pseudo-styles; 旧数据缺字段 → 按 query 处理) */
+  pseudoStatic?: string
   isDefault: boolean
   status: boolean
 }

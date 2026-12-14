@@ -2,6 +2,7 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { THEMES } from '@/lib/crawl/themes'
+import { normalizeStyleId } from '@/lib/pseudo-styles'
 import { withGuard, str, clampInt, validateCuid } from '../../../_lib/http'
 
 // 与 POST 同步: 放行 localhost[:port](种子默认站域名即 localhost:3000, 旧正则误拒致站点无法回存)
@@ -31,6 +32,8 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       if (!THEMES.some((t) => t.id === tid)) return fail('未知主题模板')
       data.themeId = tid
     }
+    // 伪静态风格: 注册表白名单内原样, 其余回退 query(与 POST 同口径, 不报错)
+    if (body?.pseudoStatic !== undefined) data.pseudoStatic = normalizeStyleId(str(body.pseudoStatic, 30).trim())
     if (body?.domain !== undefined) {
       const domain = str(body.domain, 253).trim().toLowerCase()
       if (!domain || !DOMAIN_RE.test(domain)) return fail('域名格式非法(例: www.example.com 或 localhost:3000)')

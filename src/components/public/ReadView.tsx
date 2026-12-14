@@ -25,7 +25,7 @@ import { useEffect, useState } from 'react'
 import { Clock, Languages } from 'lucide-react'
 import { fetchChapter } from './data'
 import type { ChapterData } from './types'
-import { usePublic } from './ctx'
+import { usePublic, viewToUrl } from './ctx'
 import { formatWords, useSiteSEO } from './seo'
 import { ErrorState } from './bits'
 import { readOf } from '@/lib/crawl/themes'
@@ -497,11 +497,13 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
   }, [readTimeBookId])
 
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  // canonical/OG 地址按站点伪静态风格生成(与地址栏一致; query 风格即原生查询串)
+  const readUrl = data ? viewToUrl({ view: 'read', chapterId: data.chapter.id }, site.id, site.pseudoStatic) : undefined
   useSiteSEO({
     title: data ? `${data.chapter.title}_${data.book.name} - ${site.name}` : `阅读 - ${site.name}`,
     description: data ? `${data.book.name} ${data.chapter.title} 在线阅读，${formatWords(data.chapter.wordCount)}。` : undefined,
     keywords: data?.book.keywords || undefined,
-    canonicalPath: data ? `/?view=read&chapter=${data.chapter.id}&site=${site.id}` : undefined,
+    canonicalPath: readUrl,
     site,
     jsonLd: data
       ? [
@@ -514,7 +516,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
             author: { '@type': 'Person', name: data.book.author },
             inLanguage: 'zh-CN',
             wordCount: data.chapter.wordCount,
-            url: `${origin}/?view=read&chapter=${data.chapter.id}&site=${site.id}`,
+            url: readUrl ? `${origin}${readUrl}` : `${origin}/`,
           },
         ]
       : [],

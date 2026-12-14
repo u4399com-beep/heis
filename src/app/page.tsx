@@ -10,6 +10,7 @@
 import type { Metadata } from 'next'
 import { headers } from 'next/headers'
 import { db } from '@/lib/db'
+import { pseudoPathOf, PSEUDO_DEFAULT_ID, type PseudoViewKey } from '@/lib/pseudo-styles'
 import AdminApp from '@/components/admin/AdminApp'
 import PublicSite from '@/components/public/PublicSite'
 
@@ -29,6 +30,14 @@ interface ParsedView {
   theme?: string
 }
 
+/** 解码 rewrite 捕获的参数: 伪静态路径参数(/category/玄幻.html)经 Next rewrite 透传时
+ *  保留 percent-encoding(%E7%8E%84%E5%B9%BB), 查询串风格则已由 Next 解码一次; 对已解码
+ *  中文做 decodeURIComponent 为无操作, 非法编码(如用户输入的裸 %)抛错则原样保留 */
+function safeDecode(v: string | undefined): string | undefined {
+  if (!v || !/%[0-9A-Fa-f]{2}/.test(v)) return v
+  try { return decodeURIComponent(v) } catch { return v }
+}
+
 function parseView(sp: Record<string, string | undefined>): ParsedView {
   const rawView = sp.view
   const forceAdmin = sp.admin === '1'
@@ -40,11 +49,11 @@ function parseView(sp: Record<string, string | undefined>): ParsedView {
     isSite,
     view,
     site: sp.site,
-    bookId: sp.id,
-    chapterId: sp.chapter,
-    q: sp.q,
-    tag: sp.tag,
-    cat: sp.cat,
+    bookId: safeDecode(sp.id),
+    chapterId: safeDecode(sp.chapter),
+    q: safeDecode(sp.q),
+    tag: safeDecode(sp.tag),
+    cat: safeDecode(sp.cat),
     page: pageN > 0 ? pageN : 1,
     theme: sp.theme,
   }
@@ -65,6 +74,29 @@ function absoluteCover(cover: string | null | undefined, origin: string): string
   if (c.startsWith('covers/')) return `${origin}/api/public/cover?file=${encodeURIComponent(c.replace(/^covers\//, ''))}`
   if (c.startsWith('/')) return `${origin}${c}`
   return null
+}
+
+/**
+ * canonical 路径: 按站点伪静态风格生成(与地址栏/站内导航一致, 搜索引擎收录的即
+ * 用户可见 URL)。非 query 风格 → 该风格的视图路径 + site/page 查询串; query 风格
+ * 或缺参回退 → 原生查询串(canonSp 由调用方组装)
+ */
+function canonicalPathOf(
+  parsed: ParsedView,
+  style: string,
+): { path: string; extra: URLSearchParams } {
+  const extra = new URLSearchParams()
+  if (parsed.site) extra.set('site', parsed.site)
+  if (parsed.page && parsed.page > 1) extra.set('page', String(parsed.page))
+  if (style === PSEUDO_DEFAULT_ID || !parsed.view) return { path: '', extra }
+  // 首页不设伪静态路径: 应用约定 / 为后台入口(page.tsx 路由), 前台首页统一 /?view=home
+  if (parsed.view === 'home') return { path: '', extra }
+  const pv: PseudoViewKey = parsed.view === 'keyword' ? 'tag' : parsed.view
+  const value = pv === 'book' ? parsed.bookId : pv === 'read' ? parsed.chapterId : pv === 'category' ? parsed.cat : pv === 'tag' ? parsed.tag : parsed.q
+  // php 风格模板无路径参数 → 主参数进查询串
+  const path = pseudoPathOf(style, pv, value)
+  if (!path) return { path: '', extra }
+  return { path, extra }
 }
 
 export async function generateMetadata({
@@ -93,7 +125,7 @@ export async function generateMetadata({
   }
 
   // 站点解析: 显式 ?site= → 域名匹配 → 默认站 → 任意启用站
-  let site: { id: string; name: string; title: string; description: string; keywords: string; domain: string } | null = null
+  let site: { id: string; name: string; title: string; description: string; keywords: string; domain: string; pseudoStatic?: string } | null = null
   try {
     if (parsed.site) {
       const explicit = await db.site.findUnique({ where: { id: parsed.site } })
@@ -159,17 +191,28 @@ export async function generateMetadata({
     /* 单条查询失败 → 用站点级元数据兜底 */
   }
 
-  // canonical: 重组当前 view 的查询串 (去掉 admin/theme 等非持久参数)
-  const canonSp = new URLSearchParams()
-  if (parsed.view) canonSp.set('view', parsed.view)
-  if (parsed.bookId) canonSp.set('id', parsed.bookId)
-  if (parsed.chapterId) canonSp.set('chapter', parsed.chapterId)
-  if (parsed.q) canonSp.set('q', parsed.q)
-  if (parsed.tag) canonSp.set('tag', parsed.tag)
-  if (parsed.cat) canonSp.set('cat', parsed.cat)
-  if (parsed.site) canonSp.set('site', parsed.site)
-  if (parsed.page && parsed.page > 1) canonSp.set('page', String(parsed.page))
-  const canonicalPath = `/?${canonSp.toString()}`
+  // canonical: 按站点伪静态风格生成(query 风格=重组当前 view 的查询串, 去掉 admin/theme
+  // 等非持久参数; 其余风格=该风格的视图路径, site/page 仍走查询串)
+  let canonicalPath = ''
+  const style = site?.pseudoStatic || PSEUDO_DEFAULT_ID
+  const cp = canonicalPathOf(parsed, style)
+  if (cp.path) {
+    const qs = cp.extra.toString()
+    canonicalPath = qs ? `${cp.path}?${qs}` : cp.path
+  } else {
+    // query 风格/缺参回退: 重组查询串, 参数顺序与历史一致(view→id→chapter→q→tag→cat→site→page,
+    // 搜索引擎按字符串比对 canonical, 改序会被视为不同 URL)
+    const canonSp = new URLSearchParams()
+    if (parsed.view) canonSp.set('view', parsed.view)
+    if (parsed.bookId) canonSp.set('id', parsed.bookId)
+    if (parsed.chapterId) canonSp.set('chapter', parsed.chapterId)
+    if (parsed.q) canonSp.set('q', parsed.q)
+    if (parsed.tag) canonSp.set('tag', parsed.tag)
+    if (parsed.cat) canonSp.set('cat', parsed.cat)
+    if (parsed.site) canonSp.set('site', parsed.site)
+    if (parsed.page && parsed.page > 1) canonSp.set('page', String(parsed.page))
+    canonicalPath = `/?${canonSp.toString()}`
+  }
   const canonical = origin ? `${origin}${canonicalPath}` : canonicalPath
 
   const og: Metadata['openGraph'] = {
