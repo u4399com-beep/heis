@@ -1,0 +1,604 @@
+  div.aui_state_focus
+    div.aui_outer
+      table.aui_border
+            td.aui_nw
+            td.aui_n
+            td.aui_ne
+            td.aui_w
+            td.aui_c
+              div.aui_inner
+                table.aui_dialog
+                      td.aui_header
+                        div.aui_titleBar
+                          div.aui_title »消息
+                          a.aui_close »×
+                      td.aui_icon
+                        div.aui_iconBg
+                      td.aui_main
+                        div.aui_content
+                          div.aui_loading
+                            span »loading..
+                      td.aui_footer
+                        div.aui_buttons
+            td.aui_e
+            td.aui_sw
+            td.aui_s
+            td.aui_se
+  div.top-float.nav-ready
+    div.top-float-inner
+      div.mobile-nav-tools
+        button.mobile-nav-back
+        a.mobile-nav-home
+        button.mobile-nav-menu
+          span »分类
+      nav.top-float-nav
+        a »首页
+        a.active »穿越小说
+        a »重生小说
+        a »古代架空
+        a »现代言情
+        a »总裁豪门
+        a »仙侠幻想
+        a »同人衍生
+        a »无限流
+        a »无CP向
+        a »耽于纯美
+        a »GL百合
+        a »玄幻魔法
+        a »都市异能
+        a »历史军事
+        a »网游小说
+        a »惊悚悬疑
+        a »文学名著
+        span.nav-more-wrap
+          button.nav-more-btn »更多 ▾
+          div.nav-more-menu
+      div.top-mobile-tools
+        button.top-qd-btn
+          i.top-qd-dot
+        button.top-theme-btn
+      div.top-float-auth
+        a »登录
+        a »注册
+    div.mobile-nav-backdrop
+    div#mobileNavPanel.mobile-nav-panel
+      div.mnav-head
+        span »全部分类
+        a.mnav-home »首页 ›
+      div.mnav-body
+        div.mnav-grp.mnav-grp-fem
+          div.mnav-grp-hd »女生
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill.active »穿越小说
+            a.mnav-pill »重生小说
+            a.mnav-pill »古代架空
+            a.mnav-pill »现代言情
+            a.mnav-pill »总裁豪门
+            a.mnav-pill »仙侠幻想
+            a.mnav-pill »BG同人
+            a.mnav-pill »BG无限
+        div.mnav-grp.mnav-grp-bl
+          div.mnav-grp-hd »纯爱
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »耽于纯美
+            a.mnav-pill »GL百合
+            a.mnav-pill »BL同人
+            a.mnav-pill »BL无限
+        div.mnav-grp.mnav-grp-ncp
+          div.mnav-grp-hd »无CP
+            span.mnav-bar
+          div.mnav-grid-3
+            a.mnav-pill »女主无CP
+            a.mnav-pill »BL无CP
+            a.mnav-pill »男主无CP
+        div.mnav-grp.mnav-grp-mal
+          div.mnav-grp-hd »男生
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »玄幻魔法
+            a.mnav-pill »都市异能
+            a.mnav-pill »历史军事
+            a.mnav-pill »网游小说
+        div.mnav-grp.mnav-grp-oth
+          div.mnav-grp-hd »其它
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »惊悚悬疑
+            a.mnav-pill »文学名著
+      div.mnav-foot
+        a.mnav-login »会员登录
+        a.mnav-reg »免费注册
+  div.wrap
+    header.top
+      form.search
+        div.search-sel
+            option »类别不限
+            option »女生小说
+            option »男生小说
+            option »纯美小说
+        div.search-sel
+            option »书名作者
+            option »文案简介
+        div.search-suggest-wrap
+          input#searchKeyword
+          div#searchSuggest.search-suggest
+        button »搜索全站
+      div.search-history
+        span »今日热搜
+        a »NP
+        a »兽世
+        a »快穿
+        a »末世
+        a »星际
+        a »红楼
+        a »be
+        a »职业BE大师
+        a »cos
+        a »Hp
+    main.layout
+      div.cenMain
+        div.articleInfo
+          h1 »穿越小说电子书下载
+        div.body.filters.lp-s2
+          div.lp-s2-topbar
+            div.lp-s2-tabs
+              a.on »最新上传
+              a »按人气
+              a »按收藏
+              a »按推荐
+              a »只看新书
+            div.lp-s2-selects
+              select.lp-s2-sel
+                option »大小不限
+                option »500Kb以下
+                option »500Kb-1M
+                option »1M-2M
+                option »大于2M
+              select.lp-s2-sel
+                option »时间不限
+                option »一周内
+                option »一月内
+                option »半年内
+              select.yr-sel.lp-s2-sel
+                option »选择年份
+                option »2026年上传
+                option »2025年上传
+                option »2024年上传
+                option »2023年上传
+                option »2022年上传
+                option »2021年上传
+                option »2020年上传
+                option »2019年上传
+                option »2018年上传
+                option »2017年上传
+                option »2016年上传
+                option »2015年上传
+                option »2014年上传
+                option »2013年上传
+          div.row.lp-s2-row.lp-sdrow
+            a.on »时代不限
+            a »古装
+            a »近现代
+            a »未来幻想
+            a »魔幻异世
+          div.row.lp-s2-row.lp-tagrow
+            a.on »题材不限
+            a »无CP
+            a »无限流
+            a »年代文
+            a »穿书
+            a »系统
+            a »炮灰
+            a »快穿
+            a »重生
+            a »豪门
+            a »爽文
+            a »末世
+            a »种田
+            a »娱乐圈
+            a »白月光
+            a.lp-more »美食
+            a.lp-more »星际
+            a.lp-more »修仙
+            a.lp-more »真假千金
+            a.lp-more »甜文
+            a.lp-more »虐文
+            a.lp-more »军婚
+            a.lp-more »万人迷
+            a.lp-more »科举
+            a.lp-more »异能
+            a.lp-more »团宠
+            a.lp-more »直播
+            a.lp-more »古穿今
+            a.lp-more »替身
+            a.lp-more »宫斗
+            a.lp-more »1V1
+            a.lp-more »随身空间
+            a.lp-more »宅斗
+            a.lp-more »校园
+            a.lp-more »轻松搞笑
+            a.lp-more »基建
+            a.lp-more »权谋
+            a.lp-more »萌宝
+            a.lp-more »灵异
+            a.lp-more-btn »更多 ▾
+        div.catalog
+          div.listbg
+            a.img
+            span.m-status-pill.m-status-done »已完结
+            span.fav-btn »收藏
+            span.title
+              a »穿越原始，我的部落不可以完蛋！
+            span.new »上传
+              span.oldDate »1小时前
+            div.m-card-sub
+              div.m-sub-row1
+                span.m-sub-author
+                  small »作者：
+                  a »心跳
+                span.m-sub-size »561.65KB
+              div.m-sub-row2
+                span.m-sub-uploader
+                  small »用户：
+                  a »灯火阑珊
+                span.m-sub-time.is-new »上传
+                  span.oldDate »1小时前
+            div.m-card-intro »别名《穿越远古：开局部落只剩十个人》【空间+种田】罗夏穿越到远古，恰逢部落生死存
+            div.m-card-meta
+              span.mainGreen »561.65KB 已完结
+                small »书籍作者：
+                a »心跳
+                small »文件大小：
+                small »写作进度：
+                small »上传用户：
+                a »灯火阑珊
+          div.listbg
+            a.img
+            span.m-status-pill.m-status-done »已完结
+            span.fav-btn »收藏
+            span.title
+              a »一觉醒来当婆婆了
+            span.new »上传
+              span.oldDate »1小时前
+            div.m-card-sub
+              div.m-sub-row1
+                span.m-sub-author
+                  small »作者：
+                  a »九平
+                span.m-sub-size »652.58KB
+              div.m-sub-row2
+                span.m-sub-uploader
+                  small »用户：
+                  a »咖啡酸酸
+                span.m-sub-time.is-new »上传
+                  span.oldDate »1小时前
+            div.m-card-intro »卫姜穿书了！好消息：有钱有势；坏消息：是个炮灰。而且穿的不是什么妙龄少女，是位阴
+            div.m-card-meta
+              span.mainGreen »652.58KB 已完结
+                small »书籍作者：
+                a »九平
+                small »文件大小：
+                small »写作进度：
+                small »上传用户：
+                a »咖啡酸酸
+          div.listbg
+            a.img
+            span.m-status-pill.m-status-done »已完结
+            span.fav-btn »收藏
+            span.title
+              a »小京官之女养家日常
+            span.new »上传
+              span.oldDate »1小时前
+            div.m-card-sub
+              div.m-sub-row1
+                span.m-sub-author
+                  small »作者：
+                  a »冰河时代
+                span.m-sub-size »1.28MB
+              div.m-sub-row2
+                span.m-sub-uploader
+                  small »用户：
+                  a »咖啡酸酸
+                span.m-sub-time.is-new »上传
+                  span.oldDate »1小时前
+            div.m-card-intro »迷迷乎乎之间，苏若锦胎穿成了大胤朝汴京城内正八品国子监博士长女，眼瞅着她娘生了大
+            div.m-card-meta
+              span.mainGreen »1.28MB 已完结
+                small »书籍作者：
+                a »冰河时代
+                small »文件大小：
+                small »写作进度：
+                small »上传用户：
+                a »咖啡酸酸
+          div.listbg
+            a.img
+            span.m-status-pill.m-status-ing »连载中
+            span.fav-btn »收藏
+            span.title
+              a »月出皎兮
+            span.new »上传
+              span.oldDate »4小时前
+            div.m-card-sub
+              div.m-sub-row1
+                span.m-sub-author
+                  small »作者：
+                  a »卉苗菁彩
+                span.m-sub-size »604.78KB
+              div.m-sub-row2
+                span.m-sub-uploader
+                  small »用户：
+                  a »blessed‌
+                span.m-sub-time.is-new »上传
+                  span.oldDate »4小时前
+            div.m-card-intro »一句话简介：红枣穿越成果大赏  立意：思想改变世界  封了伯爵世子夫人的红枣人际
+            div.m-card-meta
+              span.mainGreen »604.78KB 连载中
+                small »书籍作者：
+                a »卉苗菁彩
+                small »文件大小：
+                small »写作进度：
+                small »上传用户：
+                a »blessed‌
+          div.listbg
+            a.img
+            span.m-status-pill.m-status-done »已完结
+            span.fav-btn »收藏
+            span.title
+              a »音极
+            span.new »上传
+              span.oldDate »8小时前
+            div.m-card-sub
+              div.m-sub-row1
+                span.m-sub-author
+                  small »作者：
+                  a »悠世
+                span.m-sub-size »32.36KB
+              div.m-sub-row2
+                span.m-sub-uploader
+                  small »用户：
+                  a »丨
+                span.m-sub-time.is-new »上传
+                  span.oldDate »8小时前
+            div.m-card-intro »一直追求的东西并非是真正想要的。看到最后就会知道答案。那个人似乎是个琴师的样子。
+            div.m-card-meta
+              span.mainGreen »32.36KB 已完结
+                small »书籍作者：
+                a »悠世
+                small »文件大小：
+                small »写作进度：
+                small »上传用户：
+                a »丨
+          div.listbg
+            a.img
+            span.m-status-pill.m-status-done »已完结
+            span.fav-btn »收藏
+            span.title
+              a »梦回大清
+            span.new »上传
+              span.oldDate »11小时前
+            div.m-card-sub
+              div.m-sub-row1
+                span.m-sub-author
+                  small »作者：
+                  a »金子
+                span.m-sub-size »664.03KB
+              div.m-sub-row2
+                span.m-sub-uploader
+                  small »用户：
+                  a »Yioi980
+                span.m-sub-time.is-new »上传
+                  span.oldDate »11小时前
+            div.m-card-intro »【现代职场白领小薇／茗薇x清朝十三阿哥胤祥】【古代言情＋穿越＋宫廷＋甜宠＋清朝＋
+            div.m-card-meta
+              span.mainGreen »664.03KB 已完结
+                small »书籍作者：
+                a »金子
+                small »文件大小：
+                small »写作进度：
+                small »上传用户：
+                a »Yioi980
+          div.listbg
+            a.img
+            span.m-status-pill.m-status-done »已完结
+            span.fav-btn »收藏
+            span.title
+              a »菟丝花女配（快穿）
+            span.new »上传
+              span.oldDate »13小时前
+            div.m-card-sub
+              div.m-sub-row1
+                span.m-sub-author
+                  small »作者：
+                  a »竹里人家
+                span.m-sub-size »2.86MB
+              div.m-sub-row2
+                span.m-sub-uploader
+                  small »用户：
+                  a »咖啡酸酸
+                span.m-sub-time.is-new »上传
+                  span.oldDate »13小时前
+            div.m-card-intro »有那么一类女人，天生就是菟丝花，只能攀附别人赖以生存  阮柔就是其中一个  阮柔
+            div.m-card-meta
+              span.mainGreen »2.86MB 已完结
+                small »书籍作者：
+                a »竹里人家
+                small »文件大小：
+                small »写作进度：
+                small »上传用户：
+                a »咖啡酸酸
+          div.listbg
+            a.img
+            span.m-status-pill.m-status-done »已完结
+            span.fav-btn »收藏
+            span.title
+              a »和高冷养兄穿进限制文
+            span.new »上传
+              span.oldDate »13小时前
+            div.m-card-sub
+              div.m-sub-row1
+                span.m-sub-author
+                  small »作者：
+                  a »飞天小弗朗
+                span.m-sub-size »355.08KB
+              div.m-sub-row2
+                span.m-sub-uploader
+                  small »用户：
+                  a »halashou
+                span.m-sub-time.is-new »上传
+                  span.oldDate »13小时前
+            div.m-card-intro »岑水溪从小就知道，卓誉看不上她。卓誉是她哥，衬衫永远扣到第一颗，学习永远拿第一，
+            div.m-card-meta
+              span.mainGreen »355.08KB 已完结
+                small »书籍作者：
+                a »飞天小弗朗
+                small »文件大小：
+                small »写作进度：
+                small »上传用户：
+                a »halashou
+          div.listbg
+            a.img
+            span.m-status-pill.m-status-ing »连载中
+            span.fav-btn »收藏
+            span.title
+              a »我是暴君亲自生的
+            span.new »上传
+              span.oldDate »14小时前
+            div.m-card-sub
+              div.m-sub-row1
+                span.m-sub-author
+                  small »作者：
+                  a »煎盐叠雪
+                span.m-sub-size »232.78KB
+              div.m-sub-row2
+                span.m-sub-uploader
+                  small »用户：
+                  a »衔枝
+                span.m-sub-time.is-new »上传
+                  span.oldDate »14小时前
+            div.m-card-intro »晋江VIP连载中  当前收藏数：10582  首次上传更新至：31章  一场洪水
+            div.m-card-meta
+              span.mainGreen »232.78KB 连载中
+                small »书籍作者：
+                a »煎盐叠雪
+                small »文件大小：
+                small »写作进度：
+                small »上传用户：
+                a »衔枝
+          div.listbg
+            a.img
+            span.m-status-pill.m-status-done »已完结
+            span.fav-btn »收藏
+            span.title
+              a »快穿小撩精：反派皆是裙下臣
+            span.new »上传
+              span.oldDate »14小时前
+            div.m-card-sub
+              div.m-sub-row1
+                span.m-sub-author
+                  small »作者：
+                  a »岁岁知意
+                span.m-sub-size »1.56MB
+              div.m-sub-row2
+                span.m-sub-uploader
+                  small »用户：
+                  a »微光星
+                span.m-sub-time.is-new »上传
+                  span.oldDate »14小时前
+            div.m-card-intro »【又美又飒小撩精X偏执病娇大反派】由于撩遍男神导致世界崩坏，万人迷九尾狐顾绯被强
+            div.m-card-meta
+              span.mainGreen »1.56MB 已完结
+                small »书籍作者：
+                a »岁岁知意
+                small »文件大小：
+                small »写作进度：
+                small »上传用户：
+                a »微光星
+        div.body
+          div.pager
+            span.pager-total »共 963 页
+            b »1
+            a »2
+            a »3
+            a »4
+            a »5
+            a »6
+            a »7
+            a »8
+            a »9
+            a »10
+            a »下一页
+            a »尾页
+            form.pager-jump »跳到 页
+              button »跳转
+        article.panel.rank
+          h3 »昨日热门穿越小说下载
+          div.body
+            ul.lines
+                span.no »1
+                a »在真假嫡女世界签到
+                span.date »沉舟钓雪
+                span.no »2
+                a »穿书七零成了作精女海王
+                span.date »俞颜
+                span.no »3
+                a »八零换亲：娇医美人被高冷大少宠上天
+                span.date »饭团小丸子
+                span.no »4
+                a »快穿一时爽，一直快穿一直爽/当女剑修开始快穿
+                span.date »一品红楼
+                span.no »5
+                a »快穿年代：炮灰女配远离剧情/快穿年代：炮灰女配摆烂不干了
+                span.date »喵小蕊
+                span.no »6
+                a »游泳的我成为了大佬
+                span.date »葡萄干颂
+                span.no »7
+                a »菟丝花女配（快穿）
+                span.date »竹里人家
+                span.no »8
+                a »清穿十福晋
+                span.date »空巢独居客
+                span.no »9
+                a »在邪祟世界抽到赶尸天赋后
+                span.date »三字之结
+                span.no »10
+                a »小说正文完结后
+                span.date »山有青木
+        article.panel
+          h3 »热门作者
+          div.body.tags
+            a »藤萝为枝
+            a »水千丞
+            a »臣年
+            a »笑佳人
+            a »曲小蛐
+            a »女王不在家
+            a »半截白菜
+            a »木苏里
+            a »春风榴火
+            a »风流书呆
+            a »雾矢翊
+            a »淮上
+            a »巫哲
+        article.panel
+          h3 »相关分类
+          div.body
+            ul.lines
+                a »最新上传的电子书
+                a »好看的小说下载推荐
+                a »女生小说下载排行
+                a »纯美小说下载排行
+                a »男生小说下载排行
+    footer.foot »· · · · · Copyright © 久久小说下载网 All Rights
+      a »网站简介
+      a »网站帮助
+      a »版权声明
+      a »网站地图
+      a »友情链接
+      a »留言建议
+  div.float-tools
+    button.theme-toggle-btn »夜间
+    button#toolTop
+      span.ft-txt »回顶部

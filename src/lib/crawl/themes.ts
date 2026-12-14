@@ -123,7 +123,7 @@ export const THEMES: ThemeDef[] = [
     //   --radius:14px --shadow:0 10px 30px rgba(17,24,39,0.08)
     id: 'ijj',
     name: '久久书库',
-    desc: '久久小说下载网 1:1 复刻·暖米底·墨绿主色+琥珀强调·最新上传/分类热门/热榜/书单',
+    desc: '久久小说下载网 1:1 复刻·独立外壳+源站真实CSS·酒红顶栏/最新上传/版主推荐/分类热门/热榜/专题书单',
     layout: 'ijj',
     dark: false,
     read: {

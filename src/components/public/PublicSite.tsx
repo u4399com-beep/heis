@@ -18,6 +18,7 @@ import { parseView, PublicProvider, viewToUrl, isSiteImplicit, type PublicCtxVal
 import { useSiteSEO, withAlpha } from './seo'
 import { Sk } from './bits'
 import { JiuxiaoLayout } from '@/components/jiuxiao/JiuxiaoLayout'
+import { IjjLayout } from '@/components/ijj/IjjLayout'
 import type { SiteInfo } from './types'
 
 export type { ViewParams, PublicView } from './ctx'
@@ -212,7 +213,7 @@ export default function PublicSite({
   return (
     <PublicProvider value={ctxValue}>
       <div className="relative">
-        <JiuxiaoLayout view={view} />
+        {theme.layout === 'ijj' ? <IjjLayout view={view} /> : <JiuxiaoLayout view={view} />}
 
         {embedMode && (
           <button

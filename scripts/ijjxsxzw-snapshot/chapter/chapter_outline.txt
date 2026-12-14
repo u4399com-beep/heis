@@ -1,0 +1,183 @@
+body#body.read-v3
+  div.top-float
+    div.top-float-inner
+      div.mobile-nav-tools
+        button.mobile-nav-back
+        a.mobile-nav-home
+        button.mobile-nav-menu
+          span »分类
+      nav.top-float-nav
+        a »首页
+        a »穿越小说
+        a »重生小说
+        a »历史架空
+        a »现代言情
+        a »总裁豪门
+        a »修真仙侠
+        a »无限流派
+        a »同人衍生
+        a »无CP
+        a »耽于纯美
+        a »GL百合
+        a »玄幻魔法
+        a »都市异能
+        a »历史军事
+        a »网游小说
+        a »惊悚悬疑
+        a »文学名著
+        span.nav-more-wrap
+          button.nav-more-btn »更多 ▾
+          div.nav-more-menu
+      button.top-theme-btn
+      div.top-float-auth
+    div.mobile-nav-backdrop
+    div#mobileNavPanel.mobile-nav-panel
+      div.mnav-head
+        span »全部分类
+        a.mnav-home »首页 ›
+      div.mnav-body
+        div.mnav-grp.mnav-grp-fem
+          div.mnav-grp-hd »女生
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »穿越小说
+            a.mnav-pill »重生小说
+            a.mnav-pill »古代架空
+            a.mnav-pill »现代言情
+            a.mnav-pill »总裁豪门
+            a.mnav-pill »仙侠幻想
+            a.mnav-pill »BG同人
+            a.mnav-pill »BG无限
+        div.mnav-grp.mnav-grp-bl
+          div.mnav-grp-hd »纯爱
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »耽于纯美
+            a.mnav-pill »GL百合
+            a.mnav-pill »BL同人
+            a.mnav-pill »BL无限
+        div.mnav-grp.mnav-grp-ncp
+          div.mnav-grp-hd »无CP
+            span.mnav-bar
+          div.mnav-grid-3
+            a.mnav-pill »女主无CP
+            a.mnav-pill »BL无CP
+            a.mnav-pill »男主无CP
+        div.mnav-grp.mnav-grp-mal
+          div.mnav-grp-hd »男生
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »玄幻魔法
+            a.mnav-pill »都市异能
+            a.mnav-pill »历史军事
+            a.mnav-pill »网游小说
+        div.mnav-grp.mnav-grp-oth
+          div.mnav-grp-hd »其它
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »惊悚悬疑
+            a.mnav-pill »文学名著
+      div.mnav-foot
+        a.mnav-login-link »会员登录
+        a.mnav-reg-link »免费注册
+  div.view_top
+    div.sk_gb
+      div.sk_wz.read-top-row
+        span.read-ctl-group.read-grp-bg
+          b »背景
+          span#skbglist
+            a.c.c1
+            a.c.c2
+            a.c.c3
+            a.c.c6
+            a.c.c4
+            a.c.c5.is-active
+        button.read-more-btn
+          span »更多
+          span.read-more-ico »▾
+      div.read-extra-panel
+        span.read-ctl-group.read-grp-size
+          b »字号
+          span#fonts.fs-slider
+            span.fs-a.fs-a-sm »A
+            span.fs-track
+              input#fs-range
+            span.fs-a.fs-a-lg »A
+            output#fs-val »23
+        div#yanse
+          span.read-ctl-group.read-grp-family
+            b »字体
+            select#ffamily
+              option »默认
+              option »宋体
+              option »雅黑
+              option »楷体
+              option »黑体
+          span.read-ctl-group.read-grp-color
+            b »字体颜色
+            input#x_menu
+          ul#ys_menu
+            li#hei
+              a »黑色
+            li#red
+              a »红色
+            li#lv
+              a »绿色
+            li#blue
+              a »蓝色
+            li#zong
+              a »棕色
+          span.read-ctl-group.read-grp-scroll
+            b »双击滚屏
+            span.sp-ctl
+              button.sp-btn
+                span.sp-ico »⇕
+                b.sp-val »5
+              span.sp-pop
+                span.sp-lab »快
+                span.sp-rail
+                  input#scrolltime
+                span.sp-lab »慢
+          span.read-scroll-tip »(再次双击停止滚屏)
+  div.view_t
+    h1 »穿越原始，我的部落不可以完蛋！  《穿越原始，我的部落不可以完蛋！》
+    div.view_intro »心跳 · 穿越小说 · 561.65KB · 2026-12-14 12:26:
+  div.view_content
+    div#view_content_txt
+      p »《穿越原始，我的部落不可以完蛋！》
+      p »别名《穿越远古：开局部落只剩十个人》
+      p »作者：心跳
+      p »简介：
+      p »【空间+种田】
+      p »罗夏穿越到远古，恰逢部落生死存亡之际，因瘟病几乎族灭的松部落只剩几个老弱病残，在
+      p »罗夏穿越到族中最弱少女身上，为了生存她挺身而出，被族人当做神灵之女，开启了部落的
+      p »松族人：罗夏，我们的神——
+      p »罗夏：我不是神，但我不敢说……
+      p »================
+  div.view_page
+    div.vp-pc »首页  1/259  →
+      a »章节目录
+      a »下一页
+      a »尾页
+    div.vp-mob
+      a »上一页
+      a »章节目录
+      a »下一页
+    div.r-prog
+      input#rPage
+      span#rPageTxt »第 1 / 259 页
+    div.view_tips »如您觉着本文好看，可以通过 上一页、下一页继续在线阅读。 也可下载 到您的看书设
+      b »小提示：
+      span.vt-pc »键盘上的方向键←或→快捷地打开
+      span.vt-mob »手指左右划动屏幕快捷地打开
+      a »穿越原始，我的部落不可以完蛋！
+      a »反馈问题
+  div.footer
+    div.foot_nav »- - - -
+      a »关于我们
+      a »网站帮助
+      a »版权声明
+      a »友情连接
+      a »网站地图
+    div.copyright »久久小说网所收录的《穿越原始，我的部落不可以完蛋！》TXT下载和在线阅读都属本站
+  a#btn.btn »返回顶部

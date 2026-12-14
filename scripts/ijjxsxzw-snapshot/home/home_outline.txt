@@ -1,0 +1,2503 @@
+  div.aui_state_focus
+    div.aui_outer
+      table.aui_border
+            td.aui_nw
+            td.aui_n
+            td.aui_ne
+            td.aui_w
+            td.aui_c
+              div.aui_inner
+                table.aui_dialog
+                      td.aui_header
+                        div.aui_titleBar
+                          div.aui_title »消息
+                          a.aui_close »×
+                      td.aui_icon
+                        div.aui_iconBg
+                      td.aui_main
+                        div.aui_content
+                          div.aui_loading
+                            span »loading..
+                      td.aui_footer
+                        div.aui_buttons
+            td.aui_e
+            td.aui_sw
+            td.aui_s
+            td.aui_se
+  div.top-float.nav-ready
+    div.top-float-inner
+      div.mobile-nav-tools
+        button.mobile-nav-back
+        a.mobile-nav-home
+        button.mobile-nav-menu
+          span »分类
+      nav.top-float-nav
+        a.active »首页
+        a »穿越小说
+        a »重生小说
+        a »古代架空
+        a »现代言情
+        a »总裁豪门
+        a »仙侠幻想
+        a »同人衍生
+        a »无限流
+        a »无CP向
+        a »耽于纯美
+        a »GL百合
+        a »玄幻魔法
+        a »都市异能
+        a »历史军事
+        a »网游小说
+        a »惊悚悬疑
+        a »文学名著
+        span.nav-more-wrap
+          button.nav-more-btn »更多 ▾
+          div.nav-more-menu
+      div.top-mobile-tools
+        button.top-qd-btn
+          i.top-qd-dot
+        button.top-theme-btn
+      div.top-float-auth
+        a »登录
+        a »注册
+    div.mobile-nav-backdrop
+    div#mobileNavPanel.mobile-nav-panel
+      div.mnav-head
+        span »全部分类
+        a.mnav-home »首页 ›
+      div.mnav-body
+        div.mnav-grp.mnav-grp-fem
+          div.mnav-grp-hd »女生
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »穿越小说
+            a.mnav-pill »重生小说
+            a.mnav-pill »古代架空
+            a.mnav-pill »现代言情
+            a.mnav-pill »总裁豪门
+            a.mnav-pill »仙侠幻想
+            a.mnav-pill »BG同人
+            a.mnav-pill »BG无限
+        div.mnav-grp.mnav-grp-bl
+          div.mnav-grp-hd »纯爱
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »耽于纯美
+            a.mnav-pill »GL百合
+            a.mnav-pill »BL同人
+            a.mnav-pill »BL无限
+        div.mnav-grp.mnav-grp-ncp
+          div.mnav-grp-hd »无CP
+            span.mnav-bar
+          div.mnav-grid-3
+            a.mnav-pill »女主无CP
+            a.mnav-pill »BL无CP
+            a.mnav-pill »男主无CP
+        div.mnav-grp.mnav-grp-mal
+          div.mnav-grp-hd »男生
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »玄幻魔法
+            a.mnav-pill »都市异能
+            a.mnav-pill »历史军事
+            a.mnav-pill »网游小说
+        div.mnav-grp.mnav-grp-oth
+          div.mnav-grp-hd »其它
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »惊悚悬疑
+            a.mnav-pill »文学名著
+      div.mnav-foot
+        a.mnav-login »会员登录
+        a.mnav-reg »免费注册
+  div.wrap
+    header.top
+      form.search
+        div.search-sel
+            option »类别不限
+            option »女生小说
+            option »男生小说
+            option »纯美小说
+        div.search-sel
+            option »书名作者
+            option »文案简介
+        div.search-suggest-wrap
+          input#searchKeyword
+          div#searchSuggest.search-suggest
+        button »搜索全站
+      div.search-history
+        span »今日热搜
+        a »NP
+        a »兽世
+        a »快穿
+        a »末世
+        a »星际
+        a »红楼
+        a »be
+        a »职业BE大师
+        a »cos
+        a »Hp
+    main.layout
+        article#hcPanel.panel.hc-panel
+          div.body
+            div.hc-hd »你最近读过的书，点一下接着前处读
+            div#hcList.hc-list
+            div#hcLike.hc-like
+              h4#hcLikeT
+              div#hcLikeGrid.hc-like-grid
+        article.panel.latest-upload.latest-upload-expand
+          h3.latest
+            span.lu-title-l »最新上传
+              span.lu-today-badge »今日 +254
+          div.lu-bar
+            div.lu-tabs
+              button.lu-tab.on »全部
+              button.lu-tab »只看新书
+              span.lu-vsep
+              button.lu-tab »女生
+              button.lu-tab »男生
+              button.lu-tab »纯美
+              button.lu-tab »百合
+              button.lu-tab »无CP
+              button.lu-tab »其它
+          div.body.gird2
+            ul.lines.lines-books.lines-books-2col
+                span.line-main
+                  span.cat.lu-c-violet »纯美无限
+                  a »在逃生游戏写小说
+                  span.author »七度糖心
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-rose »男无同人
+                  a »五条缘一，我哥是六眼
+                  span.author »落日猿
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »揽雪山
+                  span.author »吾九殿
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »太上皇嫁到
+                  span.author »岁月大刀流
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-violet »异世纯美
+                  a »灰烬巫师[西幻]
+                  span.author »红脸大王
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-blue »未来纯美
+                  a »我的核心代码由你的心跳编写
+                  span.author »张无声
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »抛弃的小狗分化成顶E
+                  span.author »闲闲荔
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »和饲养的黑蛇恋爱后
+                  span.author »风朗月
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-violet »玄幻小说
+                  a »穿越迟到一万年，我被迫成为大能
+                  span.author »不落鱼
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »被坏狗盯上了
+                  span.author »蔚见见
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »说谎成瘾
+                  span.author »云歌汀河
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »说好的离婚呢？
+                  span.author »不吃姜的胖子
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »诡计多端攻带崽上位
+                  span.author »作家：三拾叁
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »谁不分手谁是狗
+                  span.author »璃言
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »身陷忍界修罗场应当如何抉择
+                  span.author »商白羽
+                span.date
+                  span.new.lu-today »今日
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »突然变成男孩子了怎么办
+                  span.author »幽不好瞎幽
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-blue »未来纯美
+                  a »小疯子/苗疆小漂亮不可以任性吗？（末世）
+                  span.author »西瓜蘸辣椒盐
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »一季度恋人
+                  span.author »山自在
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »异世纯美
+                  a »杭十七不是哈士奇
+                  span.author »纸折月
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »古装言情
+                  a »缠骨
+                  span.author »深思熟绿了芭蕉
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »小画家今天也哄你吃药
+                  span.author »寒川歌
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »玄幻小说
+                  a »明日余生
+                  span.author »文溥
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »带着夫郎靠收租暴富了[种田]
+                  span.author »南珍
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »守望同行
+                  span.author »周而复始
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-blue »未来纯美
+                  a »诡异世界公务员升职手册
+                  span.author »十九三拾
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »外星人恋爱手札
+                  span.author »冰魄娃娃
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »古装言情
+                  a »国公夫人作死日常
+                  span.author »半疏
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »被楼下帅哥冷脸敲门后
+                  span.author »醇白
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »何误狐
+                  span.author »平生好剑
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »黑化龙傲天怒吃一吨软饭
+                  span.author »眠毋成眠
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »满口谎言的雪昭
+                  span.author »升兮兮
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »异世纯美
+                  a »非正常救世主
+                  span.author »九州月下
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »沙雕男友是外星alpha
+                  span.author »漫无踪影
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »alpha柔弱点怎么了
+                  span.author »winter酱的脑汁
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »帝攻臣受－绝色男后
+                  span.author »素颜问花
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »男主同人
+                  a »港综情报王
+                  span.author »爱西红柿
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-teal »女主无CP
+                  a »她贵为死神的宠儿
+                  span.author »猫千殿
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-blue »未来纯美
+                  a »原著白月光觉醒后
+                  span.author »月猫族
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »纯美同人
+                  a »菊内留香
+                  span.author »桃宝卷
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »幻想言情
+                  a »被抢机缘后，女配送遍三界成团宠/万倍返利，仙君们非让我摸他腹肌
+                  span.author »甜栗籽
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »南影北照
+                  span.author »境白
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »[综英美]想当富婆有什么错
+                  span.author »波比塔
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »没有金手指怎么拯救宇智波
+                  span.author »椰椰兔
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »咕哒，菜菜，捞捞
+                  span.author »未见露重
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »暗恋情结
+                  span.author »晴空岚
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »忍者战国生存rpg
+                  span.author »梨花疏影
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »纯美无限
+                  a »当眼镜王蛇进入轮回游戏[无限］
+                  span.author »雾凇海盐
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »纯美无限
+                  a »地狱逼我谈恋爱（无限）
+                  span.author »炭烧秋秋
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »纯美无限
+                  a »不要睁眼[无限]
+                  span.author »三千大梦叙平生
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »纯美无限
+                  a »被神明宠爱的下场[无限流]
+                  span.author »木阿吉
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-teal »女主无CP
+                  a »速来，江湖救急！！/互演的穿越者们有系统
+                  span.author »阳白土豆
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-teal »女主无CP
+                  a »女配不语，只一味抢夺机缘/女配修仙，但是无限读档/读档修仙
+                  span.author »月对空
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »死着死着，然后江湖第一了/综武侠：江湖不死
+                  span.author »长河韬映
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »纯美无CP
+                  a »那个死了十年的兄弟，他回来了
+                  span.author »墨鱼豆玎
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »纲吉的镜中生活
+                  span.author »双水木
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-teal »女主无CP
+                  a »论直男如何在颠文中夹缝求生/万人迷直男闪击虐文
+                  span.author »辣条泡饭
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »幻想言情
+                  a »情报员不负责恋爱参谋！
+                  span.author »双水木
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-teal »男无无限
+                  a »反套路扮演游戏
+                  span.author »落雁城
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-teal »男无无限
+                  a »反套路逃生游戏
+                  span.author »落雁城
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »影帝易容和我谈恋爱
+                  span.author »浮喵喵喵
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »快穿：坏女人她为所欲为
+                  span.author »王木木吖
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-blue »未来纯美
+                  a »死对头有点疯了（快穿）
+                  span.author »惊兔
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »捡个穷书生当赘婿，我俩轰动大靖
+                  span.author »柸中雪一两
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »败家徒弟他总在精分
+                  span.author »勤劳的南北北
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-teal »男无无限
+                  a »反套路无限游戏
+                  span.author »落雁城
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-teal »男无无限
+                  a »反套路沙雕游戏
+                  span.author »落雁城
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »绵月光
+                  span.author »漂亮的玫瑰
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »侵城/意外救出的实验体成了我老婆
+                  span.author »皮卡由
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »折花
+                  span.author »我要成材
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-teal »女主无CP
+                  a »兄妹俩不语，一味拿大哥颜面扫地/塑料兄妹上啃老下啃小
+                  span.author »塑料闺闺
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-teal »女主无CP
+                  a »被逼让位，她献出玉玺后群臣大哭/穿成太后只想咸鱼
+                  span.author »妃玺
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »穿越言情
+                  a »穿越原始，我的部落不可以完蛋！
+                  span.author »心跳
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »赫奇帕奇女王爆杀魁地奇论坛
+                  span.author »招租
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »恋爱序言
+                  span.author »陈隐
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »HP：斯卡曼德小姐的秘密食谱/HP：斯卡曼德小姐今天做饭了吗？
+                  span.author »年年拾金鲤
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »和死对头一起穿到了ABO
+                  span.author »掐指一算
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »圣使她来自东方
+                  span.author »墨喜丸子
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »污染物小虫母
+                  span.author »席山言
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »古风百合
+                  a »穿书成长公主的驸马赘A
+                  span.author »福佑幸川
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »这不是乙女游戏吗
+                  span.author »笑风流
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »大案缉凶[九零刑侦]
+                  span.author »春池星
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »穿越言情
+                  a »一觉醒来当婆婆了
+                  span.author »九平
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »同人言情
+                  a »盗墓：别不拿NPC当回事
+                  span.author »泗九七七
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »同学犯病吗
+                  span.author »爻禾
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »古装言情
+                  a »桃花源
+                  span.author »世韵千黎
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »古装言情
+                  a »太子妃是白月光
+                  span.author »时一弄
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代百合
+                  a »夜色亦阑珊/DimmingMoon
+                  span.author »四百八十寺
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »古装言情
+                  a »死对头每天都在勾引我
+                  span.author »逢圆
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »古装言情
+                  a »姜夫人宠妃日常
+                  span.author »桃纤纤
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »古装言情
+                  a »奸臣上位记
+                  span.author »风早爽衣
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »海上求生：她能听见万物心声/木筏求生，我在海上当霸主
+                  span.author »木有兔
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »古装言情
+                  a »当后宫文女配有了师父
+                  span.author »归绯
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-amber »文学名著
+                  a »眼见非实
+                  span.author »[美]唐纳德·霍夫曼
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »成为漫画F4的宿敌之后
+                  span.author »橘蛮
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »穿到霸总年少时
+                  span.author »云木鱼
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »幻想言情
+                  a »把师尊错当道侣后[女尊]
+                  span.author »鲸屿Freya
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »穿越言情
+                  a »小京官之女养家日常
+                  span.author »冰河时代
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代言情
+                  a »我与神明画押，你们都变王八
+                  span.author »正余弦生活在太阳
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-rose »总裁豪门
+                  a »名利场人
+                  span.author »朝小诚
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »囚心枷锁
+                  span.author »小吟川er
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »权臣今天也在努力还债
+                  span.author »争风者
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »十年之影帝订婚后，前男友他疯了
+                  span.author »步飞鸟
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »识叶
+                  span.author »喜羽絮
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »水仙：和影子谈了吗？
+                  span.author »泪续言
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-coral »现代纯美
+                  a »听晏入怀
+                  span.author »是颜芯不是莲心
+                span.date
+                  span.new.lu-today »今日
+              li.latest-upload-hidden
+                span.line-main
+                  span.cat.lu-c-violet »古风纯美
+                  a »修仙废柴持枪上岗
+                  span.author »不在场证明
+                span.date
+                  span.new.lu-today »今日
+            div.latest-upload-more-wrap
+              button.latest-upload-more »展开更多（余 90 本）
+              button.lu-collapse »收起
+        article.panel.hw-panel
+          h3 »版主推荐
+            span.hw-tabs
+              button.hw-tab.on »女生
+              button.hw-tab »男生
+              button.hw-tab »纯美
+              button.hw-tab »百合
+              button.hw-tab »无CP
+              button.hw-tab »悬疑
+          div.body
+            div.hw-grid
+              a.hw-card
+                div.hw-cv
+                b »十二月花事
+                span.hw-au »明开夜合 · 现言 · 388.72KB
+                div.hw-tags
+                  span »都市
+                  span »破镜重圆
+                  span »天之骄子
+                p »【仇富型暗恋×藤壶型追妻｜校园到都市｜久别重逢｜破镜重圆】/雨天。盛灵姿邀前男友
+              a.hw-card
+                div.hw-cv
+                b »爸妈闹离婚？首长舅舅带团来撑腰
+                span.hw-au »咸蛋橘猫 · 重生 · 318.2KB
+                div.hw-tags
+                  span »年代
+                  span »现代言情
+                  span »重生
+                p »【年代+团宠+致富+虐渣】上辈子，苏曼是军区大院里的笑话。父亲苏建军为了接回怀了
+              a.hw-card
+                div.hw-cv
+                b »红楼当家主母
+                span.hw-au »潭子 · 同人 · 1.3MB
+                div.hw-tags
+                  span »女强
+                  span »爽文
+                  span »穿越
+                p »穿越成红楼尤氏，开崩开局，这东府当家人，她当仁不让！原文地址：https://w
+              a.hw-card
+                div.hw-cv
+                b »全京城都知道，那对父女脑子有坑/父王，开门！本郡主闯祸回来啦
+                span.hw-au »小酒谜 · 无CP · 1.66MB
+                div.hw-tags
+                p »[轻松诙谐 + 无 CP + 日常 + 团宠 + 爽文 + 沙雕 + 女强 + 
+              a.hw-card
+                div.hw-cv
+                b »侯府打工人
+                span.hw-au »再枯荣 · 古装 · 843.43KB
+                div.hw-tags
+                  span »宫廷侯爵
+                  span »情有独钟
+                  span »欢喜冤家
+                p »家败前的柳千秋：打工是不可能打工的，一辈子都不可能打工！家败后的柳千秋：表姐，在
+              a.hw-card
+                div.hw-cv
+                b »穿七零嫁军官，被大院家属宠上天！
+                span.hw-au »情丝入你心 · 穿越 · 644.24KB
+                div.hw-tags
+                p »军医隋媛媛淹死后穿越七零年，成了备受虐待的农村小孤女。刚醒来就被后妈逼着嫁给家暴
+        article.panel.latest-upload.hh-period-panel.hh-v3b
+          div.hh-head
+            div.hh-head-l
+              h3 »分类热门
+              span.hh-cat-tabs
+                button.on »女生
+                button »男生
+                button »纯美
+                button »百合
+                button »无CP
+                button »悬疑
+            div.hh-head-r
+              span.hh-period-tabs
+                button.on »今日
+                button »昨日
+                button »本周
+                button »本月
+              small.hm-sub.hh-period-note »更新于 12-14 18:50
+          div.hh-period-message
+          div.body.hh-period-body
+            div.hh-board
+              div.hh-podium
+                a.hh-pcard.hh-r1
+                  span.hh-pbadge.hh-rk-1 »TOP 1
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »抛夫弃子的女知青
+                    span.hh-pau »铃溪 · 现言 · 690.26KB
+                    span.hh-ptags
+                      span »种田文
+                      span »婚恋
+                    span.hh-phook »穿越亲妈、带炮灰儿女逆风翻盘
+                a.hh-pcard.hh-r2
+                  span.hh-pbadge.hh-rk-2 »TOP 2
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »菟丝花女配（快穿）
+                    span.hh-pau »竹里人家 · 穿越 · 2.86MB
+                    span.hh-ptags
+                      span »穿越时空
+                      span »系统
+                    span.hh-phook »菟丝花的女配生活
+                a.hh-pcard.hh-r3
+                  span.hh-pbadge.hh-rk-3 »TOP 3
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »大案缉凶[九零刑侦]
+                    span.hh-pau »春池星 · 现言 · 1016.29KB
+                    span.hh-ptags
+                      span »现言
+                    span.hh-phook »滨港市市局空降了一名顾问沈思灵，平时跟老刑警打杂盯梢，大家不认为她能办成多大
+              ul.hh-rest-grid
+                  span.hh-rk »4
+                  span.cat.lu-c-coral »古装
+                  a »商户嫡女
+                  span.author »春未绿
+                  span.hh-rk »5
+                  span.cat.lu-c-coral »穿越
+                  a »小京官之女养家日常
+                  span.author »冰河时代
+                  span.hh-rk »6
+                  span.cat.lu-c-coral »穿越
+                  a »一觉醒来当婆婆了
+                  span.author »九平
+                  span.hh-rk »7
+                  span.cat.lu-c-violet »仙侠
+                  a »修真界第一苟王
+                  span.author »苟雪丁宁
+                  span.hh-rk »8
+                  span.cat.lu-c-coral »古装
+                  a »将军的继室
+                  span.author »袖侧
+                  span.hh-rk »9
+                  span.cat.lu-c-rose »现言
+                  a »社畜女主，但炸公司
+                  span.author »星空柚子茶
+                  span.hh-rk »10
+                  span.cat.lu-c-rose »现言
+                  a »穿成财阀太子爷的作精前女友
+                  span.author »雀鸣灯
+                  span.hh-rk »11
+                  span.cat.lu-c-coral »穿越
+                  a »和高冷养兄穿进限制文
+                  span.author »飞天小弗朗
+                  span.hh-rk »12
+                  span.cat.lu-c-coral »古装
+                  a »姜夫人宠妃日常
+                  span.author »桃纤纤
+                  span.hh-rk »13
+                  span.cat.lu-c-blue »重生
+                  a »随母改嫁旺新家，重生嫡女嘎嘎乱杀
+                  span.author »三十嘉
+                  span.hh-rk »14
+                  span.cat.lu-c-violet »仙侠
+                  a »星际第一人偶师
+                  span.author »白昼飞行
+                  span.hh-rk »15
+                  span.cat.lu-c-rose »现言
+                  a »海上求生：她能听见万物心声/木筏求生，我在海上当霸主
+                  span.author »木有兔
+                  span.hh-rk »16
+                  span.cat.lu-c-coral »古装
+                  a »国公府满门炮灰，老夫人开挂自救/满门炮灰？镇国老夫人改全府命格
+                  span.author »妃玺
+                  span.hh-rk »17
+                  span.cat.lu-c-rose »现言
+                  a »这不是乙女游戏吗
+                  span.author »笑风流
+                  span.hh-rk »18
+                  span.cat.lu-c-rose »现言
+                  a »快穿：坏女人她为所欲为
+                  span.author »王木木吖
+                  span.hh-rk »19
+                  span.cat.lu-c-teal »无CP
+                  a »公主黄袍上身！满朝文武九州全跪/踹翻龙椅后，满朝文武跪求她登基
+                  span.author »妃玺
+                  span.hh-rk »20
+                  span.cat.lu-c-violet »仙侠
+                  a »步步升仙
+                  span.author »微云疏影
+                  span.hh-rk »21
+                  span.cat.lu-c-coral »古装
+                  a »京都御赐小厨娘
+                  span.author »南千月
+                  span.hh-rk »22
+                  span.cat.lu-c-teal »无CP
+                  a »兄妹俩不语，一味拿大哥颜面扫地/塑料兄妹上啃老下啃小
+                  span.author »塑料闺闺
+                  span.hh-rk »23
+                  span.cat.lu-c-coral »穿越
+                  a »在邪祟世界抽到赶尸天赋后
+                  span.author »三字之结
+                  span.hh-rk »24
+                  span.cat.lu-c-rose »同人
+                  a »综影视男神都爱我
+                  span.author »不好笑的西瓜
+                  span.hh-rk »25
+                  span.cat.lu-c-coral »穿越
+                  a »穿越原始，我的部落不可以完蛋！
+                  span.author »心跳
+                  span.hh-rk »26
+                  span.cat.lu-c-rose »现言
+                  a »夏夜摇晃
+                  span.author »楚酌月
+                  span.hh-rk »27
+                  span.cat.lu-c-rose »现言
+                  a »污染物小虫母
+                  span.author »席山言
+                  span.hh-rk »28
+                  span.cat.lu-c-teal »无限
+                  a »摄影师又把boss干掉了[无限]
+                  span.author »意知
+                  span.hh-rk »29
+                  span.cat.lu-c-coral »穿越
+                  a »快穿一时爽，一直快穿一直爽/当女剑修开始快穿
+                  span.author »一品红楼
+                  span.hh-rk »30
+                  span.cat.lu-c-coral »穿越
+                  a »快穿小撩精：反派皆是裙下臣
+                  span.author »岁岁知意
+                  span.hh-rk »31
+                  span.cat.lu-c-coral »穿越
+                  a »月出皎兮
+                  span.author »卉苗菁彩
+                  span.hh-rk »32
+                  span.cat.lu-c-rose »现言
+                  a »圣使她来自东方
+                  span.author »墨喜丸子
+                  span.hh-rk »33
+                  span.cat.lu-c-teal »无CP
+                  a »女帝
+                  span.author »微云疏影
+                  span.hh-rk »34
+                  span.cat.lu-c-coral »穿越
+                  a »穿书七零成了作精女海王
+                  span.author »俞颜
+                  span.hh-rk »35
+                  span.cat.lu-c-coral »古装
+                  a »奸臣上位记
+                  span.author »风早爽衣
+                  span.hh-rk »36
+                  span.cat.lu-c-teal »无CP
+                  a »女配不语，只一味抢夺机缘/女配修仙，但是无限读档/读档修仙
+                  span.author »月对空
+                  span.hh-rk »37
+                  span.cat.lu-c-violet »仙侠
+                  a »把师尊错当道侣后[女尊]
+                  span.author »鲸屿Freya
+                  span.hh-rk »38
+                  span.cat.lu-c-coral »古装
+                  a »死对头每天都在勾引我
+                  span.author »逢圆
+                  span.hh-rk »39
+                  span.cat.lu-c-coral »古装
+                  a »太子妃是白月光
+                  span.author »时一弄
+                  span.hh-rk »40
+                  span.cat.lu-c-rose »现言
+                  a »成为漫画F4的宿敌之后
+                  span.author »橘蛮
+                  span.hh-rk »41
+                  span.cat.lu-c-violet »仙侠
+                  a »绑定哪咤，我成华夏神明团宠
+                  span.author »乏乏四十一
+                  span.hh-rk »42
+                  span.cat.lu-c-rose »现言
+                  a »相亲上错桌，我和权贵大佬闪婚了
+                  span.author »兔子大大
+                  span.hh-rk »43
+                  span.cat.lu-c-blue »重生
+                  a »嫁给绿茶夫君后他黑化了
+                  span.author »杰尼杰尼龟
+                  span.hh-rk »44
+                  span.cat.lu-c-coral »古装
+                  a »当后宫文女配有了师父
+                  span.author »归绯
+                  span.hh-rk »45
+                  span.cat.lu-c-teal »无CP
+                  a »我的空间很很奇葩
+                  span.author »闲来的鱼
+                  span.hh-rk »46
+                  span.cat.lu-c-coral »穿越
+                  a »在真假嫡女世界签到
+                  span.author »沉舟钓雪
+                  span.hh-rk »47
+                  span.cat.lu-c-coral »穿越
+                  a »快穿年代：炮灰女配远离剧情/快穿年代：炮灰女配摆烂不干了
+                  span.author »喵小蕊
+                  span.hh-rk »48
+                  span.cat.lu-c-coral »穿越
+                  a »我是暴君亲自生的
+                  span.author »煎盐叠雪
+                  span.hh-rk »49
+                  span.cat.lu-c-coral »穿越
+                  a »小说正文完结后
+                  span.author »山有青木
+                  span.hh-rk »50
+                  span.cat.lu-c-coral »穿越
+                  a »妄明月
+                  span.author »国产川川
+                li.hh-rest-more
+                  a.hh-more-inline »查看完整女生热榜 ›
+            div.hh-board
+              div.hh-podium
+                a.hh-pcard.hh-r1
+                  span.hh-pbadge.hh-rk-1 »TOP 1
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »被藤蔓触枝daddy缠上了
+                    span.hh-pau »双面煎大鳕鱼 · 未来 · 866.83KB
+                    span.hh-ptags
+                      span »都市
+                      span »豪门世家
+                    span.hh-phook »我勒个树大根深！！
+                a.hh-pcard.hh-r2
+                  span.hh-pbadge.hh-rk-2 »TOP 2
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »娶了集团太子爷当老婆
+                    span.hh-pau »一五五一 · 现代 · 265.8KB
+                    span.hh-ptags
+                      span »幻想空间
+                      span »豪门世家
+                    span.hh-phook »娶了集团太子爷当老婆
+                a.hh-pcard.hh-r3
+                  span.hh-pbadge.hh-rk-3 »TOP 3
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »听懂兽语，真少爷成了警局红人
+                    span.hh-pau »殷云染 · 现代 · 504.96KB
+                    span.hh-ptags
+                      span »豪门世家
+                      span »爽文
+                    span.hh-phook »笔录1次少1人，豪门家人求放过
+              ul.hh-rest-grid
+                  span.hh-rk »4
+                  span.cat.lu-c-coral »现代
+                  a »小魅魔的饲主破产了
+                  span.author »秋风夕
+                  span.hh-rk »5
+                  span.cat.lu-c-violet »异世
+                  a »基建从位面杂货铺开始
+                  span.author »违章晋亭
+                  span.hh-rk »6
+                  span.cat.lu-c-teal »无CP
+                  a »我在西幻卖糖果
+                  span.author »白贝壳
+                  span.hh-rk »7
+                  span.cat.lu-c-violet »古风
+                  a »穿越修仙之叶辰
+                  span.author »无风柳
+                  span.hh-rk »8
+                  span.cat.lu-c-violet »异世
+                  a »领主他不做人[基建]
+                  span.author »易人北
+                  span.hh-rk »9
+                  span.cat.lu-c-blue »未来
+                  a »给星际人民直播蓝星[种田]
+                  span.author »祝君龄
+                  span.hh-rk »10
+                  span.cat.lu-c-coral »现代
+                  a »病弱美人成了豪门后爸
+                  span.author »唐酒月
+                  span.hh-rk »11
+                  span.cat.lu-c-blue »未来
+                  a »帝国国宝级药膳师[直播]
+                  span.author »书一
+                  span.hh-rk »12
+                  span.cat.lu-c-coral »现代
+                  a »我从棺材里坐起来，妖孽都得跪下
+                  span.author »黑猫睨睨
+                  span.hh-rk »13
+                  span.cat.lu-c-coral »现代
+                  a »穿书后看上了主角攻
+                  span.author »喜发财
+                  span.hh-rk »14
+                  span.cat.lu-c-violet »古风
+                  a »修仙废柴持枪上岗
+                  span.author »不在场证明
+                  span.hh-rk »15
+                  span.cat.lu-c-coral »现代
+                  a »断供留子，老公赛级白男
+                  span.author »喵总的小炸鱼
+                  span.hh-rk »16
+                  span.cat.lu-c-violet »异世
+                  a »从扑街写手到学霸科学家
+                  span.author »袅布尸
+                  span.hh-rk »17
+                  span.cat.lu-c-blue »未来
+                  a »星际绿化大师
+                  span.author »荣小轩
+                  span.hh-rk »18
+                  span.cat.lu-c-coral »现代
+                  a »巨星成长手册
+                  span.author »玉山狸
+                  span.hh-rk »19
+                  span.cat.lu-c-teal »无CP
+                  a »成为凶地之后我飞升了
+                  span.author »山石土
+                  span.hh-rk »20
+                  span.cat.lu-c-violet »古风
+                  a »捡个穷书生当赘婿，我俩轰动大靖
+                  span.author »柸中雪一两
+                  span.hh-rk »21
+                  span.cat.lu-c-blue »未来
+                  a »他的游戏面板和别人不一样
+                  span.author »秋筠
+                  span.hh-rk »22
+                  span.cat.lu-c-coral »现代
+                  a »笨蛋妖精和总裁联姻后/乖软萌受与年上的适配度
+                  span.author »商初透
+                  span.hh-rk »23
+                  span.cat.lu-c-teal »无CP
+                  a »在星际做地球动漫的我暴富成神
+                  span.author »不听周南
+                  span.hh-rk »24
+                  span.cat.lu-c-coral »现代
+                  a »穿到霸总年少时
+                  span.author »云木鱼
+                  span.hh-rk »25
+                  span.cat.lu-c-coral »现代
+                  a »谁家小o被未婚夫小叔抱在怀里亲/可怜小O乖又软，小叔抱在怀里哄
+                  span.author »南雪崽崽
+                  span.hh-rk »26
+                  span.cat.lu-c-coral »现代
+                  a »病弱幼崽被反派们团宠了
+                  span.author »唐酒月
+                  span.hh-rk »27
+                  span.cat.lu-c-coral »现代
+                  a »假扮成豪门大佬的男友后
+                  span.author »金玉其内
+                  span.hh-rk »28
+                  span.cat.lu-c-violet »古风
+                  a »[综武侠]我的人设有时限
+                  span.author »鸦鸦不牙疼
+                  span.hh-rk »29
+                  span.cat.lu-c-coral »现代
+                  a »穿成主角攻受的极品室友后
+                  span.author »八月中林
+                  span.hh-rk »30
+                  span.cat.lu-c-coral »现代
+                  a »前夫哥他总想复婚
+                  span.author »宫槐知玉
+                  span.hh-rk »31
+                  span.cat.lu-c-blue »未来
+                  a »诡异世界公务员升职手册
+                  span.author »十九三拾
+                  span.hh-rk »32
+                  span.cat.lu-c-blue »未来
+                  a »听说我渣了帝国元帅？
+                  span.author »商初透
+                  span.hh-rk »33
+                  span.cat.lu-c-blue »未来
+                  a »唤醒邪神后，被标记了
+                  span.author »没有良心
+                  span.hh-rk »34
+                  span.cat.lu-c-coral »现代
+                  a »我竟是个假替身
+                  span.author »吃饱就困
+                  span.hh-rk »35
+                  span.cat.lu-c-blue »未来
+                  a »最皮玩家
+                  span.author »水兵洛
+                  span.hh-rk »36
+                  span.cat.lu-c-coral »现代
+                  a »恋爱序言
+                  span.author »陈隐
+                  span.hh-rk »37
+                  span.cat.lu-c-violet »异世
+                  a »非正常救世主
+                  span.author »九州月下
+                  span.hh-rk »38
+                  span.cat.lu-c-violet »古风
+                  a »我柔弱，却变成了战马？！
+                  span.author »胖虎打酱油
+                  span.hh-rk »39
+                  span.cat.lu-c-coral »现代
+                  a »同学犯病吗
+                  span.author »爻禾
+                  span.hh-rk »40
+                  span.cat.lu-c-coral »现代
+                  a »和死对头一起穿到了ABO
+                  span.author »掐指一算
+                  span.hh-rk »41
+                  span.cat.lu-c-coral »现代
+                  a »谁是你哥们儿
+                  span.author »胖虎打酱油
+                  span.hh-rk »42
+                  span.cat.lu-c-violet »古风
+                  a »带着夫郎靠收租暴富了[种田]
+                  span.author »南珍
+                  span.hh-rk »43
+                  span.cat.lu-c-coral »现代
+                  a »养了漂亮老婆后，禁欲的他沦陷啦
+                  span.author »黄毛小脚立耳兔
+                  span.hh-rk »44
+                  span.cat.lu-c-coral »现代
+                  a »ABO恋综，但全员拿错剧本
+                  span.author »鲨黄
+                  span.hh-rk »45
+                  span.cat.lu-c-coral »现代
+                  a »捡到仇人的小妻子后
+                  span.author »栖止不定
+                  span.hh-rk »46
+                  span.cat.lu-c-violet »古风
+                  a »黑化龙傲天怒吃一吨软饭
+                  span.author »眠毋成眠
+                  span.hh-rk »47
+                  span.cat.lu-c-coral »现代
+                  a »大神养成计划
+                  span.author »淮上
+                  span.hh-rk »48
+                  span.cat.lu-c-coral »现代
+                  a »被男友的阴湿发小盯上后
+                  span.author »栖止不定
+                  span.hh-rk »49
+                  span.cat.lu-c-coral »现代
+                  a »把美人渣攻变成我老婆
+                  span.author »八十六笔
+                  span.hh-rk »50
+                  span.cat.lu-c-coral »现代
+                  a »网恋亲哥室友，我超甜哦！
+                  span.author »胖虎打酱油
+                li.hh-rest-more
+                  a.hh-more-inline »查看完整纯美热榜 ›
+            div.hh-board
+              div.hh-podium
+                a.hh-pcard.hh-r1
+                  span.hh-pbadge.hh-rk-1 »TOP 1
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »带着仓库到大明
+                    span.hh-pau »迪巴拉爵士 · 无CP · 7.4MB
+                    span.hh-ptags
+                      span »无CP
+                    span.hh-phook »方醒穿了，带着两个仓库穿了！别人穿越是带着王霸之气，方醒却是只想种田！“我只
+                a.hh-pcard.hh-r2
+                  span.hh-pbadge.hh-rk-2 »TOP 2
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »超级宠兽系统
+                    span.hh-pau »梦狂风 · 玄幻 · 2.09MB
+                    span.hh-ptags
+                      span »玄幻
+                    span.hh-phook »意外获得一种外星文明的超级宠兽系统，可契约凶兽，炼凶兽能力于己身。
+                a.hh-pcard.hh-r3
+                  span.hh-pbadge.hh-rk-3 »TOP 3
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »蛊真人
+                    span.hh-pau »蛊真人 · 玄幻 · 7.74MB
+                    span.hh-ptags
+                      span »玄幻
+                    span.hh-phook »人是万物之灵，蛊是天地真精。三观不正，魔头重生。昔日旧梦，同名新作。一个穿越
+              ul.hh-rest-grid
+                  span.hh-rk »4
+                  span.cat.lu-c-teal »无限
+                  a »电影救世主
+                  span.author »第十个小号角
+                  span.hh-rk »5
+                  span.cat.lu-c-coral »都市
+                  a »电影黑科技
+                  span.author »第十个小号角
+                  span.hh-rk »6
+                  span.cat.lu-c-violet »玄幻
+                  a »超级NPC系统
+                  span.author »鬼算神
+                  span.hh-rk »7
+                  span.cat.lu-c-coral »都市
+                  a »超级败家子
+                  span.author »一朵菊花
+                  span.hh-rk »8
+                  span.cat.lu-c-violet »玄幻
+                  a »超凡大航海
+                  span.author »北海牧鲸
+                  span.hh-rk »9
+                  span.cat.lu-c-teal »无CP
+                  a »哑舍全集
+                  span.author »玄色
+                  span.hh-rk »10
+                  span.cat.lu-c-rose »同人
+                  a »港综情报王
+                  span.author »爱西红柿
+                  span.hh-rk »11
+                  span.cat.lu-c-violet »玄幻
+                  a »穿越迟到一万年，我被迫成为大能
+                  span.author »不落鱼
+                  span.hh-rk »12
+                  span.cat.lu-c-violet »玄幻
+                  a »阐教第一妖
+                  span.author »熊猫不会唱歌
+                  span.hh-rk »13
+                  span.cat.lu-c-teal »无CP
+                  a »终极大神进化论
+                  span.author »微云疏影
+                  span.hh-rk »14
+                  span.cat.lu-c-violet »玄幻
+                  a »超凡机械城
+                  span.author »盲候
+                  span.hh-rk »15
+                  span.cat.lu-c-coral »都市
+                  a »钞烦入盛
+                  span.author »差不多了
+                  span.hh-rk »16
+                  span.cat.lu-c-teal »无限无CP
+                  a »反套路逃生游戏
+                  span.author »落雁城
+                  span.hh-rk »17
+                  span.cat.lu-c-coral »都市
+                  a »蹭出个综艺男神
+                  span.author »胖子爱吃炖豆角
+                  span.hh-rk »18
+                  span.cat.lu-c-teal »无限无CP
+                  a »反套路扮演游戏
+                  span.author »落雁城
+                  span.hh-rk »19
+                  span.cat.lu-c-violet »玄幻
+                  a »超凡大卫
+                  span.author »吃瓜子群众
+                  span.hh-rk »20
+                  span.cat.lu-c-teal »无CP
+                  a »无限流NO.1死遁进池后
+                  span.author »深夜烧烤
+                  span.hh-rk »21
+                  span.cat.lu-c-teal »无限无CP
+                  a »反套路无限游戏
+                  span.author »落雁城
+                  span.hh-rk »22
+                  span.cat.lu-c-violet »玄幻
+                  a »超凡至圣
+                  span.author »纵马昆仑
+                  span.hh-rk »23
+                  span.cat.lu-c-violet »玄幻
+                  a »异度旅社
+                  span.author »远瞳
+                  span.hh-rk »24
+                  span.cat.lu-c-teal »无限无CP
+                  a »反套路沙雕游戏
+                  span.author »落雁城
+                  span.hh-rk »25
+                  span.cat.lu-c-violet »玄幻
+                  a »超级百宝囊
+                  span.author »开心小帅
+                  span.hh-rk »26
+                  span.cat.lu-c-coral »历史
+                  a »昶变天下
+                  span.author »躲雨的麻雀
+                  span.hh-rk »27
+                  span.cat.lu-c-teal »无CP
+                  a »跨界导演，从纪录片称神
+                  span.author »寻光小筑
+                  span.hh-rk »28
+                  span.cat.lu-c-teal »无CP
+                  a »从诈骗满朝文武开始经营书院
+                  span.author »大白牙牙牙
+                  span.hh-rk »29
+                  span.cat.lu-c-coral »都市
+                  a »查无此人
+                  span.author »死神
+                  span.hh-rk »30
+                  span.cat.lu-c-teal »无CP
+                  a »干饭人，干饭魂
+                  span.author »乃兮
+                  span.hh-rk »31
+                  span.cat.lu-c-violet »玄幻
+                  a »这个反派有点良心，但是不多！/反派：我的弟弟是天选之子/风起荒古
+                  span.author »家养了只肥兔
+                  span.hh-rk »32
+                  span.cat.lu-c-violet »玄幻
+                  a »神秘复苏
+                  span.author »佛前献花
+                  span.hh-rk »33
+                  span.cat.lu-c-teal »无CP
+                  a »我刷门派声望值呢[剑三]
+                  span.author »迥异
+                  span.hh-rk »34
+                  span.cat.lu-c-coral »都市
+                  a »插件无敌
+                  span.author »野白菜
+                  span.hh-rk »35
+                  span.cat.lu-c-coral »都市
+                  a »曾经是兵
+                  span.author »一个人喝醉
+                  span.hh-rk »36
+                  span.cat.lu-c-violet »玄幻
+                  a »诡秘之主
+                  span.author »爱潜水的乌贼
+                  span.hh-rk »37
+                  span.cat.lu-c-coral »历史
+                  a »草根霸三国
+                  span.author »天堂火
+                  span.hh-rk »38
+                  span.cat.lu-c-violet »玄幻
+                  a »道诡异仙
+                  span.author »狐尾的笔
+                  span.hh-rk »39
+                  span.cat.lu-c-violet »玄幻
+                  a »剑来
+                  span.author »烽火戏诸侯
+                  span.hh-rk »40
+                  span.cat.lu-c-teal »无CP
+                  a »综网的巫：从艾泽拉斯吃到山海经
+                  span.author »易伤秋者
+                  span.hh-rk »41
+                  span.cat.lu-c-coral »都市
+                  a »符宝
+                  span.author »曾经拥有的方向感
+                  span.hh-rk »42
+                  span.cat.lu-c-violet »玄幻
+                  a »蝉翼剑
+                  span.author »何子丘
+                  span.hh-rk »43
+                  span.cat.lu-c-coral »都市
+                  a »草侠
+                  span.author »成钢
+                  span.hh-rk »44
+                  span.cat.lu-c-violet »玄幻
+                  a »凡人修仙传
+                  span.author »忘语
+                  span.hh-rk »45
+                  span.cat.lu-c-coral »历史
+                  a »草清
+                  span.author »草上匪
+                  span.hh-rk »46
+                  span.cat.lu-c-violet »玄幻
+                  a »光阴之外
+                  span.author »耳根
+                  span.hh-rk »47
+                  span.cat.lu-c-teal »无CP
+                  a »这个沙盒游戏不靠谱
+                  span.author »太白水君
+                  span.hh-rk »48
+                  span.cat.lu-c-violet »玄幻
+                  a »洛阳女儿行
+                  span.author »小椴
+                  span.hh-rk »49
+                  span.cat.lu-c-rose »同人无CP
+                  a »江山代有才人出综艺篇
+                  span.author »乃兮
+                  span.hh-rk »50
+                  span.cat.lu-c-coral »历史
+                  a »绍宋
+                  span.author »榴弹怕水
+                li.hh-rest-more
+                  a.hh-more-inline »查看完整男生热榜 ›
+            div.hh-board
+              div.hh-podium
+                a.hh-pcard.hh-r1
+                  span.hh-pbadge.hh-rk-1 »TOP 1
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »我在西幻卖糖果
+                    span.hh-pau »白贝壳 · 纯美小说 · 515.18KB
+                    span.hh-ptags
+                      span »性别转换
+                      span »穿越时空
+                    span.hh-phook »穿到西幻世界，养娃，做糖果
+                a.hh-pcard.hh-r2
+                  span.hh-pbadge.hh-rk-2 »TOP 2
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »带着仓库到大明
+                    span.hh-pau »迪巴拉爵士 · 男主小说 · 7.4MB
+                    span.hh-ptags
+                      span »男主小说
+                    span.hh-phook »方醒穿了，带着两个仓库穿了！别人穿越是带着王霸之气，方醒却是只想种田！“我只
+                a.hh-pcard.hh-r3
+                  span.hh-pbadge.hh-rk-3 »TOP 3
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »公主黄袍上身！满朝文武九州全跪/踹翻龙椅后，满朝文武跪求她登基
+                    span.hh-pau »妃玺 · 女主言情 · 3.1MB
+                    span.hh-ptags
+                      span »女主言情
+                    span.hh-phook »（女主事业路线，无cp，后期会有些冷酷无情凶残。）胎穿公主，虞婔以为泼天富贵
+              ul.hh-rest-grid
+                  span.hh-rk »4
+                  span.cat.lu-c-amber »女主言情
+                  a »兄妹俩不语，一味拿大哥颜面扫地/塑料兄妹上啃老下啃小
+                  span.author »塑料闺闺
+                  span.hh-rk »5
+                  span.cat.lu-c-violet »纯美小说
+                  a »成为凶地之后我飞升了
+                  span.author »山石土
+                  span.hh-rk »6
+                  span.cat.lu-c-violet »纯美小说
+                  a »在星际做地球动漫的我暴富成神
+                  span.author »不听周南
+                  span.hh-rk »7
+                  span.cat.lu-c-amber »女主言情
+                  a »女帝
+                  span.author »微云疏影
+                  span.hh-rk »8
+                  span.cat.lu-c-amber »女主言情
+                  a »女配不语，只一味抢夺机缘/女配修仙，但是无限读档/读档修仙
+                  span.author »月对空
+                  span.hh-rk »9
+                  span.cat.lu-c-amber »女主言情
+                  a »我的空间很很奇葩
+                  span.author »闲来的鱼
+                  span.hh-rk »10
+                  span.cat.lu-c-amber »女主言情
+                  a »天仙路
+                  span.author »微云疏影
+                  span.hh-rk »11
+                  span.cat.lu-c-amber »女主言情
+                  a »被逼让位，她献出玉玺后群臣大哭/穿成太后只想咸鱼
+                  span.author »妃玺
+                  span.hh-rk »12
+                  span.cat.lu-c-amber »女主言情
+                  a »求生游戏，签到就能无敌成大佬
+                  span.author »月岚惜
+                  span.hh-rk »13
+                  span.cat.lu-c-amber »女主言情
+                  a »速来，江湖救急！！/互演的穿越者们有系统
+                  span.author »阳白土豆
+                  span.hh-rk »14
+                  span.cat.lu-c-amber »女主言情
+                  a »说好第一剑修，怎么是犯贱的贱/贩剑红衣身上穿，掌声送给整活人
+                  span.author »七一子
+                  span.hh-rk »15
+                  span.cat.lu-c-amber »女主言情
+                  a »梅琳传奇
+                  span.author »曾经的青柳
+                  span.hh-rk »16
+                  span.cat.lu-c-amber »女主言情
+                  a »论直男如何在颠文中夹缝求生/万人迷直男闪击虐文
+                  span.author »辣条泡饭
+                  span.hh-rk »17
+                  span.cat.lu-c-amber »女主言情
+                  a »末世海上求生，在灯塔建造度假村
+                  span.author »伏帆
+                  span.hh-rk »18
+                  span.cat.lu-c-amber »男主小说
+                  a »哑舍全集
+                  span.author »玄色
+                  span.hh-rk »19
+                  span.cat.lu-c-violet »纯美小说
+                  a »那个死了十年的兄弟，他回来了
+                  span.author »墨鱼豆玎
+                  span.hh-rk »20
+                  span.cat.lu-c-amber »女主言情
+                  a »她贵为死神的宠儿
+                  span.author »猫千殿
+                  span.hh-rk »21
+                  span.cat.lu-c-amber »男主小说
+                  a »终极大神进化论
+                  span.author »微云疏影
+                  span.hh-rk »22
+                  span.cat.lu-c-rose »女主同人
+                  a »在猎人世界保护自己有多难
+                  span.author »梨
+                  span.hh-rk »23
+                  span.cat.lu-c-amber »女主言情
+                  a »创神传奇
+                  span.author »曾经的青柳
+                  span.hh-rk »24
+                  span.cat.lu-c-teal »男主无限
+                  a »反套路逃生游戏
+                  span.author »落雁城
+                  span.hh-rk »25
+                  span.cat.lu-c-teal »男主无限
+                  a »反套路扮演游戏
+                  span.author »落雁城
+                  span.hh-rk »26
+                  span.cat.lu-c-amber »男主小说
+                  a »无限流NO.1死遁进池后
+                  span.author »深夜烧烤
+                  span.hh-rk »27
+                  span.cat.lu-c-teal »男主无限
+                  a »反套路无限游戏
+                  span.author »落雁城
+                  span.hh-rk »28
+                  span.cat.lu-c-amber »女主言情
+                  a »主角们都怕我？可我真不是反派啊
+                  span.author »九月西柚
+                  span.hh-rk »29
+                  span.cat.lu-c-teal »男主无限
+                  a »反套路沙雕游戏
+                  span.author »落雁城
+                  span.hh-rk »30
+                  span.cat.lu-c-amber »女主言情
+                  a »反派女配杀疯九洲！主角们都跪了
+                  span.author »妃玺
+                  span.hh-rk »31
+                  span.cat.lu-c-violet »纯美小说
+                  a »快穿也是万人迷
+                  span.author »浮云叹生
+                  span.hh-rk »32
+                  span.cat.lu-c-amber »女主言情
+                  a »我用杂货铺伪装神明
+                  span.author »李行歌
+                  span.hh-rk »33
+                  span.cat.lu-c-amber »男主小说
+                  a »跨界导演，从纪录片称神
+                  span.author »寻光小筑
+                  span.hh-rk »34
+                  span.cat.lu-c-amber »男主小说
+                  a »从诈骗满朝文武开始经营书院
+                  span.author »大白牙牙牙
+                  span.hh-rk »35
+                  span.cat.lu-c-amber »男主小说
+                  a »干饭人，干饭魂
+                  span.author »乃兮
+                  span.hh-rk »36
+                  span.cat.lu-c-amber »男主小说
+                  a »我刷门派声望值呢[剑三]
+                  span.author »迥异
+                  span.hh-rk »37
+                  span.cat.lu-c-violet »纯美小说
+                  a »带着骷髅大军基建
+                  span.author »拭默
+                  span.hh-rk »38
+                  span.cat.lu-c-amber »男主小说
+                  a »综网的巫：从艾泽拉斯吃到山海经
+                  span.author »易伤秋者
+                  span.hh-rk »39
+                  span.cat.lu-c-violet »纯美同人
+                  a »酒厂BOSS不想996
+                  span.author »流金兔
+                  span.hh-rk »40
+                  span.cat.lu-c-amber »女主言情
+                  a »太奶托梦喊我回家后，灵气复苏了
+                  span.author »云缭川
+                  span.hh-rk »41
+                  span.cat.lu-c-amber »女主言情
+                  a »满级大佬在星际下岗再就业
+                  span.author »爱打瞌睡的虫
+                  span.hh-rk »42
+                  span.cat.lu-c-violet »纯美同人
+                  a »城市马甲在线等
+                  span.author »会者一祈
+                  span.hh-rk »43
+                  span.cat.lu-c-violet »纯美小说
+                  a »行舟渡/穿进修仙游戏后与男主相追相杀
+                  span.author »浮云叹生
+                  span.hh-rk »44
+                  span.cat.lu-c-amber »女主言情
+                  a »星际大小姐的破烂收藏
+                  span.author »西边那个瓜
+                  span.hh-rk »45
+                  span.cat.lu-c-amber »女主言情
+                  a »我的杂货店绑定了位面交易系统 / 位面快穿，我有一间小杂货店
+                  span.author »爱吃橘子的皮皮
+                  span.hh-rk »46
+                  span.cat.lu-c-amber »女主言情
+                  a »我扶贫的古代女孩登基了[位面]
+                  span.author »风香
+                  span.hh-rk »47
+                  span.cat.lu-c-amber »男主小说
+                  a »这个沙盒游戏不靠谱
+                  span.author »太白水君
+                  span.hh-rk »48
+                  span.cat.lu-c-amber »女主言情
+                  a »游戏降临，我是唯一玩家
+                  span.author »奶茶只喝微糖
+                  span.hh-rk »49
+                  span.cat.lu-c-rose »男主同人
+                  a »江山代有才人出综艺篇
+                  span.author »乃兮
+                  span.hh-rk »50
+                  span.cat.lu-c-amber »女主言情
+                  a »游戏侵入现实
+                  span.author »清远
+                li.hh-rest-more
+                  a.hh-more-inline »查看完整无CP热榜 ›
+            div.hh-board
+              div.hh-podium
+                a.hh-pcard.hh-r1
+                  span.hh-pbadge.hh-rk-1 »TOP 1
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »穿书成渣女驸马
+                    span.hh-pau »慕下无尘 · 古风 · 461.89KB
+                    span.hh-ptags
+                      span »随身空间
+                      span »穿越时空
+                    span.hh-phook »穿成渣女驸马
+                a.hh-pcard.hh-r2
+                  span.hh-pbadge.hh-rk-2 »TOP 2
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »伪装渣A，但被偏执O盯上了
+                    span.hh-pau »不熄 · 现代 · 459.68KB
+                    span.hh-ptags
+                      span »现代
+                    span.hh-phook »云舒熬夜看了一本豪门狗血虐文，书里天真温柔的女主谢棠为了给奶奶凑医药费被渣A
+                a.hh-pcard.hh-r3
+                  span.hh-pbadge.hh-rk-3 »TOP 3
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »穿书成长公主的驸马赘A
+                    span.hh-pau »福佑幸川 · 古风 · 1.21MB
+                    span.hh-ptags
+                      span »强强
+                      span »宫廷侯爵
+                    span.hh-phook »被长公主强迫吃软饭
+              ul.hh-rest-grid
+                  span.hh-rk »4
+                  span.cat.lu-c-coral »现代
+                  a »同居后标记了Omega情敌
+                  span.author »弄夜洒星
+                  span.hh-rk »5
+                  span.cat.lu-c-coral »现代
+                  a »被迫成为大小姐的金丝雀后/港城有雨/娇藏
+                  span.author »焦糖柚茶
+                  span.hh-rk »6
+                  span.cat.lu-c-violet »古风
+                  a »炮灰给女主递休书
+                  span.author »明小十
+                  span.hh-rk »7
+                  span.cat.lu-c-coral »现代
+                  a »结婚当晚穿到离婚后
+                  span.author »荼倪
+                  span.hh-rk »8
+                  span.cat.lu-c-amber »未知
+                  a »女主总是真香[快穿]
+                  span.author »八两白酒
+                  span.hh-rk »9
+                  span.cat.lu-c-violet »古风
+                  a »玉生烟抢亲小队
+                  span.author »柚于子悦
+                  span.hh-rk »10
+                  span.cat.lu-c-coral »现代
+                  a »清冷总裁她明勾暗钓/不要玫瑰
+                  span.author »纪春烟
+                  span.hh-rk »11
+                  span.cat.lu-c-coral »现代
+                  a »假千金离开豪门七年后
+                  span.author »逢洇
+                  span.hh-rk »12
+                  span.cat.lu-c-coral »现代
+                  a »你是不是想标记我〔GL〕
+                  span.author »瓜子猫
+                  span.hh-rk »13
+                  span.cat.lu-c-coral »现代
+                  a »夜色亦阑珊/DimmingMoon
+                  span.author »四百八十寺
+                  span.hh-rk »14
+                  span.cat.lu-c-coral »现代
+                  a »眠期坠光
+                  span.author »渡喃
+                  span.hh-rk »15
+                  span.cat.lu-c-coral »现代
+                  a »式微
+                  span.author »七峪
+                  span.hh-rk »16
+                  span.cat.lu-c-coral »现代
+                  a »屡战屡败的恶毒女配
+                  span.author »小咴猫
+                  span.hh-rk »17
+                  span.cat.lu-c-blue »未来
+                  a »极寒末日，老婆带物资穿出来了
+                  span.author »此刻限定
+                  span.hh-rk »18
+                  span.cat.lu-c-violet »古风
+                  a »成为太后宠臣后
+                  span.author »纯间
+                  span.hh-rk »19
+                  span.cat.lu-c-coral »现代
+                  a »勿忘我
+                  span.author »焦糖柚茶
+                  span.hh-rk »20
+                  span.cat.lu-c-blue »未来
+                  a »大佬手撕渣女剧本［快穿］
+                  span.author »淮青山
+                  span.hh-rk »21
+                  span.cat.lu-c-violet »古风
+                  a »和暴君老婆一起重生了/驸马狗都不当……我当！
+                  span.author »笑蓝
+                  span.hh-rk »22
+                  span.cat.lu-c-violet »古风
+                  a »女主让我快吃药[快穿]
+                  span.author »淮青山
+                  span.hh-rk »23
+                  span.cat.lu-c-coral »现代
+                  a »和冰山大小姐先婚后爱/冬日热恋
+                  span.author »江一水
+                  span.hh-rk »24
+                  span.cat.lu-c-coral »现代
+                  a »分手后温柔姐姐疯批了
+                  span.author »溯姝
+                  span.hh-rk »25
+                  span.cat.lu-c-blue »未来
+                  a »星际第一女A[穿书]
+                  span.author »洛小湃
+                  span.hh-rk »26
+                  span.cat.lu-c-coral »现代
+                  a »别无她选
+                  span.author »柏拉路
+                  span.hh-rk »27
+                  span.cat.lu-c-coral »现代
+                  a »分化成A后标记了情敌
+                  span.author »人间甜橙
+                  span.hh-rk »28
+                  span.cat.lu-c-coral »现代
+                  a »独守心动
+                  span.author »柏拉路
+                  span.hh-rk »29
+                  span.cat.lu-c-blue »未来
+                  a »[快穿]炮灰疯批美人觉醒了
+                  span.author »人间甜橙
+                  span.hh-rk »30
+                  span.cat.lu-c-coral »现代
+                  a »穿书后我被女主标记了
+                  span.author »小吾君
+                  span.hh-rk »31
+                  span.cat.lu-c-coral »现代
+                  a »我们不是纯友谊吗
+                  span.author »洛阳bibi
+                  span.hh-rk »32
+                  span.cat.lu-c-violet »古风
+                  a »女主对她清根深种
+                  span.author »淮青山
+                  span.hh-rk »33
+                  span.cat.lu-c-coral »现代
+                  a »钓系小花的勾引法则/沈小花的钓鱼执法
+                  span.author »高年不惑心
+                  span.hh-rk »34
+                  span.cat.lu-c-coral »现代
+                  a »小巷原来那么长
+                  span.author »顾徕一
+                  span.hh-rk »35
+                  span.cat.lu-c-coral »现代
+                  a »越界
+                  span.author »宁远
+                  span.hh-rk »36
+                  span.cat.lu-c-coral »现代
+                  a »成为女主的赘A渣妻后
+                  span.author »笑蓝
+                  span.hh-rk »37
+                  span.cat.lu-c-coral »现代
+                  a »变成动物后和大猫猫恋爱啦[快穿]
+                  span.author »一勺蓝
+                  span.hh-rk »38
+                  span.cat.lu-c-violet »古风
+                  a »穿成古代愚孝文渣A
+                  span.author »洛小湃
+                  span.hh-rk »39
+                  span.cat.lu-c-coral »现代
+                  a »误标记前任的大佬姐姐后
+                  span.author »笑蓝
+                  span.hh-rk »40
+                  span.cat.lu-c-violet »古风
+                  a »炮灰npc她玩脱了[快穿]
+                  span.author »南溪未央
+                  span.hh-rk »41
+                  span.cat.lu-c-amber »未知
+                  a »坏苹果和烂草莓
+                  span.author »香蕉冰球
+                  span.hh-rk »42
+                  span.cat.lu-c-coral »现代
+                  a »穿为校园虐文女主后
+                  span.author »洛小湃
+                  span.hh-rk »43
+                  span.cat.lu-c-coral »现代
+                  a »不准对别人哭！
+                  span.author »人间甜橙
+                  span.hh-rk »44
+                  span.cat.lu-c-coral »现代
+                  a »主角总想对我强取豪夺[快穿]
+                  span.author »人间甜橙
+                  span.hh-rk »45
+                  span.cat.lu-c-coral »现代
+                  a »半透明关系
+                  span.author »羲和安
+                  span.hh-rk »46
+                  span.cat.lu-c-coral »现代
+                  a »防爱于未燃
+                  span.author »广陵散儿
+                  span.hh-rk »47
+                  span.cat.lu-c-coral »现代
+                  a »酸乌梅
+                  span.author »讨酒的叫花子
+                  span.hh-rk »48
+                  span.cat.lu-c-coral »现代
+                  a »暗恋原则
+                  span.author »讨酒的叫花子
+                  span.hh-rk »49
+                  span.cat.lu-c-coral »现代
+                  a »蝴蝶撩动
+                  span.author »柏拉路
+                  span.hh-rk »50
+                  span.cat.lu-c-coral »现代
+                  a »时光许你倾城
+                  span.author »顾徕一
+                li.hh-rest-more
+                  a.hh-more-inline »查看完整百合热榜 ›
+            div.hh-board
+              div.hh-podium
+                a.hh-pcard.hh-r1
+                  span.hh-pbadge.hh-rk-1 »TOP 1
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »白夜灵异事件薄
+                    span.hh-pau »风魂 · 惊悚 · 240.32KB
+                    span.hh-ptags
+                      span »惊悚
+                    span.hh-phook »高中神勇女超人李小白和美少年房东沈夙夜，成立了白夜侦探事务所，专门解决灵异事
+                a.hh-pcard.hh-r2
+                  span.hh-pbadge.hh-rk-2 »TOP 2
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »白夜灵异事件薄2
+                    span.hh-pau »风魂 · 惊悚 · 255.22KB
+                    span.hh-ptags
+                      span »惊悚
+                    span.hh-phook »白夜灵异侦探事务所继续开门营业，超自然事件不断发生，高中神勇女法师李小白和美
+                a.hh-pcard.hh-r3
+                  span.hh-pbadge.hh-rk-3 »TOP 3
+                  span.hh-pcv
+                  span.hh-pinfo
+                    b »白夜灵异事件薄3
+                    span.hh-pau »风魂 · 惊悚 · 250KB
+                    span.hh-ptags
+                      span »惊悚
+                    span.hh-phook »白夜灵异侦探事务所继续开门营业，超自然事件不断发生，原来的脱线高中女已经变成
+              ul.hh-rest-grid
+                  span.hh-rk »4
+                  span.cat.lu-c-amber »惊悚
+                  a »草莽警探
+                  span.author »形骸
+                  span.hh-rk »5
+                  span.cat.lu-c-amber »惊悚
+                  a »重回九零，我靠未来刑侦当神探
+                  span.author »楚砚尘
+                  span.hh-rk »6
+                  span.cat.lu-c-amber »惊悚
+                  a »让你当法医，不是当法师/你一法医，咋会那么多阴间技能？
+                  span.author »钟意萌
+                  span.hh-rk »7
+                  span.cat.lu-c-amber »惊悚
+                  a »回声公园 / Echo Park
+                  span.author »[美]迈克尔·康奈利
+                  span.hh-rk »8
+                  span.cat.lu-c-amber »惊悚
+                  a »白骨小组
+                  span.author »丁墨
+                  span.hh-rk »9
+                  span.cat.lu-c-amber »惊悚
+                  a »灵境行者
+                  span.author »卖报小郎君
+                  span.hh-rk »10
+                  span.cat.lu-c-amber »惊悚
+                  a »鬼吹灯Ⅰ+Ⅱ（1-8部全集）
+                  span.author »天下霸唱
+                  span.hh-rk »11
+                  span.cat.lu-c-amber »惊悚
+                  a »惊悚乐园
+                  span.author »三天两觉
+                  span.hh-rk »12
+                  span.cat.lu-c-amber »惊悚
+                  a »碧血蝉
+                  span.author »不明眼
+                  span.hh-rk »13
+                  span.cat.lu-c-amber »惊悚
+                  a »北派盗墓笔记(1-4卷)
+                  span.author »云峰
+                  span.hh-rk »14
+                  span.cat.lu-c-amber »惊悚
+                  a »残棺
+                  span.author »纵火焚雨
+                  span.hh-rk »15
+                  span.cat.lu-c-amber »惊悚
+                  a »红鹤秘案录
+                  span.author »佩灵
+                  span.hh-rk »16
+                  span.cat.lu-c-amber »惊悚
+                  a »749局：九处特案调查科
+                  span.author »青丘大狐
+                  span.hh-rk »17
+                  span.cat.lu-c-amber »惊悚
+                  a »我有一座冒险屋/我有一座恐怖屋
+                  span.author »我会修空调
+                  span.hh-rk »18
+                  span.cat.lu-c-amber »惊悚
+                  a »八零警花：破奇案追真凶
+                  span.author »猫踏鳕鱼
+                  span.hh-rk »19
+                  span.cat.lu-c-amber »惊悚
+                  a »旧案调查社
+                  span.author »严鹏
+                  span.hh-rk »20
+                  span.cat.lu-c-amber »惊悚
+                  a »殡葬学的那些诡异事
+                  span.author »黄亮0504
+                  span.hh-rk »21
+                  span.cat.lu-c-amber »惊悚
+                  a »凶案现场，我这个美少女能看见鬼/见鬼！谁家实习生是这么破案的？
+                  span.author »原来是夏天
+                  span.hh-rk »22
+                  span.cat.lu-c-amber »惊悚
+                  a »天才俱乐部
+                  span.author »城城与蝉
+                  span.hh-rk »23
+                  span.cat.lu-c-amber »惊悚
+                  a »低智商犯罪
+                  span.author »紫金陈
+                  span.hh-rk »24
+                  span.cat.lu-c-amber »惊悚
+                  a »请叫我鬼差大人
+                  span.author »徐二家的猫
+                  span.hh-rk »25
+                  span.cat.lu-c-amber »惊悚
+                  a »罪案分析师与她的未解之谜/悬案之墙
+                  span.author »不高兴但没办法
+                  span.hh-rk »26
+                  span.cat.lu-c-amber »惊悚
+                  a »闭眼犯罪现场，全警局蹲我床头
+                  span.author »逢春意
+                  span.hh-rk »27
+                  span.cat.lu-c-amber »惊悚
+                  a »谍影风云/民国谍影
+                  span.author »寻青藤
+                  span.hh-rk »28
+                  span.cat.lu-c-amber »惊悚
+                  a »深海余烬
+                  span.author »远瞳
+                  span.hh-rk »29
+                  span.cat.lu-c-amber »惊悚
+                  a »诡墓环局
+                  span.author »地狱鬼将
+                  span.hh-rk »30
+                  span.cat.lu-c-amber »惊悚
+                  a »迷失样本
+                  span.author »不高兴但没办法
+                  span.hh-rk »31
+                  span.cat.lu-c-amber »惊悚
+                  a »亡灵书系列（全）+7 truth 系列（全）
+                  span.author »月下桑
+                  span.hh-rk »32
+                  span.cat.lu-c-amber »惊悚
+                  a »我认真起来鬼都害怕
+                  span.author »苏幼白
+                  span.hh-rk »33
+                  span.cat.lu-c-amber »惊悚
+                  a »我在诡楼当包租婆
+                  span.author »湖里的云
+                  span.hh-rk »34
+                  span.cat.lu-c-amber »惊悚
+                  a »推理笔记Ⅳ：夜神月归来
+                  span.author »早安夏天
+                  span.hh-rk »35
+                  span.cat.lu-c-amber »惊悚
+                  a »十日终焉
+                  span.author »杀虫队队员
+                  span.hh-rk »36
+                  span.cat.lu-c-amber »惊悚
+                  a »云疆古煞之巫葬
+                  span.author »语魁
+                  span.hh-rk »37
+                  span.cat.lu-c-amber »惊悚
+                  a »受害者会说话
+                  span.author »莫梦
+                  span.hh-rk »38
+                  span.cat.lu-c-amber »惊悚
+                  a »鬼喊抓鬼/狩魂者之鬼喊抓鬼
+                  span.author »三天两觉
+                  span.hh-rk »39
+                  span.cat.lu-c-amber »惊悚
+                  a »俗主
+                  span.author »南腔北调
+                  span.hh-rk »40
+                  span.cat.lu-c-amber »惊悚
+                  a »山野诡闻笔记
+                  span.author »吴大胆
+                  span.hh-rk »41
+                  span.cat.lu-c-amber »惊悚
+                  a »无人生还
+                  span.author »阿加莎·克里斯蒂
+                  span.hh-rk »42
+                  span.cat.lu-c-amber »惊悚
+                  a »诡舍
+                  span.author »夜来风雨声丶
+                  span.hh-rk »43
+                  span.cat.lu-c-amber »惊悚
+                  a »警神：我能看到罪犯心声！
+                  span.author »疯猪骑士
+                  span.hh-rk »44
+                  span.cat.lu-c-amber »惊悚
+                  a »罪全书：完整收录版（全套8册）
+                  span.author »蜘蛛
+                  span.hh-rk »45
+                  span.cat.lu-c-amber »惊悚
+                  a »燕垒怪谈
+                  span.author »燕垒生
+                  span.hh-rk »46
+                  span.cat.lu-c-amber »惊悚
+                  a »大侦探波洛探案全集
+                  span.author »阿加莎·克里斯蒂
+                  span.hh-rk »47
+                  span.cat.lu-c-amber »惊悚
+                  a »坏蝴蝶
+                  span.author »卡比丘
+                  span.hh-rk »48
+                  span.cat.lu-c-amber »惊悚
+                  a »死亡草
+                  span.author »阿加莎·克里斯蒂
+                  span.hh-rk »49
+                  span.cat.lu-c-amber »惊悚
+                  a »圣女的救济
+                  span.author »[日]东野圭吾
+                  span.hh-rk »50
+                  span.cat.lu-c-amber »惊悚
+                  a »怪谈游戏设计师
+                  span.author »我会修空调
+                li.hh-rest-more
+                  a.hh-more-inline »查看完整悬疑热榜 ›
+        article.panel.bl-panel
+          h3 »专题书单
+            small.hm-sub
+              a »全部书单 ›
+          div.body
+            div.bl-grid
+              a.bl-card
+                div.bl-covers
+                b »高分重生文
+                p »节奏快、反转多、女性成长线清晰。
+              a.bl-card
+                div.bl-covers
+                b »穿越种田合集
+                p »日常经营、家长里短、慢热耐看。
+              a.bl-card
+                div.bl-covers
+                b »都市爽文精选
+                p »升级流、事业线、金手指开局。
+        div.today-qd-users
+          h3 »今日已签到
+          ul.qd-user-list
+                span »012233344445
+                span »亿兆京京
+                span »yuanzhi
+                span »fixu
+                span »ZAORIFADACAI
+        article.panel.hf-panel
+          h3 »书友动态
+            small.hm-sub
+              a »求书区 ›
+          div.body
+            ul.hf-list
+                i.hf-a »答
+                a »回答了《被鬼怪宠爱的漂亮书生》的提问「是纯素还是荤素搭配」
+                  b »江眠月
+                small »17 分钟前
+                i.hf-q »求
+                a »求《躲避原书剧情五年后》 止微澜
+                  b »zhelishiyigeming
+                small »2 小时前
+                i.hf-q »求
+                a »求《穿文豪世界，但超越者开局》 木池塘
+                  b »zhelishiyigeming
+                small »2 小时前
+                i.hf-q »求
+                a »求《我的文创店名动天下》 拂檀
+                  b »9346
+                  em »悬赏 10 积分
+                small »2 小时前
+                i.hf-q »求
+                a »求《[足球]安东绿茵日记》 焦糖布丁李
+                  b »aiqukuaihuilai
+                  em »悬赏 50 积分
+                small »2 小时前
+                i.hf-q »求
+                a »求《错邀高中同学一起吃瓜后》 岁岁无恙
+                  b »15858395322
+                small »3 小时前
+                i.hf-a »答
+                a »回答了《文豪1879:独行法兰西》的提问「我有完结版了，怎么补」
+                  b »joshorl
+                small »3 小时前
+                i.hf-f »应
+                a »应求上传了《南影北照》
+                  b »wenwhen
+                small »3 小时前
+                i.hf-q »求
+                a »求《失落大陆》 多木木多
+                  b »mylidyful
+                small »3 小时前
+                i.hf-q »求
+                a »求《被萌物统治是我的命运》 归乡难
+                  b »靠近妳的泪痣
+                  em »悬赏 14 积分
+                small »4 小时前
+                i.hf-q »求
+                a »求《重回故里 清纯校花怎会是擦边女》 普通慕奶伊
+                  b »12345。
+                  em »悬赏 12 积分
+                small »4 小时前
+                i.hf-a »答
+                a »回答了《凶悍哥儿为我冲喜后》的提问「乱码的，后面人都是鬼」
+                  b »wenwhen
+                small »6 小时前
+        article.panel.rank
+          h3 »24小时热榜
+          div.body
+            div.book_r
+                span.badge »新
+                a »菟丝花女配（快穿）
+              div.meta »竹里人家 · 穿越 · 2.86MB
+              div.desc »有那么一类女人，天生就是菟丝花，只能攀附别人赖以生存..
+            ul.lines
+                span.no »2
+                a »在真假嫡女世界签到
+                span.date »沉舟钓雪
+                span.no »3
+                a »山里的道观成精啦
+                span.date »数枝雪
+                span.no »4
+                a »被藤蔓触枝daddy缠上了
+                span.date »双面煎大鳕鱼
+                span.no »5
+                a »穿书七零成了作精女海王
+                span.date »俞颜
+                span.no »6
+                a »抛夫弃子的女知青
+                span.date »铃溪
+                span.no »7
+                a »异界种田小日子
+                span.date »月上银河
+                span.no »8
+                a »穿成财阀太子爷的作精前女友
+                span.date »雀鸣灯
+                span.no »9
+                a »病弱美人成了豪门后爸
+                span.date »唐酒月
+                span.no »10
+                a »将军的继室
+                span.date »袖侧
+                span.no »11
+                a »快穿一时爽，一直快穿一直爽/当女剑修开始快穿
+                span.date »一品红楼
+        article.panel.rank
+          h3 »一周热榜
+          div.body
+            div.book_r
+                a »团宠文对照组养崽日常[七零]
+              div.meta »柿十一 · 穿越 · 848.79KB
+              div.desc »孟芫穿书了，一本团宠文。好消息是，她没死。坏消息是，..
+            ul.lines
+                span.no »2
+                a »二婚夫君超勇猛
+                span.date »喜英
+                span.no »3
+                a »80年代剽悍土著女
+                span.date »程嘉喜
+                span.no »4
+                a »重生成星盗团老大的崽
+                span.date »棉花辣椒
+                span.no »5
+                a »山里的道观成精啦
+                span.date »数枝雪
+                span.no »6
+                a »疯批母女在年代逆袭
+                span.date »丰泽芳菲
+                span.no »7
+                a »在真假嫡女世界签到
+                span.date »沉舟钓雪
+                span.no »8
+                a »乖乖女的杂货铺[八零]
+                span.date »芒果爱苹果
+                span.no »9
+                a »八零归国伪名媛，绑定神豪当首富
+                span.date »夭白
+                span.no »10
+                a »小阁老的田园娇妻
+                span.date »秦喜儿
+                span.no »11
+                a »反派少奶奶[香江]
+                span.date »四单铺
+        article.panel
+          h3 »热门作者
+          div.body.tags
+            a »红脸大王
+            a »闲闲荔
+            a »不落鱼
+            a »云歌汀河
+            a »蔚见见
+            a »作家：三拾叁
+            a »幽不好瞎幽
+            a »纸折月
+            a »山自在
+            a »南珍
+    section.hero
+      h2 »数据统计
+      small »数据每30分钟更新
+      p »每天更新热门小说，覆盖穿越、重生、都市、玄幻等主流分类；支持在线阅读与TXT免费
+      div.kpi
+        div.item
+          div.num »254部
+          div.txt »今日上传电子书
+        div.item
+          div.num »5391部
+          div.txt »本月上传电子书
+        div.item
+          div.num »124人
+          div.txt »24h会员注册
+        div.item
+          div.num »291667ll
+          div.txt »最新注册会员
+    footer.foot »· · · · · Copyright © 久久小说下载网 All Rights
+      a »网站简介
+      a »网站帮助
+      a »版权声明
+      a »网站地图
+      a »友情链接
+      a »留言建议
+  div.lu-hover-pop
+  div.float-tools
+    button.theme-toggle-btn »夜间
+    button#toolTop
+      span.ft-txt »回顶部

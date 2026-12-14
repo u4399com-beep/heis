@@ -1,0 +1,402 @@
+  div.aui_state_focus
+    div.aui_outer
+      table.aui_border
+            td.aui_nw
+            td.aui_n
+            td.aui_ne
+            td.aui_w
+            td.aui_c
+              div.aui_inner
+                table.aui_dialog
+                      td.aui_header
+                        div.aui_titleBar
+                          div.aui_title »消息
+                          a.aui_close »×
+                      td.aui_icon
+                        div.aui_iconBg
+                      td.aui_main
+                        div.aui_content
+                          div.aui_loading
+                            span »loading..
+                      td.aui_footer
+                        div.aui_buttons
+            td.aui_e
+            td.aui_sw
+            td.aui_s
+            td.aui_se
+  div.top-float.nav-ready
+    div.top-float-inner
+      div.mobile-nav-tools
+        button.mobile-nav-back
+        a.mobile-nav-home
+        button.mobile-nav-menu
+          span »分类
+      nav.top-float-nav
+        a »首页
+        a »穿越小说
+        a »重生小说
+        a »古代架空
+        a »现代言情
+        a »总裁豪门
+        a »仙侠幻想
+        a »同人衍生
+        a »无限流
+        a »无CP向
+        a »耽于纯美
+        a »GL百合
+        a »玄幻魔法
+        a »都市异能
+        a »历史军事
+        a »网游小说
+        a »惊悚悬疑
+        a »文学名著
+        span.nav-more-wrap
+          button.nav-more-btn »更多 ▾
+          div.nav-more-menu
+      div.top-mobile-tools
+        button.top-qd-btn
+          i.top-qd-dot
+        button.top-theme-btn
+      div.top-float-auth
+        a »登录
+        a »注册
+    div.mobile-nav-backdrop
+    div#mobileNavPanel.mobile-nav-panel
+      div.mnav-head
+        span »全部分类
+        a.mnav-home »首页 ›
+      div.mnav-body
+        div.mnav-grp.mnav-grp-fem
+          div.mnav-grp-hd »女生
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »穿越小说
+            a.mnav-pill »重生小说
+            a.mnav-pill »古代架空
+            a.mnav-pill »现代言情
+            a.mnav-pill »总裁豪门
+            a.mnav-pill »仙侠幻想
+            a.mnav-pill »BG同人
+            a.mnav-pill »BG无限
+        div.mnav-grp.mnav-grp-bl
+          div.mnav-grp-hd »纯爱
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »耽于纯美
+            a.mnav-pill »GL百合
+            a.mnav-pill »BL同人
+            a.mnav-pill »BL无限
+        div.mnav-grp.mnav-grp-ncp
+          div.mnav-grp-hd »无CP
+            span.mnav-bar
+          div.mnav-grid-3
+            a.mnav-pill »女主无CP
+            a.mnav-pill »BL无CP
+            a.mnav-pill »男主无CP
+        div.mnav-grp.mnav-grp-mal
+          div.mnav-grp-hd »男生
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »玄幻魔法
+            a.mnav-pill »都市异能
+            a.mnav-pill »历史军事
+            a.mnav-pill »网游小说
+        div.mnav-grp.mnav-grp-oth
+          div.mnav-grp-hd »其它
+            span.mnav-bar
+          div.mnav-grid-4
+            a.mnav-pill »惊悚悬疑
+            a.mnav-pill »文学名著
+      div.mnav-foot
+        a.mnav-login »会员登录
+        a.mnav-reg »免费注册
+  div.read-wrap
+    article.read-panel.wt-on
+      h1.read-title »穿越原始，我的部落不可以完蛋！全文阅读
+      div.read-meta
+        span.rm-label »作者：
+        span.rm-val »心跳
+        span.rm-sep »|
+        span.rm-label »大小：
+        span.rm-val »561.65KB
+        span.rm-sep »|
+        span.rm-label »上传时间：
+        span.rm-val »2026-12-14 12:26:26
+        span.rm-sep »|
+        a »TXT下载
+      div.read-intro
+        div.ri-body
+          span.ri-label »内容提要：
+          span.ri-text »别名《穿越远古：开局部落只剩十个人》【空间+种田】罗夏穿越到远古，恰逢部落生死存
+      div.wt-acts
+        a.wt-btn.wt-go »开始阅读
+      div.wt-bar
+        h2 »章节目录
+          small »共 259 节
+        div.wt-segs
+        button.wt-sort »倒序 ⇅
+      ul.chapter-list
+          a »内容简介
+          a »第1章 快完蛋了
+          a »第2章 取火
+          a »第3章 大概是自己不行
+          a »第4章 没办法
+          a »第5章 搞错了，不是猎物
+          a »第6章 不行！
+          a »第7章 罗夏
+          a »第8章 好好给我活着
+          a »第9章 你在做什么？
+          a »第10章 她想要什么都可以
+          a »第11章 我绝不要你
+          a »第12章 我要做族长
+          a »第13章 你来当
+          a »第14章 甜根草
+          a »第15章 男人们没回来
+          a »第16章 我有我的办法
+          a »第17章 不够谨慎
+          a »第18章 犹豫
+          a »第19章 要叫罗夏
+          a »第20章 回来了
+          a »第21章 关系存亡的秘密
+          a »第22章 神在眷顾他们
+          a »第23章 他不明白
+          a »第24章 装水的
+          a »第25章 诱捕
+          a »第26章 都取个名字吧
+          a »第27章 姓氏
+          a »第28章 也不知道哪去了
+          a »第29章 认可
+          a »第30章 不愿意
+          a »第31章 都有感情了
+          a »第32章 下次我也去
+          a »第33章 白大虎呢
+          a »第34章 他从鹰部落来
+          a »第35章 抓住那只小毛鼠
+          a »第36章 交换
+          a »第37章 有人找你们
+          a »第38章 该不会是他吧？
+          a »第39章 我没有部落
+          a »第40章 你回来了？
+          a »第41章 啥条件你才肯留下
+          a »第42章 要走？不能了
+          a »第43章 这个事情不着急
+          a »第44章 你是不是要说什么
+          a »第45章 再要一头
+          a »第46章 挖个陷阱
+          a »第47章 现在有了选择
+          a »第48章 有点凄凉的样子
+          a »第49章 阿爸阿妈说
+          a »第50章 要做一个门
+          a »第51章 等养好身子再说
+          a »第52章 换地方吧
+          a »第53章 死不了
+          a »第54章 鞋子
+          a »第55章 弄些土回来
+          a »第56章 试探
+          a »第57章 来了
+          a »第58章 请保密
+          a »第59章 果然很硬
+          a »第60章 被拿走了
+          a »第61章 石头
+          a »第62章 我加入
+          a »第63章 不要他
+          a »第64章 捕鱼
+          a »第65章 她想要的种子
+          a »第66章 要活的做什么？
+          a »第67章 我也想住这样的地方
+          a »第68章 这个事情得靠你们
+          a »第69章 掰倒了
+          a »第70章 我们做泥砖
+          a »第71章 这是，盐！
+          a »第72章 他们抢走了我们的东西
+          a »第73章 当然要试试
+          a »第74章 找土
+          a »第75章 你们从哪个部落来
+          a »第76章 为什么听她的
+          a »第77章 因为信仰
+          a »第78章 我们捕鱼
+          a »第79章 不仅能装水
+          a »第80章 还在这里
+          a »第81章 钓鱼
+          a »第82章 失败
+          a »第83章 我必须要试试
+          a »第84章 你不会水？
+          a »第85章 成功了
+          a »第86章 他们做了什么
+          a »第87章 不过一条死鱼
+          a »第88章 它要怎么办
+          a »第89章 就这么做
+          a »第90章 要保密
+          a »第91章 都来了
+          a »第92章 下马威
+          a »第93章 有巫医了
+          a »第94章 其实我真没病
+          a »第95章 我们来换点东西
+          a »第96章 那就给你吧
+          a »第97章 追上去
+          a »第98章 最佳诱饵
+          a »第99章 引开
+          a »第100章 不介意
+          a »第101章 长嘴有点可惜
+          a »第102章 这样分配不行
+          a »第103章 到时候拿去交换
+          a »第104章 应该能吃
+          a »第105章 可能会不一样
+          a »第106章 提炼食盐
+          a »第107章 感觉会吃大亏
+          a »第108章 集会
+          a »第109章 这个女人
+          a »第110章 重任交给你了
+          a »第111章 神母
+          a »第112章 你有更多的时间
+          a »第113章 太混乱
+          a »第114章 挑剔
+          a »第115章 别打
+          a »第116章 全要
+          a »第117章 可以叫它钱
+          a »第118章 你们听懂没？
+          a »第119章 算是个怪胎
+          a »第120章 这办法行不通
+          a »第121章 回到部落
+          a »第122章 他们打起来了
+          a »第123章 借宿
+          a »第124章 抱着我们的罐子跑了
+          a »第125章 要把鹿部落解决掉
+          a »第126章 要是我们部落也这么大
+          a »第127章 早上行动
+          a »第128章 鹿部落混乱
+          a »第129章 已经乱了
+          a »第130章 你敢不敢
+          a »第131章 我赢了
+          a »第132章 他怎么不姓松
+          a »第133章 也是个毛茸茸
+          a »第134章 以原始人的眼光
+          a »第135章 你知道脉搏吗
+          a »第136章 好转了
+          a »第137章 就是它呀
+          a »第138章 又怎么招惹你了
+          a »第139章 下次让我做
+          a »第140章 大概只有自己去试
+          a »第141章 变得很奇怪
+          a »第142章 是不是不舒服
+          a »第143章 这武器太好了
+          a »第144章 我们自己做
+          a »第145章 很多人
+          a »第146章 都是我们自己做的
+          a »第147章 暂时留着
+          a »第148章 吃了肚子会痛
+          a »第149章 这个狡猾的部落
+          a »第150章 我们挡不住
+          a »第151章 投降认败
+          a »第152章 本来是抢地盘来着
+          a »第153章 一个不落的都回来了
+          a »第154章 我说你可以就可以
+          a »第155章 都是年轻人呢
+          a »第156章 果然很原始人
+          a »第157章 你不急，我也不急
+          a »第158章 白大虎才愁人
+          a »第159章 还是得去一趟鹰部落
+          a »第160章 告知邻居
+          a »第161章 不如兼并了
+          a »第162章 单独约出来
+          a »第163章 就你们两个？
+          a »第164章 亲兄弟又如何
+          a »第165章 别的也行
+          a »第166章 成功交易
+          a »第167章 要更强大
+          a »第168章 用来酿酒
+          a »第169章 特长
+          a »第170章 先对付蛇部落
+          a »第171章 熬鹰
+          a »第172章 我下次找找
+          a »第173章 再问三次
+          a »第174章 酿酒了吗
+          a »第175章 上头了
+          a »第176章 这酒有毒？
+          a »第177章 生了小猪
+          a »第178章 加入
+          a »第179章 新品种食物
+          a »第180章 自己人是最重要的
+          a »第181章 肉丸子
+          a »第182章 有两头活的
+          a »第183章 你这个人真坏
+          a »第184章 做了个日历
+          a »第185章 新的小生命
+          a »第186章 离开部落
+          a »第187章 新的目的地
+          a »第188章 有啥感想
+          a »第189章 他不行
+          a »第190章 建筑高墙
+          a »第191章 铁矿石
+          a »第192章 没有比我更合适的
+          a »第193章 不如找我
+          a »第194章 狼跑了
+          a »第195章 神像
+          a »第196章 烧木炭
+          a »第197章 明年会更好
+          a »第198章 带媳妇回来了
+          a »第199章 狗里狗气
+          a »第200章 外族来访
+          a »第201章 让人在意的事情
+          a »第202章 可以跟我们买
+          a »第203章 她真的要这些骨头
+          a »第204章 以前你不是这么说的
+          a »第205章 这些骨头你们要怎么办
+          a »第206章 先不打草惊蛇
+          a »第207章 是时候了
+          a »第208章 不许出现别的
+          a »第209章 我们在这过夜
+          a »第210章 反正是有益处的
+          a »第211章 那我们就是最大部落了吧
+          a »第212章 是虾啊
+          a »第213章 好多人
+          a »第214章 跟他们打个招呼
+          a »第215章 我们去活捉神母
+          a »第216章 她相信
+          a »第217章 得手
+          a »第218章 说话的调调怪怪的
+          a »第219章 过来
+          a »第220章 有事情找你们
+          a »第221章 果然是抢劫
+          a »第222章 这样也算划算
+          a »第223章 来交换食物了
+          a »第224章 这两人归你
+          a »第225章 还要等等
+          a »第226章 你是特别的
+          a »第227章 是我做的
+          a »第228章 不能放着不管
+          a »第229章 再到盐湖
+          a »第230章 有人来了
+          a »第231章 不见了，回家
+          a »第232章 要练兵
+          a »第233章 良好后果
+          a »第234章 收获
+          a »第235章 大米饭
+          a »第236章 你们会来吗
+          a »第237章 还给他们
+          a »第238章 又到冬天
+          a »第239章 小马
+          a »第240章 期待
+          a »第241章 被瞩目的感觉
+          a »第242章 大部落也烦恼
+          a »第243章 也不是不愿意
+          a »第244章 大部落的架子
+          a »第245章 正好想找你们
+          a »第246章 毫不退让
+          a »第247章 收获很大
+          a »第248章 肯定会来
+          a »第249章 不能相信
+          a »第250章 我们什么也没做
+          a »第251章 成为一个整体
+          a »第252章 开个会
+          a »第253章 你们想得到什么
+          a »第254章 把食物送过来
+          a »第255章 谁知道他们诚不诚心
+          a »第256章 必须我来
+          a »第257章 不讲武德
+          a »第258章 结束
+      div.read-foot »《穿越原始，我的部落不可以完蛋！》由心跳创作，章节内容由网友上传整理，本站提供在
+  div.float-tools
+    button.theme-toggle-btn »夜间
+    button#toolTop
+      span.ft-txt »回顶部

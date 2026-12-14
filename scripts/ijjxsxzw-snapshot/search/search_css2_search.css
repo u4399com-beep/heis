@@ -1,0 +1,717 @@
+/* source: https://www.ijjxsxzw.com/skin/yellow/search.css?t=20261129o */
+  select::-ms-expand {
+    display: none;
+  }
+  .searchTitle h1 {
+    margin: 8px 0 0;
+    padding: 12px 14px;
+    border: 1px solid #f0d39a;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #fff8e8 0%, #fffef8 100%);
+    font-size: 18px;
+    line-height: 1.5;
+    color: #7a4b00;
+  }
+  /* 2026-10-24 去掉搜索条外框（原 padding 12px + 1px #f0d39a 边框 + #fffdf8 底） */
+  #searchTop {
+    margin-top: 14px;
+  }
+  html[data-theme="dark"] #searchTop {
+    background: none;
+  }
+  #search_download {
+    display: grid;
+    grid-template-columns: 84px 84px minmax(220px, 1fr) 86px;
+    gap: 0;
+  }
+  .sso_select_bg,
+  .sso_select_bg2,
+  .sso_select_bg3,
+  .sso_input,
+  .sso_button {
+    display: block;
+    border: 1px solid #d9b67d;
+    background: #fff;
+    min-height: 38px;
+    overflow: hidden;
+  }
+  .sso_select_bg2,
+  .sso_select_bg3 {
+    width: auto;
+  }
+  .sso_select_bg2 {
+    border-right: 0;
+    border-radius: 8px 0 0 8px;
+  }
+  .sso_select_bg3 {
+    border-right: 0;
+  }
+  .sso_select,
+  .sso_select2 {
+    display: block;
+    overflow: hidden;
+  }
+  .sso_select select,
+  .sso_select2 select {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    display: block;
+    width: 100%;
+    height: 36px;
+    line-height: 36px;
+    padding: 0 22px 0 8px;
+    border: 0;
+    border-radius: 0;
+    background: url(/skin/css/ico.png) #fff no-repeat right -104px center;
+    color: #5f3900;
+  }
+  .sso_select select:focus,
+  .sso_select2 select:focus {
+    outline: none;
+  }
+  .sso_input {
+    border-right: 0;
+  }
+  .sso_input input {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    width: 100%;
+    height: 36px;
+    line-height: 36px;
+    border: 0;
+    border-radius: 0;
+    text-indent: 8px;
+  }
+  .sso_button {
+    width: auto;
+    border-radius: 0 8px 8px 0;
+  }
+  .sso_button input {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    width: 100%;
+    height: 36px;
+    line-height: 36px;
+    border: 0;
+    padding: 0 16px;
+    border-radius: 0 8px 8px 0;
+    font-weight: 700;
+    color: #5f3900;
+    cursor: pointer;
+    background: linear-gradient(180deg, #fff5dc 0%, #ffe4b0 100%);
+  }
+  .sso_button input:hover {
+    background: linear-gradient(180deg, #ffefcd 0%, #ffd997 100%);
+  }
+  #searchList {
+    margin-top: 14px;
+    text-align: left;
+  }
+  #searchList em {
+    color: #ff0000;
+  }
+  .searchTopic {
+    position: relative;
+    margin: 14px 0 0;
+    padding: 10px 14px 10px 56px;
+    color: #4d3411;
+    font-size: 15px;
+    line-height: 1.5;
+    background: linear-gradient(180deg, #fffdf6 0%, #fff9ee 100%);
+    border: 1px solid #f6e8cc;
+    border-left: 4px solid #f8eedb;
+    border-bottom: 0;
+    border-radius: 12px 12px 0 0;
+    transition: border-left-color .2s ease, background-color .2s ease;
+  }
+  .search-rank {
+    position: absolute;
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    min-width: 28px;
+    height: 28px;
+    padding: 0 6px;
+    line-height: 28px;
+    text-align: center;
+    border-radius: 14px;
+    border: 1px solid #f1ddb3;
+    background: linear-gradient(180deg, #fff9ea 0%, #fff3dd 100%);
+    color: #9a6a17;
+    font-size: 13px;
+    font-weight: 700;
+    box-sizing: border-box;
+  }
+  .searchTopic a,
+  .searchTopic a:hover {
+    color: #174ea6;
+    font-weight: 700;
+    font-size: 16px;
+  }
+  .searchIntro {
+    margin: 0;
+    padding: 12px 14px;
+    color: #7b5a23;
+    line-height: 1.8;
+    background: #fffefd;
+    border-left: 4px solid #f8eedb;
+    border-right: 1px solid #f6e8cc;
+    transition: border-left-color .2s ease, background-color .2s ease;
+  }
+  .searchInfo {
+    margin: 0;
+    padding: 10px 14px 12px;
+    color: #8e836d;
+    line-height: 1.7;
+    background: #fffefd;
+    border: 1px solid #f6e8cc;
+    border-left: 4px solid #f8eedb;
+    border-top: 1px dashed #f0e1c2;
+    border-radius: 0 0 12px 12px;
+    word-break: break-all;
+    transition: border-left-color .2s ease, background-color .2s ease;
+  }
+  .searchTopic.is-hover,
+  .searchIntro.is-hover,
+  .searchInfo.is-hover {
+    border-left-color: #efbd64;
+  }
+  .searchTopic.is-hover {
+    background: linear-gradient(180deg, #fffaf0 0%, #fff5e7 100%);
+  }
+  .searchIntro.is-hover,
+  .searchInfo.is-hover {
+    background: #fffcf4;
+  }
+  .searchInfo a,
+  .searchInfo a:hover {
+    color: #6d5f4a;
+  }
+  .searchInfo a.g,
+  .searchInfo a:hover.g {
+    color: #2c7a2c;
+  }
+  .pager {
+    margin-top: 14px;
+    padding: 12px;
+    border: 1px solid #f0d39a;
+    border-radius: 10px;
+    background: #fffef8;
+    line-height: 1.9;
+  }
+  .pager a,
+  .pager b {
+    margin-right: 3px;
+  }
+  .layout aside .panel {
+    border: 1px solid #cfe9dc;
+    border-radius: 14px;
+    overflow: hidden;
+    background: linear-gradient(180deg, #f9fffc 0%, #f3fcf7 100%);
+    box-shadow: 0 6px 16px rgba(76, 138, 103, .08);
+  }
+  .layout aside .panel > h3 {
+    margin: 0;
+    padding: 12px 14px;
+    font-size: 16px;
+    color: #2f7d56;
+    background: linear-gradient(180deg, #ecfbf2 0%, #def5e8 100%);
+    border-left: 0 !important;
+    border-bottom: 1px solid #cfe9dc;
+  }
+  .layout aside .panel > h3::before {
+    display: none !important;
+    content: none !important;
+  }
+  .layout aside .panel .sideBox {
+    padding: 10px;
+  }
+  .layout aside .panel .topsideSpecial {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .layout aside .panel .topsideSpecial li {
+    margin: 0;
+  }
+  .layout aside .panel .topsideSpecial li a {
+    display: block;
+    padding: 8px 10px;
+    border: 1px solid #d5ecdf;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #2e6b4c;
+    text-decoration: none;
+    transition: all .18s ease;
+  }
+  .layout aside .panel .topsideSpecial li a:hover {
+    border-color: #9cd2b3;
+    background: #effaf4;
+    color: #1f7a4c;
+    transform: translateY(-1px);
+  }
+  @media (max-width: 768px) {
+    #search_download {
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .sso_select_bg2,
+    .sso_select_bg3,
+    .sso_input,
+    .sso_button {
+      border: 1px solid #d9b67d;
+      border-radius: 8px;
+    }
+    .sso_button input {
+      border-radius: 8px;
+    }
+    .searchTitle h1 {
+      font-size: 16px;
+      padding: 10px 12px;
+    }
+    .searchTopic {
+      font-size: 14px;
+      padding: 10px 12px 10px 50px;
+    }
+    .search-rank {
+      left: 10px;
+      min-width: 24px;
+      height: 24px;
+      line-height: 24px;
+      border-radius: 12px;
+      font-size: 12px;
+    }
+    .searchTopic a,
+    .searchTopic a:hover {
+      font-size: 15px;
+    }
+    .searchIntro,
+    .searchInfo {
+      padding-left: 12px;
+      padding-right: 12px;
+    }
+    .layout aside .panel .topsideSpecial {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+    }
+  }
+  /* ===== 2026-10-21 搜索栏:选中效果改为与边框同色系(原为浏览器默认蓝色描边);下拉框加向下箭头 ===== */
+  #search_download {
+    grid-template-columns: 100px 100px minmax(220px, 1fr) 86px;
+  }
+  .sso_select_bg2,
+  .sso_select_bg3,
+  .sso_input,
+  .sso_button {
+    position: relative;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  /* 选中的那一格整体描金边 + 柔光;外圈 1px 补上被 border-right:0 去掉的右边框 */
+  .sso_select_bg2:focus-within,
+  .sso_select_bg3:focus-within,
+  .sso_input:focus-within {
+    z-index: 1;
+    border-color: #c8963e;
+    box-shadow: 0 0 0 1px #c8963e, 0 0 0 4px rgba(232, 190, 110, .32);
+  }
+  .sso_input input:focus,
+  .sso_select2 select:focus,
+  .sso_button input:focus {
+    outline: none;
+  }
+  .sso_input input {
+    background: #fff;
+    color: #3d2a0c;
+    caret-color: #b8862f;
+  }
+  .sso_input input::placeholder {
+    color: #b9a27c;
+  }
+  .sso_select2 select {
+    padding: 0 24px 0 10px;
+    cursor: pointer;
+    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23b8862f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center / 10px 6px;
+    transition: background-color .15s ease;
+  }
+  .sso_select2 select:hover {
+    background-color: #fffaf0;
+  }
+  .sso_select2 select option {
+    color: #5f3900;
+    background: #fff;
+  }
+  .sso_button input:focus-visible {
+    box-shadow: inset 0 0 0 2px #c8963e;
+  }
+  @media (max-width: 768px) {
+    #search_download {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  html[data-theme="dark"] .sso_select_bg2:focus-within,
+  html[data-theme="dark"] .sso_select_bg3:focus-within,
+  html[data-theme="dark"] .sso_input:focus-within {
+    border-color: #8a6a2e;
+    box-shadow: 0 0 0 1px #8a6a2e, 0 0 0 4px rgba(224, 149, 74, .18);
+  }
+  html[data-theme="dark"] .sso_input input {
+    caret-color: #e0b48a;
+  }
+  html[data-theme="dark"] .sso_select2 select:hover {
+    background-color: #262a30;
+  }
+  html[data-theme="dark"] .sso_select2 select option {
+    color: #e0b48a;
+    background: #23272c;
+  }
+
+  /* 2026-10-21b 夜间搜索栏底部白线:各格容器底色仍是 #fff、边框仍是日间色,缩放有舍入时底部露出 1px 白底 */
+  .sso_button {
+    background: #ffe4b0;
+  }
+  html[data-theme="dark"] .sso_select_bg2,
+  html[data-theme="dark"] .sso_select_bg3,
+  html[data-theme="dark"] .sso_input {
+    background: #23272c;
+    border-color: #5a4630;
+  }
+  html[data-theme="dark"] .sso_button {
+    background: #3a2d15;
+    border-color: #5a4630;
+  }
+
+  /* 2026-10-21c 只有一页结果时 pager 为空,隐藏空的带边框容器 */
+  .pager:empty {
+    display: none;
+  }
+  /* 只含空白/换行时 :empty 不生效;:has 单独成条,老浏览器不认也不影响上一条 */
+  .pager:not(:has(a, b, span)) {
+    display: none;
+  }
+/* [2026-11-28] search result page: remove redundant nested borders */
+.searchTitle {
+  padding-bottom: 12px;
+}
+.searchTitle h1 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--ink, #1f2937);
+}
+.searchTitle h1 .new,
+.searchTitle h1 em {
+  color: #d9483b;
+  font-style: normal;
+}
+html[data-theme="dark"] .searchTitle h1 {
+  background: none;
+  border: 0;
+  color: #e5e7eb;
+}
+html[data-theme="dark"] .searchTitle h1 .new,
+html[data-theme="dark"] .searchTitle h1 em {
+  color: #f87171;
+}
+
+#searchTop {
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: none !important;
+}
+#search_download {
+  display: grid;
+  grid-template-columns: 100px 100px minmax(220px, 1fr) 86px;
+  gap: 0;
+  border: 1px solid rgba(180, 145, 92, 0.28);
+  border-radius: 10px;
+  background: #faf6ee;
+  overflow: hidden;
+  transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease;
+}
+#search_download:focus-within {
+  border-color: rgba(180, 145, 92, 0.65);
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(180, 145, 92, 0.16);
+}
+#search_download .sso_select_bg2,
+#search_download .sso_select_bg3,
+#search_download .sso_input,
+#search_download .sso_button {
+  position: relative;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  min-height: 38px;
+  overflow: visible;
+}
+#search_download .sso_button {
+  display: flex;
+}
+#search_download .sso_select_bg2:focus-within,
+#search_download .sso_select_bg3:focus-within,
+#search_download .sso_input:focus-within {
+  border: 0 !important;
+  box-shadow: none !important;
+  z-index: auto;
+}
+#search_download .sso_select_bg2::after,
+#search_download .sso_select_bg3::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 1px;
+  background: rgba(120, 100, 70, 0.18);
+  pointer-events: none;
+}
+#search_download .sso_select2 select {
+  display: block;
+  box-sizing: border-box;
+  margin: 0;
+  height: 38px;
+  line-height: 38px;
+  padding: 0 24px 0 12px;
+  color: #5c4b34;
+  background-color: transparent !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238c7a62' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 10px 6px;
+}
+#search_download .sso_select2 select:hover {
+  background-color: rgba(180, 145, 92, 0.09) !important;
+}
+#search_download .sso_input input {
+  display: block;
+  box-sizing: border-box;
+  margin: 0;
+  height: 38px;
+  line-height: 38px;
+  padding: 0 12px;
+  text-indent: 0;
+  background: transparent !important;
+  color: var(--ink, #1f2937);
+  caret-color: #8c6a32;
+}
+#search_download .sso_button input {
+  display: block;
+  width: 100%;
+  height: 38px;
+  line-height: 38px;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0 16px;
+  font-weight: 600;
+  background: #efe5d2;
+  color: #5c4524;
+  transition: background-color .15s ease, color .15s ease;
+}
+#search_download .sso_button input:hover {
+  background: #e6d8be;
+  color: #3f2e15;
+}
+html[data-theme="dark"] #search_download {
+  border-color: rgba(255, 255, 255, 0.09);
+  background: #23272c;
+}
+html[data-theme="dark"] #search_download:focus-within {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: #262b31;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.07);
+}
+html[data-theme="dark"] #search_download .sso_select_bg2::after,
+html[data-theme="dark"] #search_download .sso_select_bg3::after {
+  background: rgba(255, 255, 255, 0.09);
+}
+html[data-theme="dark"] #search_download .sso_select2 select {
+  color: #d1d5db;
+  background-color: transparent !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239ca3af' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+html[data-theme="dark"] #search_download .sso_select2 select:hover {
+  background-color: rgba(255, 255, 255, 0.04) !important;
+}
+html[data-theme="dark"] #search_download .sso_select2 select option {
+  color: #e5e7eb;
+  background: #23272c;
+}
+html[data-theme="dark"] #search_download .sso_input input {
+  background: transparent !important;
+  color: #e5e7eb;
+  caret-color: #e5e7eb;
+}
+html[data-theme="dark"] #search_download .sso_input input::placeholder {
+  color: #737880;
+}
+html[data-theme="dark"] #search_download .sso_button input {
+  background: rgba(255, 255, 255, 0.07);
+  color: #e5e7eb;
+}
+html[data-theme="dark"] #search_download .sso_button input:hover {
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+}
+@media (max-width: 768px) {
+  #search_download {
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+  }
+  #search_download .sso_select_bg2,
+  #search_download .sso_select_bg3 {
+    border-bottom: 1px solid rgba(120, 100, 70, 0.14) !important;
+  }
+  html[data-theme="dark"] #search_download .sso_select_bg2,
+  html[data-theme="dark"] #search_download .sso_select_bg3 {
+    border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+  }
+  #search_download .sso_select_bg3::after {
+    display: none;
+  }
+  #search_download .sso_button input {
+    border-radius: 0;
+  }
+}
+
+/* Search results: flat divider rows instead of nested bordered cards */
+#searchList.catalog {
+  margin-top: 12px;
+}
+#searchList.catalog .listbg {
+  margin: 0;
+  padding: 16px 10px 16px 112px;
+  border: 0;
+  border-bottom: 1px solid rgba(180, 155, 115, 0.22);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: background-color .15s ease;
+}
+#searchList.catalog .listbg:last-child {
+  border-bottom: 0;
+}
+#searchList.catalog .listbg:hover {
+  background: rgba(15, 118, 110, 0.03);
+  border-radius: 10px;
+}
+#searchList.catalog .listbg .img {
+  left: 6px;
+  top: 16px;
+  border-color: rgba(0, 0, 0, 0.08);
+  border-radius: 6px;
+  padding: 0;
+  overflow: hidden;
+}
+html[data-theme="dark"] #searchList.catalog .listbg {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+}
+html[data-theme="dark"] #searchList.catalog .listbg:last-child {
+  border-bottom: 0;
+}
+html[data-theme="dark"] #searchList.catalog .listbg:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+html[data-theme="dark"] #searchList.catalog .listbg .img {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Clean flat pager on search result page */
+.cenMain > .pager {
+  margin-top: 12px;
+  padding: 4px 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  line-height: normal;
+}
+.cenMain > .pager a[title="总数"] {
+  pointer-events: none;
+  padding: 0 6px 0 0 !important;
+  margin-right: 4px !important;
+  color: var(--muted, #6b7280) !important;
+  background: transparent !important;
+}
+.cenMain > .pager a[title="总数"] b {
+  font-weight: 500;
+}
+
+/* Borderless hot search pills & author card on search result page */
+.layout aside .panel .sr-hot a {
+  border: 0;
+  background: #f5efe4;
+  color: #5c5449;
+  transition: background-color .15s ease, color .15s ease;
+}
+.layout aside .panel .sr-hot a:hover {
+  background: rgba(15, 118, 110, 0.12);
+  color: #0f766e;
+}
+html[data-theme="dark"] .layout aside .panel .sr-hot a {
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .layout aside .panel .sr-hot a:hover {
+  background: rgba(94, 234, 212, 0.16);
+  color: #99f6e4;
+}
+.cenMain .sr-author {
+  border: 0;
+  background: #faf6ee;
+}
+.cenMain .sr-au-tags span {
+  border: 0;
+  background: rgba(15, 118, 110, 0.08);
+}
+html[data-theme="dark"] .cenMain .sr-author {
+  border: 0;
+  background: rgba(255, 255, 255, 0.04);
+}
+html[data-theme="dark"] .cenMain .sr-au-tags span {
+  border: 0;
+  background: rgba(94, 234, 212, 0.12);
+}
+
+
+/* [2026-11-29] mobile search result card alignment (match catalog scheme B) */
+@media (max-width: 680px) {
+  #searchList.catalog .listbg {
+    padding: 14px 8px 14px 8px;
+  }
+  #searchList.catalog .listbg .img {
+    left: auto;
+    top: auto;
+    margin: 0 11px 32px 0;
+  }
+  #searchList.catalog .listbg.m-has-cat .img {
+    margin-bottom: 62px;
+  }
+  #searchList.catalog .listbg > .fav-btn {
+    left: 8px;
+    top: 120px;
+  }
+  #searchList.catalog .listbg > .m-left-cat {
+    left: 8px;
+    top: 150px;
+  }
+  #searchList.catalog .listbg > .sr-intro {
+    display: block !important;
+    -webkit-line-clamp: unset !important;
+    overflow: visible !important;
+  }
+}

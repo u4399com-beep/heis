@@ -1,0 +1,13 @@
+/* 积分商城头像框（e/member/class/md_fenshop.php 的 md_frames()）：加在头像元素上 class="mdf mdf-<id>"。
+ * 用 box-shadow 在头像外面画几圈环 + 光晕，不受头像容器 overflow:hidden 裁切，圆形 / 方形头像都跟着圆角走。
+ * --mdf-gap：头像和彩环之间那一圈底色（夜间变深）；--mdf-w：环宽单位（小头像调细，见末尾） */
+.mdf { --mdf-w: 1px; --mdf-gap: #fff; }
+html[data-theme="dark"] .mdf, html.m-night_2 .mdf { --mdf-gap: #23272c; }
+.mdf-qingzhu { box-shadow: 0 0 0 calc(var(--mdf-w) * 2) var(--mdf-gap), 0 0 0 calc(var(--mdf-w) * 4) #2f8f83 !important; }
+.mdf-yingfen { box-shadow: 0 0 0 calc(var(--mdf-w) * 2) var(--mdf-gap), 0 0 0 calc(var(--mdf-w) * 4) #f08bb0, 0 0 calc(var(--mdf-w) * 8) calc(var(--mdf-w) * 3) rgba(240, 139, 176, .45) !important; }
+.mdf-mohen { box-shadow: 0 0 0 calc(var(--mdf-w) * 2) var(--mdf-gap), 0 0 0 calc(var(--mdf-w) * 4) #3b3b3b, 0 0 0 calc(var(--mdf-w) * 5.5) #a8a8a8 !important; }
+.mdf-xingye { box-shadow: 0 0 0 calc(var(--mdf-w) * 2) var(--mdf-gap), 0 0 0 calc(var(--mdf-w) * 4) #7b6cff, 0 0 0 calc(var(--mdf-w) * 6) #2d2a7a, 0 0 calc(var(--mdf-w) * 10) calc(var(--mdf-w) * 3) rgba(110, 100, 255, .45) !important; }
+.mdf-chiyan { box-shadow: 0 0 0 calc(var(--mdf-w) * 2) var(--mdf-gap), 0 0 0 calc(var(--mdf-w) * 4) #ff8a3d, 0 0 0 calc(var(--mdf-w) * 6) #d1265a, 0 0 calc(var(--mdf-w) * 10) calc(var(--mdf-w) * 3) rgba(255, 110, 60, .45) !important; }
+.mdf-liujin { box-shadow: 0 0 0 calc(var(--mdf-w) * 1.5) var(--mdf-gap), 0 0 0 calc(var(--mdf-w) * 3.5) #f2cf6b, 0 0 0 calc(var(--mdf-w) * 5) #b8862b, 0 0 0 calc(var(--mdf-w) * 6) #f7e2a1, 0 0 calc(var(--mdf-w) * 12) calc(var(--mdf-w) * 4) rgba(232, 185, 70, .55) !important; }
+/* 书友圈楼中楼回复的小头像（22px）环细一些 */
+.comment-item.is-reply .mdf { --mdf-w: .6px; }

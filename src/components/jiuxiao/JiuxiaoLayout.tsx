@@ -15,7 +15,6 @@ import { JiuxiaoHome } from './JiuxiaoHome'
 import { JiuxiaoBook } from './JiuxiaoBook'
 import { JiuxiaoRead } from './JiuxiaoRead'
 import { JiuxiaoCategory } from './JiuxiaoCategory'
-import { HomeIjj } from '../public/layouts/HomeIjj'
 import { fetchBooks } from '../public/data'
 import type { BookItem } from '../public/types'
 import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
@@ -44,9 +43,10 @@ function HomeContainer() {
     return () => { alive = false }
   }, [site.id])
 
-  // 首页 SEO(站点 TDK + WebSite/SearchAction 结构化数据): 这是首页的真实渲染容器,
+  // 首页 SEO(站点 TDK + WebSite/SearchAction 结构化数据): 这是九霄主题首页的真实渲染容器,
   // 旧 HomeView 里的 useSiteSEO 已不在渲染路径上, 不补则客户端标题停在加载占位。
-  // canonical 与地址栏同口径(query 风格 /?view=home&site=..; 伪静态默认站省略 site)
+  // canonical 与地址栏同口径(query 风格 /?view=home&site=..; 伪静态默认站省略 site)。
+  // (久久主题 ijj 不再经本壳: PublicSite 按 theme.layout 直接分发 IjjLayout)
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const style = site.pseudoStatic || 'query'
   const siteParam = siteParamFor(sites, site)
@@ -79,8 +79,6 @@ function HomeContainer() {
     ),
   })
 
-  // 主题布局分发: ijj 主题(久久小说下载网 1:1 复刻)渲染 HomeIjj, 其余渲染 JiuxiaoHome
-  if (theme.layout === 'ijj') return <HomeIjj books={books} loading={loading} />
   return <JiuxiaoHome books={books} loading={loading} />
 }
 

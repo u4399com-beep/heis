@@ -1,0 +1,5 @@
+/* source: https://www.ijjxsxzw.com/api/user_review_frames.css?v=20261027a */
+@import url("/e/member/fenshop/frames.css?v=20261024a");
+
+/* The shop frame replaces the review avatar's default border. */
+.user-review-item .ai-review-avatar.mdf { border: 0; }
