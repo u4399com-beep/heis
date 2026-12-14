@@ -45,6 +45,30 @@ export function usePublicOptional(): PublicCtxValue | null {
   return useContext(PublicCtx)
 }
 
+/**
+ * 站点上下文能否由地址推断 → 伪静态地址可省略 ?site=，保持 /book/xx.html 干净形态:
+ * - 默认站: 服务端解析链(显式 ?site= → 域名匹配 → 默认站)无参时回退到它
+ * - 域名匹配当前 host 的站点: 生产环境各站绑定独立域名, 地址本身已定位站点
+ * 仅用于伪静态风格; query 风格维持历史 URL 形态(canonical 零变化)。
+ * popstate 无 site 参数时不切换站点(当前 siteId 保持), 与省略语义一致。
+ */
+export function isSiteImplicit(sites: SiteInfo[], id: string | undefined): boolean {
+  if (!id) return false
+  const s = sites.find((x) => x.id === id)
+  if (!s) return false
+  if (s.isDefault) return true
+  return typeof window !== 'undefined' && s.domain === window.location.host
+}
+
+/**
+ * 视图 canonical/JSON-LD 用站点参数: 伪静态风格且站点可由地址推断 → 空串(省略 ?site=),
+ * 其余(含 query 风格)恒带 site id(维持历史 URL 形态)。与 viewToUrl 第二参同语义。
+ */
+export function siteParamFor(sites: SiteInfo[], site: SiteInfo): string {
+  if ((site.pseudoStatic || 'query') !== 'query' && isSiteImplicit(sites, site.id)) return ''
+  return site.id
+}
+
 /** PublicView → 伪静态视图键(home 无伪静态路径; keyword 的模板键为 tag) */
 const PUBLIC_TO_PSEUDO: Record<PublicView, PseudoViewKey | null> = {
   home: null, book: 'book', read: 'read', search: 'search', keyword: 'tag', category: 'category',

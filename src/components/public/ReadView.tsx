@@ -25,7 +25,7 @@ import { useEffect, useState } from 'react'
 import { Clock, Languages } from 'lucide-react'
 import { fetchChapter } from './data'
 import type { ChapterData } from './types'
-import { usePublic, viewToUrl } from './ctx'
+import { usePublic, viewToUrl, isSiteImplicit } from './ctx'
 import { formatWords, useSiteSEO } from './seo'
 import { ErrorState } from './bits'
 import { readOf } from '@/lib/crawl/themes'
@@ -253,7 +253,7 @@ function writeBookmark(bookId: string, entry: BookmarkEntry): void {
 }
 
 export function ReadView({ chapterId }: { chapterId?: string }) {
-  const { site, theme, navigate } = usePublic()
+  const { site, theme, navigate, sites } = usePublic()
   const [data, setData] = useState<ChapterData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -497,8 +497,11 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
   }, [readTimeBookId])
 
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  // canonical/OG 地址按站点伪静态风格生成(与地址栏一致; query 风格即原生查询串)
-  const readUrl = data ? viewToUrl({ view: 'read', chapterId: data.chapter.id }, site.id, site.pseudoStatic) : undefined
+  // canonical/OG 地址按站点伪静态风格生成(与地址栏一致; query 风格即原生查询串;
+  // 伪静态默认站/域名匹配站省略 ?site=, 与 PublicSite.navigate 同口径)
+  const readUrl = data
+    ? viewToUrl({ view: 'read', chapterId: data.chapter.id }, (site.pseudoStatic && site.pseudoStatic !== 'query' && isSiteImplicit(sites, site.id)) ? '' : site.id, site.pseudoStatic)
+    : undefined
   useSiteSEO({
     title: data ? `${data.chapter.title}_${data.book.name} - ${site.name}` : `阅读 - ${site.name}`,
     description: data ? `${data.book.name} ${data.chapter.title} 在线阅读，${formatWords(data.chapter.wordCount)}。` : undefined,

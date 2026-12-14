@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { ArrowLeftCircle } from 'lucide-react'
 import { getTheme } from '@/lib/crawl/themes'
 import { fetchSites } from './data'
-import { parseView, PublicProvider, viewToUrl, type PublicCtxValue, type ViewParams } from './ctx'
+import { parseView, PublicProvider, viewToUrl, isSiteImplicit, type PublicCtxValue, type ViewParams } from './ctx'
 import { useSiteSEO, withAlpha } from './seo'
 import { Sk } from './bits'
 import { JiuxiaoLayout } from '@/components/jiuxiao/JiuxiaoLayout'
@@ -103,14 +103,16 @@ export default function PublicSite({
   const pseudoStyle = site?.pseudoStatic || 'query'
 
   // 站内导航：setState + pushState（保留历史，后退可回上一视图）+ 回顶
-  // 地址按当前站伪静态风格生成(query 风格即原生查询串, 旧调用零变化)
+  // 地址按当前站伪静态风格生成(query 风格即原生查询串, 旧调用零变化);
+  // 伪静态风格且站点可由地址推断(默认站/域名匹配)时省略 ?site= 保持干净路径
   const navigate = useCallback(
     (p: ViewParams) => {
       setView(p)
-      window.history.pushState(null, '', viewToUrl(p, siteId, pseudoStyle))
+      const sp = pseudoStyle === 'query' ? siteId : (isSiteImplicit(sites, siteId) ? '' : siteId)
+      window.history.pushState(null, '', viewToUrl(p, sp, pseudoStyle))
       window.scrollTo({ top: 0 })
     },
-    [siteId, pseudoStyle],
+    [siteId, sites, pseudoStyle],
   )
 
   // embedMode 站点切换：切站点回首页并带 site 参数；同时解除主题预览覆盖(还原站点自身主题)
@@ -122,7 +124,9 @@ export default function PublicSite({
       setView(p)
       // 地址栏按「目标站」风格回首页: 清掉上一视图残留的伪静态路径(如 /book/x.html),
       // 否则首页视图挂在书籍路径上, 刷新会被 rewrite 回书籍页(首页本身统一 /?view=home)
-      window.history.pushState(null, '', viewToUrl(p, id, sites.find((s) => s.id === id)?.pseudoStatic))
+      const targetStyle = sites.find((s) => s.id === id)?.pseudoStatic || 'query'
+      const sp = targetStyle === 'query' ? id : (isSiteImplicit(sites, id) ? '' : id)
+      window.history.pushState(null, '', viewToUrl(p, sp, targetStyle))
       window.scrollTo({ top: 0 })
     },
     [sites],
@@ -156,8 +160,9 @@ export default function PublicSite({
   )
 
   // 首屏加载期 SEO 兜底（仅站点未就绪时接管 head；站点就绪后完全退位给各视图，防止父子互覆盖）
+  // 不再设置占位标题「站点加载中」: 前台 SSR 已按视图产出正式 <title>, 而本 effect 在
+  // enabled 翻 false 后提前返回不会还原 —— 没有自带 useSiteSEO 的视图会永久停在占位标题
   useSiteSEO({
-    title: '站点加载中',
     site: null,
     enabled: !site,
   })

@@ -8,7 +8,7 @@
 'use client'
 
 import { useEffect } from 'react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { JiuxiaoFooter } from './JiuxiaoFooter'
 import { JxDesktopNav, JxSectionsNav } from './JiuxiaoChrome'
 import { JiuxiaoHome } from './JiuxiaoHome'
@@ -18,7 +18,8 @@ import { JiuxiaoCategory } from './JiuxiaoCategory'
 import { HomeIjj } from '../public/layouts/HomeIjj'
 import { fetchBooks } from '../public/data'
 import type { BookItem } from '../public/types'
-import { usePublic } from '../public/ctx'
+import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
+import { useSiteSEO } from '../public/seo'
 
 export interface JiuxiaoViewParams {
   view: string
@@ -31,7 +32,7 @@ export interface JiuxiaoViewParams {
 }
 
 function HomeContainer() {
-  const { site, theme } = usePublic()
+  const { site, theme, sites } = usePublic()
   const [books, setBooks] = useState<BookItem[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -42,6 +43,41 @@ function HomeContainer() {
       .catch(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [site.id])
+
+  // 首页 SEO(站点 TDK + WebSite/SearchAction 结构化数据): 这是首页的真实渲染容器,
+  // 旧 HomeView 里的 useSiteSEO 已不在渲染路径上, 不补则客户端标题停在加载占位。
+  // canonical 与地址栏同口径(query 风格 /?view=home&site=..; 伪静态默认站省略 site)
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  const style = site.pseudoStatic || 'query'
+  const siteParam = siteParamFor(sites, site)
+  const homeCanonical = viewToUrl({ view: 'home' }, siteParam, style)
+  useSiteSEO({
+    title: site.title || `${site.name} - 精品小说在线阅读`,
+    description: site.description || `${site.name}提供各类小说在线阅读`,
+    keywords: site.keywords || '小说,在线阅读',
+    canonicalPath: homeCanonical,
+    site,
+    jsonLd: useMemo(
+      () => [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: site.name,
+          url: `${origin}/`,
+          description: site.description,
+          inLanguage: 'zh-CN',
+          potentialAction: {
+            '@type': 'SearchAction',
+            // 搜索入口地址与站内导航同口径(伪静态 /search/{q}.html; 默认站省略 site)
+            target: `${origin}${viewToUrl({ view: 'search', q: '{search_term_string}' }, siteParam, style).replace(encodeURIComponent('{search_term_string}'), '{search_term_string}')}`,
+            'query-input': 'required name=search_term_string',
+          },
+        },
+      ],
+      // origin 仅客户端可得(挂载后恒定), 不入依赖
+      [site.id, site.name, site.description, siteParam, style],
+    ),
+  })
 
   // 主题布局分发: ijj 主题(久久小说下载网 1:1 复刻)渲染 HomeIjj, 其余渲染 JiuxiaoHome
   if (theme.layout === 'ijj') return <HomeIjj books={books} loading={loading} />
@@ -90,6 +126,7 @@ export function JiuxiaoLayout({ view }: { view: JiuxiaoViewParams }) {
       <main
         className="min-h-screen transition-colors duration-300"
         style={{ background: theme.vars.bg, color: theme.vars.text, fontFamily: theme.vars.fontFamily }}
+        data-jx-view={view.view}
       >
         {view.view === 'home' && <HomeContainer />}
         {view.view === 'book' && <JiuxiaoBook bookId={view.bookId} />}

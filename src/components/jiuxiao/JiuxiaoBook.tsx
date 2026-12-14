@@ -7,7 +7,7 @@
 // ============================================================
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -20,10 +20,10 @@ import {
   Link2,
   Check,
 } from 'lucide-react'
-import { coverSrc } from '../public/seo'
+import { coverSrc, useSiteSEO } from '../public/seo'
 import { fetchBook, fetchBooks } from '../public/data'
 import type { BookDetail, BookItem, TocChapter } from '../public/types'
-import { usePublic } from '../public/ctx'
+import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
 import {
   bookRating,
   bookViews,
@@ -103,7 +103,7 @@ function CatalogSheet({
 }
 
 export function JiuxiaoBook({ bookId }: { bookId?: string }) {
-  const { site, navigate } = usePublic()
+  const { site, sites, navigate } = usePublic()
   const [detail, setDetail] = useState<{ _id: string; book: BookDetail; tocTotal: number; chapters: TocChapter[]; latestChapters: TocChapter[]; tags: { tag: string; hits: number }[] } | null>(null)
   const [err, setErr] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(false)
@@ -172,6 +172,40 @@ export function JiuxiaoBook({ bookId }: { bookId?: string }) {
   }
 
   const fresh = !!detail && detail._id === bookId && !err
+  // 视图 SEO: SPA 内切换视图后同步 TDK / canonical / JSON-LD(首载由 page.tsx SSR 产出;
+  // 否则客户端标题会停留在上一视图)。canonical 与地址栏同口径(伪静态默认站省略 ?site=)
+  const seoBook = fresh && detail ? detail.book : null
+  const siteTitle = site.title || site.name
+  const bookCanonical = seoBook
+    ? viewToUrl({ view: 'book', bookId: seoBook.id }, siteParamFor(sites, site), site.pseudoStatic)
+    : undefined
+  const bookOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+  useSiteSEO({
+    title: seoBook ? `${seoBook.name} - ${siteTitle}` : `书籍 - ${site.name}`,
+    description: seoBook ? (seoBook.intro || `${seoBook.author} ${seoBook.keywords}`.trim() || seoBook.name).slice(0, 200) : undefined,
+    keywords: seoBook?.keywords || site.keywords,
+    canonicalPath: bookCanonical,
+    site,
+    jsonLd: useMemo(
+      () =>
+        seoBook
+          ? [
+              {
+                '@context': 'https://schema.org',
+                '@type': 'Book',
+                name: seoBook.name,
+                author: { '@type': 'Person', name: seoBook.author },
+                description: (seoBook.intro || seoBook.name).slice(0, 200),
+                genre: seoBook.category,
+                inLanguage: 'zh-CN',
+                url: bookCanonical ? `${bookOrigin}${bookCanonical}` : `${bookOrigin}/`,
+              },
+            ]
+          : [],
+      // bookOrigin 仅客户端可得(挂载后恒定), 不入依赖
+      [seoBook?.id, seoBook?.name, seoBook?.author, seoBook?.intro, seoBook?.category, bookCanonical],
+    ),
+  })
   if (bookId && !fresh) {
     return (
       <div className="book-detail min-h-screen bg-gray-50 pb-24">

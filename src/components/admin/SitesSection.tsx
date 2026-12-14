@@ -372,7 +372,7 @@ export function SitesSection() {
           <SelectTrigger className="h-7 w-40 border-zinc-700 bg-zinc-950 text-xs" aria-label="批量设置伪静态规则">
             <SelectValue placeholder="伪静态规则" />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent className="admin-scroll max-h-64">
             {PSEUDO_STYLES.map((st) => (
               <SelectItem key={st.id} value={st.id} className="text-xs">
                 <span className="flex flex-col gap-0.5">
@@ -563,7 +563,7 @@ export function SitesSection() {
         <DialogContent className="admin-scroll max-h-[92vh] sm:max-w-[min(680px,96vw)] overflow-y-auto border-zinc-800 bg-zinc-900">
           <DialogHeader>
             <DialogTitle className="text-base text-zinc-100">{editing ? '编辑站点' : '新建站点'}</DialogTitle>
-            <DialogDescription className="text-xs text-zinc-500">TDK 用于前台 meta 标签, 偏移量使各站点书库切片不同</DialogDescription>
+            <DialogDescription className="text-xs text-zinc-500">TDK 用于前台 meta 标签, 偏移量使各站点书库切片不同, 伪静态规则决定该站 URL 形态</DialogDescription>
           </DialogHeader>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

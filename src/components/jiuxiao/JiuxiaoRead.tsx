@@ -23,7 +23,8 @@ import {
 } from 'lucide-react'
 import { fetchChapter, fetchBook } from '../public/data'
 import type { TocChapter } from '../public/types'
-import { usePublic } from '../public/ctx'
+import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
+import { formatWords, useSiteSEO } from '../public/seo'
 import { useJxTheme, JxGuestAvatar } from './JiuxiaoChrome'
 import { noop } from './tokens'
 
@@ -114,7 +115,7 @@ function CatalogSheet({
 }
 
 export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
-  const { navigate } = usePublic()
+  const { site, sites, navigate } = usePublic()
   const [dark, toggleDark] = useJxTheme()
   const [data, setData] = useState<Awaited<ReturnType<typeof fetchChapter>> | null>(null)
   const [err, setErr] = useState('')
@@ -129,6 +130,42 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
   // 加载态/错误态由 chapterId 与 data/err 推导, 不在 effect 里同步 setState
   const missing = !chapterId
   const fresh = !!data && data.chapter.id === chapterId && !err
+
+  // 视图 SEO: SPA 内切换后同步 TDK / canonical / Article JSON-LD(首载由 page.tsx SSR 产出)。
+  // canonical 与地址栏同口径(伪静态默认站省略 ?site=)
+  const seoCh = fresh ? data : null
+  const siteTitle = site.title || site.name
+  const readCanonical = seoCh
+    ? viewToUrl({ view: 'read', chapterId: seoCh.chapter.id }, siteParamFor(sites, site), site.pseudoStatic)
+    : undefined
+  const readOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+  useSiteSEO({
+    title: seoCh ? `${seoCh.chapter.title} - ${seoCh.book.name} - ${siteTitle}` : `阅读 - ${site.name}`,
+    description: seoCh ? `${seoCh.book.name} ${seoCh.chapter.title} 在线阅读，${formatWords(seoCh.chapter.wordCount)}。` : undefined,
+    keywords: seoCh?.book.keywords || site.keywords,
+    canonicalPath: readCanonical,
+    site,
+    jsonLd: useMemo(
+      () =>
+        seoCh
+          ? [
+              {
+                '@context': 'https://schema.org',
+                '@type': 'Article',
+                headline: seoCh.chapter.title,
+                name: seoCh.chapter.title,
+                isPartOf: { '@type': 'Book', name: seoCh.book.name },
+                author: { '@type': 'Person', name: seoCh.book.author },
+                inLanguage: 'zh-CN',
+                wordCount: seoCh.chapter.wordCount,
+                url: readCanonical ? `${readOrigin}${readCanonical}` : `${readOrigin}/`,
+              },
+            ]
+          : [],
+      // readOrigin 仅客户端可得(挂载后恒定), 不入依赖
+      [seoCh?.chapter.id, seoCh?.chapter.title, seoCh?.chapter.wordCount, seoCh?.book.name, seoCh?.book.author, readCanonical],
+    ),
+  })
 
   useEffect(() => {
     if (!chapterId) return

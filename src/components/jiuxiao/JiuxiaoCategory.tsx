@@ -9,10 +9,10 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
-import { coverSrc } from '../public/seo'
+import { coverSrc, useSiteSEO } from '../public/seo'
 import { fetchBooks, fetchCategories } from '../public/data'
 import type { BookItem, CategoryItem } from '../public/types'
-import { usePublic } from '../public/ctx'
+import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
 import { bookRating, fmtWan, timeAgo, statusTW, firstSent } from './tokens'
 
 const PAGE_SIZE = 24
@@ -38,7 +38,7 @@ export function JiuxiaoCategory({
   q?: string
   page?: number
 }) {
-  const { navigate } = usePublic()
+  const { site, sites, navigate } = usePublic()
   const [cats, setCats] = useState<CategoryItem[]>([])
   const [data, setData] = useState<{ total: number; books: BookItem[]; key: string } | null>(null)
 
@@ -75,6 +75,50 @@ export function JiuxiaoCategory({
       alive = false
     }
   }, [cat, catId, q, curPage])
+
+  // 视图 SEO: 排行/分类(cat)与站内搜索/标签落地(q)两类视图。首载由 page.tsx SSR 产出,
+  // 此处保证 SPA 内切换后标题不再停留在上一视图; canonical 与地址栏同口径(伪静态默认站省略 ?site=)。
+  // 搜索/标签页对搜索引擎无独立价值 → noindex(与 SSR robots 一致)
+  const siteTitle = site.title || site.name
+  const catOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+  const spParam = siteParamFor(sites, site)
+  const pageN = curPage > 1 ? curPage : undefined
+  // 单次 hook 调用(不可按 q 条件分支), 各字段按「搜索 / 分类」取值
+  const isSearch = !!q
+  const label = cat || '全部分类'
+  const listCanonical = viewToUrl(
+    isSearch ? { view: 'search', q, page: pageN } : { view: 'category', cat, page: pageN },
+    spParam,
+    site.pseudoStatic,
+  )
+  useSiteSEO({
+    title: isSearch ? `“${q}”的搜索结果 - ${siteTitle}` : cat ? `分类:${cat} - ${siteTitle}` : siteTitle,
+    description: isSearch
+      ? `${site.name}站内搜索“${q}”的结果页面`
+      : `${site.name}${label}下的小说列表，共 ${data?.total ?? 0} 本，支持在线阅读与TXT下载`,
+    keywords: (isSearch ? `${q},${site.keywords}` : `${label},${label}小说,${site.keywords}`).replace(/,+$/, ''),
+    robots: isSearch ? 'noindex,follow' : undefined,
+    canonicalPath: listCanonical,
+    site,
+    jsonLd: isSearch
+      ? [
+          {
+            '@context': 'https://schema.org',
+            '@type': 'SearchResultsPage',
+            name: `搜索 ${q}`,
+            url: `${catOrigin}${listCanonical}`,
+          },
+        ]
+      : [
+          {
+            '@context': 'https://schema.org',
+            '@type': 'CollectionPage',
+            name: `${label} - ${siteTitle}`,
+            url: `${catOrigin}${listCanonical}`,
+            isPartOf: { '@type': 'WebSite', name: site.name },
+          },
+        ],
+  })
 
   // 編輯精選: 当页评分最高的 8 本
   const picks = useMemo(() => {
