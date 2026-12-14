@@ -14,7 +14,8 @@
 // 规则配置(rule.clean.contentGuard):
 //   { enabled?: boolean, extraHardKeywords?: string[], extraSoftKeywords?: string[],
 //     threshold?: number, sampleContentLength?: number }
-//   enabled 缺省 true(本模块即鉴黄, 默认开启); 设 false 可对特定规则关闭(如医学类站点)
+//   enabled 缺省 false —— 鉴黄默认关闭(runner 仅在 enabled === true 时调用本模块);
+//   需要的规则显式设 enabled: true 开启(2026-12 用户指令: 关闭鉴黄拦截, 误杀代价高于漏拦)
 // ============================================================
 
 /** 硬关键词: 单命中即判非法(直白淫秽术语)。

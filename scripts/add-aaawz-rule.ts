@@ -118,7 +118,8 @@ const AAAWZ_RULE = {
     minChapterTextLength: 500,
     // 鉴黄守卫: 书名+简介+正文检测非法色情内容, 命中拒绝采集(书级跳过/章级清空标blocked)
     // aaawz 聚合多子库内容, 部分子库可能混入擦边/色情小说, 入口即拦截不入库
-    contentGuard: { enabled: true, threshold: 3, sampleContentLength: 3000 },
+    // 鉴黄守卫已全局关闭(2026-12 用户指令): 需要时把 enabled 改回 true
+    contentGuard: { enabled: false, threshold: 3, sampleContentLength: 3000 },
   },
 }
 

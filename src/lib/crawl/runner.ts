@@ -989,11 +989,11 @@ export class TaskRunner {
     const author = cleanTextField(parsed.author, 60, adPats) || cleanTextField(listFields?.author, 60, adPats) || '佚名'
 
     // 鉴黄守卫(对标关关 FilterNovel 扩展): 书名+简介检测非法色情内容, 命中即拒绝采集跳过。
-    // rule.clean.contentGuard 配置可选(enabled缺省true, extraHardKeywords/threshold可调);
-    // 医学/正规言情等误杀敏感站点可设 enabled:false 关闭。命中硬关键词/组合模式/软词阈值
-    // 任一即 block, 整本书不入库(不创建 Book 行), 任务统计计 skipped
+    // 默认关闭 —— 仅当 rule.clean.contentGuard.enabled === true 时显式开启(用户指令:
+    // 误杀代价高于漏拦, 且关键词表对正规言情/都市文易误伤); 开启后命中硬关键词/组合模式/
+    // 软词阈值任一即 block, 整本书不入库(不创建 Book 行), 任务统计计 skipped
     const guardCfg = (rule.clean as any)?.contentGuard as ContentGuardConfig | undefined
-    if (guardCfg?.enabled !== false) {
+    if (guardCfg?.enabled === true) {
       const verdict = detectIllegalBook(bookName, intro, guardCfg)
       if (verdict.blocked) {
         stats.skipped = (stats.skipped || 0) + 1
@@ -1623,9 +1623,10 @@ export class TaskRunner {
       } else {
         // 鉴黄检测(章节级): 书级检测漏网的色情正文在此拦截。命中即清空正文(content=null)
         // 并标 contentStatus='blocked' —— 不展示非法内容, 也不入增量重采队列(scanBookCompleteness
-        // 仅重采 empty/truncated/failed, blocked 永久跳过避免反复抓取同一非法章)
+        // 仅重采 empty/truncated/failed, blocked 永久跳过避免反复抓取同一非法章)。
+        // 与书级同口径: 默认关闭, 仅 clean.contentGuard.enabled === true 时生效
         const chGuard = (rule.clean as any)?.contentGuard as ContentGuardConfig | undefined
-        if (chGuard?.enabled !== false) {
+        if (chGuard?.enabled === true) {
           const chV = detectIllegalChapter(plainForTxt, chGuard)
           if (chV.blocked) {
             stats.skipped = (stats.skipped || 0) + 1

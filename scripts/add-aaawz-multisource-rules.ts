@@ -81,7 +81,8 @@ function buildSourceRule(siteid: string, sourceName: string) {
       normalize: true,
       fontMapFile: 'scripts/aaawz-font-map.json',
       minChapterTextLength: 500,
-      contentGuard: { enabled: true, threshold: 3, sampleContentLength: 3000 },
+      // 鉴黄守卫已全局关闭(2026-12 用户指令): 需要时把 enabled 改回 true
+      contentGuard: { enabled: false, threshold: 3, sampleContentLength: 3000 },
     },
   }
 }
