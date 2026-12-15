@@ -2,8 +2,11 @@
 // ensureSeeded — 开箱即用: 空库时自动写入默认站点/分类/规则/任务/演示书籍
 // 幂等: 按 site/rule/book/task 计数守卫, 已有数据则跳过
 // 被 src/instrumentation.ts (服务启动) 与 scripts/seed.ts (手动) 共用
+// 内置采集规则(aaawz 主规则/子库/久久小说)另由 src/lib/builtin-rules.ts
+// 版本化固化: 每次启动同步(缺失补建/版本升级), 与空库守卫无关
 // ============================================================
 import { db } from './db'
+import { ensureBuiltinRules } from './builtin-rules'
 
 const CATEGORIES = ['玄幻', '奇幻', '武侠', '仙侠', '都市', '言情', '历史', '军事', '游戏', '科幻', '悬疑', '灵异', '体育', '轻小说', '现实']
 
@@ -99,6 +102,16 @@ export async function ensureSeeded(): Promise<void> {
 
 async function doSeed(): Promise<void> {
   try {
+    // 0. 内置采集规则固化(每次启动同步, 与空库无关): 缺失自动补建/版本升级自动推送,
+    //    用户 enabled 开关与两次升级间的手工微调按版本保护不覆盖
+    const sync = await ensureBuiltinRules()
+    if (sync.created.length || sync.updated.length) {
+      console.log(
+        `[builtin-rules] 固化同步: 新建 ${sync.created.length} 条(${sync.created.join('、')})` +
+          (sync.updated.length ? `, 升级/收编 ${sync.updated.length} 条(${sync.updated.join('、')})` : ''),
+      )
+    }
+
     // 早退: 已有站点+规则 即视为已初始化 (不重复跑, 避免每次启动扫全表)
     const siteCount = await db.site.count()
     const ruleCount = await db.rule.count()
@@ -132,9 +145,13 @@ async function doSeed(): Promise<void> {
       console.log('[ensureSeeded] 默认站点: 九霄书城 (jiuxiao 主题)')
     }
 
-    // 3. 默认采集规则 (blqiuge 首页最近更新)
+    // 3. 默认采集规则 (blqiuge 首页最近更新): 按名查缺补建(内置规则同步可能已让
+    //    ruleCount>0, 不能再用计数守卫, 否则空库只装内置规则时演示任务拿不到规则)
     let ruleId = ''
-    if (ruleCount === 0) {
+    const blqExisting = await db.rule.findFirst({ where: { name: '笔趣阁(www.blqiuge.cc)·首页最近更新采集' } })
+    if (blqExisting) {
+      ruleId = blqExisting.id
+    } else {
       const rule = await db.rule.create({
         data: {
           name: '笔趣阁(www.blqiuge.cc)·首页最近更新采集',
@@ -145,9 +162,6 @@ async function doSeed(): Promise<void> {
       })
       ruleId = rule.id
       console.log('[ensureSeeded] 默认规则: blqiuge 首页最近更新')
-    } else {
-      const existing = await db.rule.findFirst({ where: { name: { contains: '首页最近更新' } } })
-      ruleId = existing?.id || ''
     }
 
     // 4. 演示书籍 (前台开箱即有内容可看, 不必等采集)

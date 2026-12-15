@@ -419,7 +419,19 @@ export function RulesSection() {
                           ariaLabel={`选择规则「${r.name}」`}
                         />
                       </TableCell>
-                      <TableCell className="font-medium text-zinc-200">{r.name}</TableCell>
+                      <TableCell className="font-medium text-zinc-200">
+                        <span className="inline-flex items-center gap-1.5">
+                          {r.name}
+                          {(r.description || '').includes('[内置规则') && (
+                            <span
+                              className="inline-flex shrink-0 items-center rounded border border-violet-500/40 bg-violet-500/10 px-1 py-px text-[10px] font-normal leading-none text-violet-300"
+                              title="系统内置采集规则: 启动时自动恢复, 不可删除(可停用)"
+                            >
+                              内置
+                            </span>
+                          )}
+                        </span>
+                      </TableCell>
                       <TableCell className="max-w-[320px] truncate text-xs text-zinc-500" title={r.description || ''}>
                         {r.description || '-'}
                       </TableCell>
@@ -470,7 +482,14 @@ export function RulesSection() {
                             variant="ghost"
                             size="sm"
                             className="h-7 gap-1 px-2 text-xs text-red-400/80 hover:text-red-400"
-                            onClick={() => setDeleting(r)}
+                            onClick={() => {
+                              // 客户端预拦截(与服务端 403 同口径): 内置规则只允许停用
+                              if ((r.description || '').includes('[内置规则')) {
+                                toast.info(`「${r.name}」是系统内置采集规则, 不可删除; 如需停止使用请关闭启用开关`)
+                                return
+                              }
+                              setDeleting(r)
+                            }}
                           >
                             <Trash2 className="h-3 w-3" />
                             删除

@@ -2,6 +2,7 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { collectRegexIssues } from '@/lib/crawl/types'
+import { isBuiltinRuleDescription } from '@/lib/builtin-rules'
 import { withGuard, str, isPlainObject, validateCuid } from '../../../_lib/http'
 
 /** 规则配置序列化: 对象→JSON字符串; 字符串→原样; 均限制大小 */
@@ -65,6 +66,10 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
     if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const exist = await db.rule.findUnique({ where: { id } })
     if (!exist) return fail('规则不存在', 404)
+    // 内置规则固化保护: 只允许停用, 不允许删除(启动同步会自动补回, 删了白删)
+    if (isBuiltinRuleDescription(exist.description)) {
+      return fail(`「${exist.name}」是系统内置采集规则, 不可删除; 如需停止使用请关闭启用开关`, 403)
+    }
     const inUse = await db.task.count({ where: { ruleId: id } })
     if (inUse > 0) return fail(`该规则被 ${inUse} 个采集任务引用, 请先删除任务`)
     try {
