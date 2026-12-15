@@ -15,6 +15,7 @@ import {
   FileDown,
   FolderTree,
   Globe,
+  Languages,
   LayoutDashboard,
   Link2,
   ListChecks,
@@ -33,6 +34,7 @@ import { DownloadsSection } from './DownloadsSection'
 import { LinksSection } from './LinksSection'
 import { SettingsSection } from './SettingsSection'
 import { CleanSection } from './CleanSection'
+import { TranslateSection } from './TranslateSection'
 
 type SectionKey =
   | 'dashboard'
@@ -45,6 +47,7 @@ type SectionKey =
   | 'themes'
   | 'downloads'
   | 'clean'
+  | 'translate'
   | 'settings'
 
 const NAV: { key: SectionKey; label: string; icon: typeof LayoutDashboard }[] = [
@@ -57,6 +60,7 @@ const NAV: { key: SectionKey; label: string; icon: typeof LayoutDashboard }[] = 
   { key: 'links', label: '友链链轮', icon: Link2 },
   { key: 'themes', label: '主题模板', icon: Palette },
   { key: 'downloads', label: 'TXT下载', icon: FileDown },
+  { key: 'translate', label: '内容翻译', icon: Languages },
   { key: 'clean', label: '数据清洗', icon: Sparkles },
   { key: 'settings', label: '系统设置', icon: Settings },
 ]
@@ -113,6 +117,8 @@ export default function AdminApp({ onPreviewSite }: { onPreviewSite?: (themeId?:
         return <DownloadsSection preselectBookId={downloadPreselect} onConsumedPreselect={() => setDownloadPreselect(null)} />
       case 'clean':
         return <CleanSection />
+      case 'translate':
+        return <TranslateSection />
       case 'settings':
         return <SettingsSection />
       case 'dashboard':

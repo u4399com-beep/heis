@@ -40,7 +40,7 @@ export function isInstantLang(lang: string): boolean {
 }
 
 // ---------- translate-service 调用 ----------
-const TRANSLATE_SERVICE_URL = process.env.TRANSLATE_SERVICE_URL || 'http://127.0.0.1:3016'
+export const TRANSLATE_SERVICE_URL = process.env.TRANSLATE_SERVICE_URL || 'http://127.0.0.1:3016'
 
 /** translate-service 健康检查(供 admin 面板探测服务是否可用) */
 export async function checkTranslateService(): Promise<{ ok: boolean; langs?: string[]; error?: string }> {
@@ -64,8 +64,9 @@ async function callTranslateService(text: string, fromLang: string, toLang: stri
   if (!text || !text.trim()) return text || ''
   try {
     const ctrl = new AbortController()
-    // 单段翻译超时 120s(长章节正文翻译耗时; CPU MT ~1000字/10s)
-    const timer = setTimeout(() => ctrl.abort(), 120_000)
+    // 单段翻译超时 15min(LLM 引擎 hymt(CPU 1.8B)逐段翻译慢, 700字块最坏 ~4min;
+    // service 端已分块, 此处只需覆盖单块最坏耗时 + 网络/排队余量)
+    const timer = setTimeout(() => ctrl.abort(), 900_000)
     const res = await fetch(`${TRANSLATE_SERVICE_URL}/translate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -171,25 +172,32 @@ export async function translateBookField(
 // ---------- 后台自动翻译(采集收尾时 fire-and-forget) ----------
 // 进程内单例队列: 同时只翻译一本书(CPU MT 单核跑, 并发多书互相抢资源反而更慢)。
 // 后续书籍入队后排队等待; 当前书翻译完毕后自动取下一本。
-const translateQueue: string[] = []
+interface TranslateJob {
+  bookId: string
+  /** 试译章数(缺省全本) */
+  limit?: number
+}
+const translateQueue: TranslateJob[] = []
 let isTranslating = false
+let currentJob: TranslateJob | null = null
 
-/** 后台自动翻译一本书: 采集收尾时由 runner 调用。
+/** 后台自动翻译一本书: 采集收尾时由 runner 调用 / 管理端手动触发。
  *  - fire-and-forget: 不阻塞采集循环, 翻译在后台逐章进行
  *  - 队列锁: 同时只翻译一本书, 多书自动排队(防 CPU 过载)
  *  - 翻译服务不可用时静默跳过(不报错, 不阻塞)
  *  - 断点续译: 已完成的章节自动跳过(增量采集时只译新增章)
+ *  - opts.limit: 只译前 N 章(试译用; 缺省全本)
  *  返回 true=已入队(或已在队列中), false=翻译服务不可用已跳过 */
-export async function autoTranslateBook(bookId: string, bookName?: string): Promise<boolean> {
+export async function autoTranslateBook(bookId: string, bookName?: string, opts?: { limit?: number }): Promise<boolean> {
   // 翻译服务不可用 → 静默跳过(不阻塞采集)
   const svc = await checkTranslateService()
   if (!svc.ok) return false
 
   // 已在队列中或正在翻译 → 不重复入队
-  if (translateQueue.includes(bookId) || isTranslating && translateQueue[0] === bookId) return true
+  if (translateQueue.some((it) => it.bookId === bookId) || isTranslating && currentJob?.bookId === bookId) return true
 
-  translateQueue.push(bookId)
-  console.log(`[translate] 入队: ${bookName || bookId} (队列${translateQueue.length})`)
+  translateQueue.push({ bookId, limit: opts?.limit })
+  console.log(`[translate] 入队: ${bookName || bookId} (队列${translateQueue.length}${opts?.limit ? `, 试译前${opts.limit}章` : ''})`)
 
   // 触发队列处理(如未在跑)
   if (!isTranslating) {
@@ -203,19 +211,21 @@ async function processTranslateQueue(): Promise<void> {
   if (isTranslating) return
   isTranslating = true
   while (translateQueue.length > 0) {
-    const bookId = translateQueue[0]
+    const job = translateQueue[0]
+    currentJob = job
     try {
       const book = await db.book.findUnique({
-        where: { id: bookId },
+        where: { id: job.bookId },
         select: { name: true },
       }).catch(() => null)
-      console.log(`[translate] 开始翻译: ${book?.name || bookId}`)
-      const result = await batchTranslateBook(bookId)
-      console.log(`[translate] 完成: ${book?.name || bookId} 总${result.total} 译${result.translated} 跳${result.skipped} 败${result.failed}`)
+      console.log(`[translate] 开始翻译: ${book?.name || job.bookId}${job.limit ? `(试译前${job.limit}章)` : ''}`)
+      const result = await batchTranslateBook(job.bookId, { limit: job.limit })
+      console.log(`[translate] 完成: ${book?.name || job.bookId} 总${result.total} 译${result.translated} 跳${result.skipped} 败${result.failed}`)
     } catch (e: any) {
-      console.error(`[translate] 失败 ${bookId}:`, e?.message || e)
+      console.error(`[translate] 失败 ${job.bookId}:`, e?.message || e)
     } finally {
       translateQueue.shift()
+      currentJob = null
     }
   }
   isTranslating = false
@@ -224,15 +234,16 @@ async function processTranslateQueue(): Promise<void> {
 // ---------- 批量翻译(管理员手动触发 / 自动翻译队列内部调用) ----------
 /** 批量翻译一本书的全部章节为英文。
  *  逐章翻译(避免并发压垮 CPU MT), 每章完成后立即入库, 支持断点续译(已完成的跳过)。
- *  返回 { total, translated, skipped, failed } */
+ *  opts.limit 只译前 N 章(试译); 返回 { total, translated, skipped, failed } */
 export async function batchTranslateBook(
   bookId: string,
-  opts?: { onProgress?: (done: number, total: number) => void },
+  opts?: { onProgress?: (done: number, total: number) => void; limit?: number },
 ): Promise<{ total: number; translated: number; skipped: number; failed: number }> {
   const chapters = await db.chapter.findMany({
     where: { bookId, fetched: true },
     select: { id: true, title: true, content: true, storage: true, filePath: true },
     orderBy: { idx: 'asc' },
+    ...(opts?.limit && opts.limit > 0 ? { take: Math.floor(opts.limit) } : {}),
   })
 
   // 书籍级字段(name/intro)
