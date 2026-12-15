@@ -57,8 +57,8 @@ export const HOST_GATE_RATE_LIMIT_MAX_MS = 120_000
 // 0.5 req/s), threads 并发被准入节奏锁死, 快站点在长间隔下大量空等。
 // 方案: 准入节奏实际判定用 minGapMs × rateScale —— 站点健康(连续成功)时 rateScale
 // 累进下调(最低 0.3, 即节奏压到基线 30% ≈ 3.3req/s@2000ms), 任一失败/429 立即回 1.0
-// (慢加急退, 与 per-book speedupMultiplier 对偶; HostGate 层是 per-host 细粒度,
-// 与 per-book 层叠加但不冲突 —— 前者看 host 健康度, 后者看书内成功链)。
+// (慢加急退, 与下方 speedup 间隔加速层对偶; HostGate 层是 per-host 细粒度, 两层相乘
+// = 最终节奏 —— 前者看 host 健康度缩准入判定, 后者缩 runner 请求间隔)。
 // 安全: 429 全站停手窗(rateLimitedUntil)与降额链(limit--)原样保留, rateScale 只缩
 // "准入间隔"不动"在飞上限"; 最低 0.3 保证 2000ms 配置下同站不低于 1.67req/s 的礼貌节奏。
 /** rateScale 累进步长(每次下调幅度) */
@@ -67,6 +67,28 @@ const RATE_SCALE_STEP = 0.15
 const RATE_SCALE_MIN = 0.3
 /** 连续成功 ≥N 次下调一档 rateScale */
 const RATE_SCALE_STREAK = 12
+
+// ---------- 同站健康自适应加速(原 runner per-book 层迁入, per-host 持久化) ----------
+// 原 runner.ts 的 speedup(speedupLevel/successSinceLastSpeedup)挂在 per-book
+// SharedContentState 上: 每本书/每轮补漏都要 25×3 次成功重新预热到满档, 增量轮次
+// (每书仅数章新章)永远到不了满档 → 长期节流在基线节奏(慢 2~3 倍)。
+// 迁到 host 层后: 站点健康度是【站】的属性而非书内状态 —— 同 host 跨书/跨轮/跨任务
+// 共享同一档位, 满档节奏即刻生效; 任一失败/429 瞬时回档(慢加急退语义不变)。
+// 与 rateScale(hh-a)对偶成双层: rateScale 管 HostGate 准入侧(12 成功/档, 下限 0.3),
+// speedup 管 runner 请求间隔侧(25 成功/档, 下限 ×0.45), 两层相乘 = 最终节奏。
+/** 连续成功 ≥N 次升一档 speedup */
+const SPEEDUP_SUCCESS_THRESHOLD = 25
+/** runner 请求间隔加速档位(×基线), 满档 0.45 与原 runner 层一致 */
+export const SPEEDUP_MULTIPLIERS = [1.0, 0.8, 0.6, 0.45] as const
+
+/** speedup 升档事件(reportHostSuccess 命中升档时返回, 供 runner 写 taskLog 观测) */
+export interface HostSpeedupEvent {
+  host: string
+  /** 升档后的档位(1..SPEEDUP_MULTIPLIERS.length-1) */
+  level: number
+  /** 升档后的间隔乘数 */
+  multiplier: number
+}
 
 interface Waiter {
   timer: ReturnType<typeof setTimeout> | null
@@ -120,6 +142,10 @@ interface HostState {
   rateScale: number
   /** rateScale 下调计数链(连续成功累计, 达 RATE_SCALE_STREAK 下调一档并清零) */
   rateScaleStreak: number
+  /** runner 间隔加速档位(0..SPEEDUP_MULTIPLIERS.length-1), 健康累进, 失败/429 回 0 */
+  speedupLevel: number
+  /** speedup 升档计数链(连续成功累计, 达 SPEEDUP_SUCCESS_THRESHOLD 升一档并清零) */
+  speedupStreak: number
 }
 
 // ---------- globalThis 单例(防 dev 热重载多实例各记一套账) ----------
@@ -184,6 +210,8 @@ function stateOf(host: string, baseLimit: number): HostState {
       penaltyTimer: null,
       rateScale: 1.0,
       rateScaleStreak: 0,
+      speedupLevel: 0,
+      speedupStreak: 0,
     }
     map.set(host, st)
   }
@@ -345,10 +373,12 @@ export function releaseHostGate(ticket: HostGateTicket): void {
 
 /** 同 host 连续成功≥10 次 → limit+1(不超过配置基准); 任一失败清零成功链。
  *  hh-a: 连续成功 ≥RATE_SCALE_STREAK 次 → rateScale 下调一档(准入节奏累进提速,
- *  最低 RATE_SCALE_MIN); 与 limit 回升独立计链(两个健康信号不互相干扰) */
-export function reportHostSuccess(url: string): void {
+ *  最低 RATE_SCALE_MIN); 与 limit 回升独立计链(两个健康信号不互相干扰)。
+ *  迁入层: 连续成功 ≥SPEEDUP_SUCCESS_THRESHOLD 次 → speedupLevel 升一档(runner 间隔
+ *  侧加速, 满档封顶), 命中升档返回事件(供 runner 写观测日志), 否则返回 null */
+export function reportHostSuccess(url: string): HostSpeedupEvent | null {
   const st = gates().get(hostGateKeyOf(url))
-  if (!st) return
+  if (!st) return null
   st.failStreak = 0
   st.successStreak++
   if (st.successStreak >= RECOVER_SUCCESS_STREAK && st.limit < st.baseLimit) {
@@ -364,6 +394,25 @@ export function reportHostSuccess(url: string): void {
       pump(st) // 节奏缩放放宽, 排队者提前到点(仍过全部判定)
     }
   }
+  // 间隔加速链(原 runner per-book 层): 连续成功达阈值升一档, 满档封顶
+  let ev: HostSpeedupEvent | null = null
+  if (st.speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
+    st.speedupStreak++
+    if (st.speedupStreak >= SPEEDUP_SUCCESS_THRESHOLD) {
+      st.speedupStreak = 0
+      st.speedupLevel++
+      ev = { host: st.host, level: st.speedupLevel, multiplier: SPEEDUP_MULTIPLIERS[st.speedupLevel] }
+      pump(st) // 间隔侧加速不影响准入判定, pump 仅例行复查(排队者过节流判定)
+    }
+  }
+  return ev
+}
+
+/** runner 请求间隔加速乘数(×基线): host 有账本取当前档位, 无账本回基线 1.0。
+ *  每次请求间隔计算时读取(准实时), 升降档下一请求即生效 */
+export function hostSpeedupMultiplier(url: string): number {
+  const st = gates().get(hostGateKeyOf(url))
+  return st ? SPEEDUP_MULTIPLIERS[st.speedupLevel] : SPEEDUP_MULTIPLIERS[0]
 }
 
 /**
@@ -379,6 +428,9 @@ export function reportHostFailure(url: string): HostGateDerateEvent | null {
   // hh-a: 任一失败立即回退到基线节奏(慢加急退对偶: 提速是累进的, 回退是瞬时的)
   st.rateScale = 1.0
   st.rateScaleStreak = 0
+  // 迁入层: 间隔加速档位同步回档(与 rateScale 同口径)
+  st.speedupLevel = 0
+  st.speedupStreak = 0
   const now = Date.now()
   if (st.failStreak >= DERATE_FAIL_STREAK && now >= st.penaltyUntil) {
     st.penaltyUntil = now + DERATE_COOLDOWN_MS
@@ -413,6 +465,8 @@ export function reportHostRateLimited(url: string, retryAfterMs?: number): boole
   st.rateLimitedUntil = until
   st.rateScale = 1.0 // hh-a: 限流冷却伴随节奏回退(冷却结束后从基线重新累进)
   st.rateScaleStreak = 0
+  st.speedupLevel = 0 // 迁入层: 间隔加速档位同步回档
+  st.speedupStreak = 0
   pump(st) // 立即复查: 若有等待者则安排 penaltyTimer 到点唤醒(pump 内冷却判定会拦住放行)
   return true
 }
@@ -434,6 +488,10 @@ export function hostGateSnapshot(url: string): {
   lastAdmitAt: number
   /** 准入节奏缩放(hh-a; 1.0=基线) */
   rateScale: number
+  /** 间隔加速档位(迁入层; 0=基线) */
+  speedupLevel: number
+  /** 间隔加速乘数(×基线; 1.0=基线) */
+  speedupMultiplier: number
 } | null {
   const host = hostGateKeyOf(url)
   const st = gates().get(host)
@@ -450,6 +508,8 @@ export function hostGateSnapshot(url: string): {
     minGapMs: st.minGapMs,
     lastAdmitAt: st.lastAdmitAt,
     rateScale: st.rateScale,
+    speedupLevel: st.speedupLevel,
+    speedupMultiplier: SPEEDUP_MULTIPLIERS[st.speedupLevel],
   }
 }
 

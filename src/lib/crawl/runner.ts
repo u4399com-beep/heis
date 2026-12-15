@@ -9,7 +9,7 @@
 import { db } from '@/lib/db'
 import { type RuleConfig, type TocItem, type FetchConfig, parseRuleConfig, sanitizeFetchConfig } from './types'
 import { fetchPage, fetchBinary, checkBrowser, type FetchResult, effectiveHostGateLimit } from './fetcher'
-import { acquireHostGate, releaseHostGate, reportHostSuccess, reportHostFailure, reportHostRateLimited, hostGateSnapshot, hostGateKeyOf } from './hostgate'
+import { acquireHostGate, releaseHostGate, reportHostSuccess, reportHostFailure, reportHostRateLimited, hostGateSnapshot, hostGateKeyOf, hostSpeedupMultiplier } from './hostgate'
 import { parseList, parseBook, parseToc, parseContent, parseJsonBody, absolutize } from './parser'
 import { cleanContentHtml, cleanIntro, cleanChapterTitle, cleanTextField, applyFontMap, t2sText } from './cleaner'
 import { ensureFontMap } from './fontmap'
@@ -124,19 +124,16 @@ interface BookManifest {
   finalized: boolean
 }
 
-/** Phase B 跨书共享状态 —— 原 crawlOneBook 闭包内的熔断/加速/pending buffer 提为全局,
- *  跨书并行 worker 共享同一份状态机 */
+/** Phase B 跨书共享状态 —— 原 crawlOneBook 闭包内的熔断/pending buffer 提为全局
+ *  (加速档位已迁至 hostgate per-host 持久层, 不再属于 per-book 状态) */
 interface SharedContentState {
   consecutiveErrs: number
-  speedupLevel: number
-  successSinceLastSpeedup: number
   pendingUpdates: PendingWrite[]
   pendingCreates: Omit<PendingWrite, 'chId'>[]
   done: number                       // 全局已采集计数(含 placeholder/no-url)
   batchSeq: number
   lastLoggedThread: number
   lastLoggedInterval: number
-  lastLoggedSpeedupLevel: number
 }
 
 /** 单章采集结果 —— crawlChapterTask 返回, 供 crawlBookContent 统计/熔断/per-book 跟踪 */
@@ -151,20 +148,21 @@ const CIRCUIT_ERROR_LIMIT = 20
  *  而非连败降额链; 403/验证码等其余特征维持既有降额链不变 */
 const RATE_LIMIT_HINT_RE = /429|rate[ _-]?limit|too many requests/i
 
-/** 66: 自适应加速(采集效率) —— 站点稳定时主动降低 minGapMs, 提升吞吐。
- *  现有 61 退避链只在【失败】时把 interval 放大(backoffMultiplier>1), 站点健康时
- *  interval 恒等于用户配的 baseInterval 不放松 —— 800 章@2000ms 配置 = 1600s 下限,
- *  即便站点其实能扛 1000ms 节奏也不松手。本层补"加速"侧: 自连续无错章节累计到阈值
- *  起逐档下调 effective interval(0.8→0.6→0.45 三档), 任意失败立即归零回原始节奏。
- *  安全设计: ① 只在 consecutiveErrs=0 时累计(successCount>0 已隐含) ② 失败立即归零
- *  与 61 退避链形成"慢加急退"对偶(站点抖动一秒即回基线) ③ 下限钳 300ms 防异常加速
- *  ④ 不改 baseInterval(在线调参/DB 配置语义不变), 仅乘入 effective interval
- *  ⑤ 不影响 batchSize 推导(基于 effective interval, 降到 <3000 时 4x 预取自动启用)
- *  调参(效率优化轮): 阈值 50→25(更快探测到站点健康), 档位 [0.85,0.7,0.6]→[0.8,0.6,0.45]
- *  (更激进降速; 0.45 档在 1000ms 基线 = 450ms 间隔, 仍高于多数源站 WAF 容忍下限) */
-const SPEEDUP_SUCCESS_THRESHOLD = 25
+/** 66: 自适应加速已迁至 hostgate.ts(per-host 持久层) —— 原 per-book 层每本书/每轮
+ *  补漏都要 25×3 次成功重新预热到满档, 增量轮次(每书仅数章新章)永远到不了满档,
+ *  长期节流在基线节奏(慢 2~3 倍); 迁移后同 host 跨书/跨轮/跨任务共享健康档位
+ *  (满档即刻生效), 失败/429 瞬时回档语义不变(runner 的 reportHostFailure/
+ *  reportHostRateLimited 调用点自动带动回档)。hostSpeedupMultiplier(url) 每请求读取。
+ *  SPEEDUP_FLOOR_MS 保留为 runner 侧最终下限钳(实际节奏下限由 hostgate rateScale
+ *  min 0.3 进一步保证) */
 const SPEEDUP_FLOOR_MS = 300
-const SPEEDUP_MULTIPLIERS = [1.0, 0.8, 0.6, 0.45] as const
+
+/** 新书"最新章优先"策略(采集策略优化): 新书全量正文入库需小时级, 期间读者打开书籍
+ *  页全是空正文。队列改为【尾部最新 N 章先行(升序) → 其余头部(升序)】, 首批请求覆盖
+ *  最近更新章节, 书籍几分钟内即可读; 历史章节按原序回填。仅对【新建】书生效(增量书
+ *  queue 本来就只剩新章, 无需重排)。目录超过 LATEST_FIRST_MIN_QUEUE 章才启用 */
+const LATEST_FIRST_MIN_QUEUE = 60
+const LATEST_FIRST_COUNT = 30
 
 // ---------- 智能调度 off-peak (Task 18-A) ----------
 // Task 13-A 在 TaskDialog 加了「仅夜间运行 (23:00-07:00)」UI 开关, 持久化到 task.fetchConfig
@@ -785,7 +783,11 @@ export class TaskRunner {
         const ev = reportHostFailure(url)
         if (ev) await this.log(taskId, 'info', `同站连续失败${ev.failStreak}次, 并发上限降至${ev.newLimit} (${ev.host})`)
       } else {
-        reportHostSuccess(url)
+        // 迁入层: 升档事件由 hostgate 返回(同 host 跨书/跨轮共享, 每档仅报一次)
+        const spd = reportHostSuccess(url)
+        if (spd) {
+          await this.log(taskId, 'info', `⚡ 同站自适应加速(共享档位): 间隔 ×${spd.multiplier} (档位 ${spd.level}) [${spd.host}]`)
+        }
       }
       return res
     } catch (e: any) {
@@ -1433,6 +1435,22 @@ export class TaskRunner {
     }
     // 队列按 idx 升序(源站缓存命中 + 日志可读)
     queue.sort((a, b) => a.idx - b.idx)
+    // 新书"最新章优先"(采集策略优化): 新建书籍全量正文入库需小时级, 按原序头部先采,
+    // 期间读者打开书籍页看到的全是空正文。重排为【尾部最新 N 章先行(升序) → 其余头部
+    // (升序)】, 首批请求覆盖最近更新章节, 书籍几分钟内即可读; 历史章节按原序回填。
+    // 仅对【新建】书生效(existing 为空): 增量轮次 queue 本来就只剩新章(尾部), 无需重排;
+    // 队列需同时含头尾两段才重排(短书/仅剩尾部段时保持原序)
+    if (!existing && queue.length > LATEST_FIRST_MIN_QUEUE) {
+      const lastIdx = queue[queue.length - 1].idx
+      const tailStart = lastIdx - LATEST_FIRST_COUNT
+      const head = queue.filter((q) => q.idx <= tailStart)
+      const tail = queue.filter((q) => q.idx > tailStart)
+      if (head.length > 0 && tail.length > 0) {
+        queue.length = 0
+        queue.push(...tail, ...head)
+        await this.log(taskId, 'info', `《${bookName}》最新章优先: 先采尾部 ${tail.length} 章(最近更新), 再回填前部 ${head.length} 章`)
+      }
+    }
     // 回填新章 chId: createMany 建行后 idMap 有 url->id, 但 queue 里新章的 chId 仍为 undefined;
     // crawlChapterTask 用 q.chId 决定走 update(有 chId) 还是 create(无 chId) 路径 —— 不回填会导致
     // 新章走 create 路径, createMany 因 idx 已存在 P2002 跳过, content 永远写不进去(fetched=false 永驻).
@@ -1661,8 +1679,6 @@ export class TaskRunner {
       if (e?.isFetchTimeout) {
         stats.errors++
         shared.consecutiveErrs++
-        shared.speedupLevel = 0
-        shared.successSinceLastSpeedup = 0
         await this.log(taskId, 'error', `章节失败(源站超时) ${q.title.slice(0, 60)}: ${q.url.slice(0, 120)}`)
         return 'timeout'
       }
@@ -1675,8 +1691,6 @@ export class TaskRunner {
       }
       stats.errors++
       shared.consecutiveErrs++
-      shared.speedupLevel = 0
-      shared.successSinceLastSpeedup = 0
       await this.log(taskId, 'error', `章节失败 ${q.title}: ${e?.message?.slice(0, 100)}`)
       return 'error'
     }
@@ -1700,11 +1714,12 @@ export class TaskRunner {
     nextInterval: () => number,
   ): Promise<void> {
     if (manifest.queue.length === 0) return
-    // per-book shared state(熔断/加速/pending buffer 独立, 不跨书污染)
+    // per-book shared state(熔断/pending buffer 独立, 不跨书污染; 加速档位已迁至
+    // hostgate per-host 层, 跨书/跨轮共享无需 per-book 状态)
     const shared: SharedContentState = {
-      consecutiveErrs: 0, speedupLevel: 0, successSinceLastSpeedup: 0,
+      consecutiveErrs: 0,
       pendingUpdates: [], pendingCreates: [],
-      done: 0, batchSeq: 0, lastLoggedThread: -1, lastLoggedInterval: -1, lastLoggedSpeedupLevel: -1,
+      done: 0, batchSeq: 0, lastLoggedThread: -1, lastLoggedInterval: -1,
     }
     await this.log(taskId, 'info', `《${manifest.bookName}》正文采集: ${manifest.queue.length}章(流水线)`)
 
@@ -1777,8 +1792,6 @@ export class TaskRunner {
               createFailures++
               stats.errors++
               shared.consecutiveErrs++
-              shared.speedupLevel = 0
-              shared.successSinceLastSpeedup = 0
               const createErrMsg = e instanceof Error ? e.message : String(e)
               await this.log(taskId, 'error', `章节创建失败 ${w.q.title}: ${createErrMsg.slice(0, 100)}`)
             }
@@ -1790,14 +1803,8 @@ export class TaskRunner {
       shared.done += successCount
       progress.contentDone = (progress.contentDone || 0) + successCount  // 全局累加(跨书并行安全: JS 单线程 await 协作式)
       if (successCount > 0) shared.consecutiveErrs = 0
-      if (successCount > 0 && shared.speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
-        shared.successSinceLastSpeedup += successCount
-        while (shared.successSinceLastSpeedup >= SPEEDUP_SUCCESS_THRESHOLD && shared.speedupLevel < SPEEDUP_MULTIPLIERS.length - 1) {
-          shared.successSinceLastSpeedup -= SPEEDUP_SUCCESS_THRESHOLD
-          shared.speedupLevel++
-          await this.log(taskId, 'info', `⚡ 《${manifest.bookName}》自适应加速: 站点稳定, 间隔降至 ×${SPEEDUP_MULTIPLIERS[shared.speedupLevel]} (档位 ${shared.speedupLevel}/${SPEEDUP_MULTIPLIERS.length - 1})`)
-        }
-      }
+      // 加速档位已迁至 hostgate per-host 层(gateFetch 的 reportHostSuccess 自动计账升档),
+      // 此处仅保留连败清零(成功即洗掉失败链)与进度落库
       await this.saveProgress(taskId, progress, stats)
     }
 
@@ -1850,12 +1857,12 @@ export class TaskRunner {
       refreshInFlight = false
     }
 
-    // per-chapter interval: 基线(在线快照 randInt 保持随机抖动) × 退避 × 加速, 下限钳 SPEEDUP_FLOOR_MS
-    const chapterInterval = (): number => {
+    // per-chapter interval: 基线(在线快照 randInt 保持随机抖动) × 退避 × host 加速档位,
+    // 下限钳 SPEEDUP_FLOOR_MS(hostgate 准入侧再乘 rateScale, 两层相乘 = 最终节奏)
+    const chapterInterval = (speedupMultiplier: number): number => {
       const backoffMultiplier = shared.consecutiveErrs >= 3
         ? Math.min(8, Math.pow(2, Math.floor((shared.consecutiveErrs - 3) / 2) + 1))
         : 1
-      const speedupMultiplier = SPEEDUP_MULTIPLIERS[shared.speedupLevel]
       const li = liveCfg.interval
       const base = li ? randInt(li.min, li.max) : nextInterval()
       return Math.max(SPEEDUP_FLOOR_MS, Math.round(base * backoffMultiplier * speedupMultiplier))
@@ -1887,7 +1894,8 @@ export class TaskRunner {
             }
           })
         }
-        const interval = chapterInterval()
+        // host 加速档位每请求准实时读取(升/降档下一请求即生效)
+        const interval = chapterInterval(hostSpeedupMultiplier(q.url))
         const ltShow = liveCfg.threads
         progress.lastThread = ltShow ? randInt(ltShow.min, ltShow.max) : 0
         progress.lastInterval = interval
@@ -2064,24 +2072,29 @@ export class TaskRunner {
     await this.log(taskId, 'success', `《${bookName}》完成: ${manifest.chaptersDone}章正文已采集 (共${tocItems.length}章)${phNote}${filterNote}${qualityNote}`)
 
     // 下拉词(对标关关搜索引擎关键词扩展)
+    // 效率优化(后台化): 5 引擎各 8s 超时, 引擎不可达环境(沙箱/断网)每本书收尾白等
+    // ~8.8s 且阻塞 book worker 槽(30 本书 = ~4.5 分钟纯等待); 转后台后收尾立即返回,
+    // tags/stats 落库照常(fire-and-forget, 与 autoTranslate 同形态)
     if (taskCfg.autoSuggest && bookName) {
-      try {
-        const sug = await fetchSuggestKeywords(bookName, 12, manifest.fetchCfg.proxyUrl)
-        const words = mergeSuggestWords(bookName, sug, 25)
-        let added = 0
-        for (const w of words) {
-          await db.bookTag.upsert({
-            where: { bookId_tag: { bookId, tag: w } },
-            create: { bookId, tag: w, source: 'suggest' },
-            update: {},
-          }).then(() => { added++ }).catch(() => {})
+      void (async () => {
+        try {
+          const sug = await fetchSuggestKeywords(bookName, 12, manifest.fetchCfg.proxyUrl)
+          const words = mergeSuggestWords(bookName, sug, 25)
+          let added = 0
+          for (const w of words) {
+            await db.bookTag.upsert({
+              where: { bookId_tag: { bookId, tag: w } },
+              create: { bookId, tag: w, source: 'suggest' },
+              update: {},
+            }).then(() => { added++ }).catch(() => {})
+          }
+          stats.suggestWords += added
+          const okEngines = sug.filter((s) => s.ok).map((s) => s.engine).join(',')
+          await this.log(taskId, 'success', `下拉关键词: ${added}个 (${okEngines || '引擎均不可达, 稍后可手动刷新'})`)
+        } catch (e: any) {
+          await this.log(taskId, 'warn', `下拉关键词失败: ${e?.message?.slice(0, 80)}`).catch(() => {})
         }
-        stats.suggestWords += added
-        const okEngines = sug.filter((s) => s.ok).map((s) => s.engine).join(',')
-        await this.log(taskId, 'success', `下拉关键词: ${added}个 (${okEngines || '引擎均不可达, 稍后可手动刷新'})`)
-      } catch (e: any) {
-        await this.log(taskId, 'warn', `下拉关键词失败: ${e?.message?.slice(0, 80)}`)
-      }
+      })()
     }
     // autoTranslate fire-and-forget
     void autoTranslateBook(bookId, bookName)
