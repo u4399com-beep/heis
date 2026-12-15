@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
+import { Switch } from '@/components/ui/switch'
 import {
   Dialog,
   DialogContent,
@@ -34,6 +35,7 @@ import {
   CircleDashed,
   GitCompareArrows,
   Play,
+  Clock,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from './helpers'
@@ -77,6 +79,14 @@ interface PreviewData {
   engine?: string
   engineLabel?: string
 }
+
+// ---------- 翻译时段设置 ----------
+interface ScheduleState {
+  enabled: boolean
+  start: string
+  end: string
+}
+const SCHEDULE_DEFAULT: ScheduleState = { enabled: false, start: '01:00', end: '07:00' }
 
 // ---------- 引擎对比 ----------
 interface CompareChapterRow {
@@ -147,6 +157,37 @@ export function TranslateSection() {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [preview, setPreview] = useState<PreviewData | null>(null)
+
+  // 翻译时段(Setting: translateSchedule; 限制开启时仅时段内允许翻译, 支持跨午夜)
+  const [schedule, setSchedule] = useState<ScheduleState>(SCHEDULE_DEFAULT)
+  const [scheduleSaving, setScheduleSaving] = useState(false)
+  useEffect(() => {
+    api.get<Record<string, ScheduleState>>('/api/admin/settings')
+      .then((all) => {
+        const s = all?.translateSchedule
+        if (s && typeof s === 'object') {
+          setSchedule({
+            enabled: s.enabled === true,
+            start: /^([01]\d|2[0-3]):[0-5]\d$/.test(s.start) ? s.start : SCHEDULE_DEFAULT.start,
+            end: /^([01]\d|2[0-3]):[0-5]\d$/.test(s.end) ? s.end : SCHEDULE_DEFAULT.end,
+          })
+        }
+      })
+      .catch(() => { /* 读不到设置保持默认 */ })
+  }, [])
+
+  const saveSchedule = async (next: ScheduleState) => {
+    setSchedule(next)
+    setScheduleSaving(true)
+    try {
+      await api.put('/api/admin/settings', { translateSchedule: next })
+      toast.success(next.enabled ? `翻译时段已限制: ${next.start}~${next.end}` : '翻译时段限制已关闭(全天候)')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '保存时段失败')
+    } finally {
+      if (aliveRef.current) setScheduleSaving(false)
+    }
+  }
 
   // ---------- 引擎对比状态 ----------
   const [cmpBookId, setCmpBookId] = useState('')
@@ -433,6 +474,44 @@ export function TranslateSection() {
             )}
           </div>
           <p className="text-xs text-zinc-500">{engine ? ENGINE_META[engine].desc : '等待服务就绪…'}</p>
+        </CardContent>
+      </Card>
+
+      {/* 翻译时段控制 */}
+      <Card className="border-zinc-800 bg-zinc-900/60">
+        <CardContent className="flex flex-wrap items-center gap-x-5 gap-y-3 p-4">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-amber-400" />
+            <span className="text-sm text-zinc-200">翻译时段</span>
+            <Switch
+              checked={schedule.enabled}
+              onCheckedChange={(v) => saveSchedule({ ...schedule, enabled: v })}
+              disabled={scheduleSaving}
+              aria-label="限制翻译时段"
+            />
+            <span className="text-xs text-zinc-500">{schedule.enabled ? '仅时段内翻译(含自动入队)' : '全天候(缺省)'}</span>
+          </div>
+          <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+            <Input
+              type="time"
+              className="h-8 w-28 border-zinc-700 bg-zinc-950 text-xs"
+              value={schedule.start}
+              disabled={!schedule.enabled}
+              onChange={(e) => saveSchedule({ ...schedule, start: e.target.value || '00:00' })}
+              aria-label="时段开始"
+            />
+            <span className="text-zinc-600">~</span>
+            <Input
+              type="time"
+              className="h-8 w-28 border-zinc-700 bg-zinc-950 text-xs"
+              value={schedule.end}
+              disabled={!schedule.enabled}
+              onChange={(e) => saveSchedule({ ...schedule, end: e.target.value || '00:00' })}
+              aria-label="时段结束"
+            />
+            {scheduleSaving && <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500" />}
+          </div>
+          <p className="text-[11px] text-zinc-600">支持跨午夜(如 23:00~06:00); 时段外自动暂停入队, 手动批量同样受控</p>
         </CardContent>
       </Card>
 

@@ -16,8 +16,16 @@ import type {
 } from './types'
 
 // get 复用共享 fetchEnvelope(9-A 收口); 不带 init 即 GET 请求, 行为与原版一致。
+// 站点预设语种(data.ts 模块级, 由 PublicSite 在站点就绪/切换时调用 setPublicLang):
+// 除章节接口(阅读器显式传用户语种)外, 列表/详情/搜索请求自动附带 —— 服务端按
+// zh-TW(OpenCC 即时) / en(Translation 库择优) 返回对应语种版本。
+let publicLang = 'zh-CN'
+export function setPublicLang(lang: string | undefined | null): void {
+  publicLang = lang === 'zh-TW' || lang === 'en' ? lang : 'zh-CN'
+}
 function get<T>(url: string): Promise<T> {
-  return fetchEnvelope<T>(url)
+  const withLang = publicLang === 'zh-CN' ? url : (url.includes('?') ? `${url}&lang=${publicLang}` : `${url}?lang=${publicLang}`)
+  return fetchEnvelope<T>(withLang)
 }
 
 /** 站点列表（站群切换器用） */
@@ -25,9 +33,9 @@ export function fetchSites(): Promise<SiteInfo[]> {
   return get<SiteInfo[]>('/api/admin/sites')
 }
 
-/** 分类列表（顶部导航用） */
+/** 分类列表（顶部导航用; 分级名不翻译, 保持原语种） */
 export function fetchCategories(): Promise<CategoryItem[]> {
-  return get<CategoryItem[]>('/api/admin/categories')
+  return fetchEnvelope<CategoryItem[]>('/api/admin/categories')
 }
 
 export interface BooksQuery {

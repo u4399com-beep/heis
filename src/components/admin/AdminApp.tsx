@@ -19,7 +19,9 @@ import {
   LayoutDashboard,
   Link2,
   ListChecks,
+  Megaphone,
   Palette,
+  Server,
   Settings,
   Sparkles,
 } from 'lucide-react'
@@ -35,6 +37,8 @@ import { LinksSection } from './LinksSection'
 import { SettingsSection } from './SettingsSection'
 import { CleanSection } from './CleanSection'
 import { TranslateSection } from './TranslateSection'
+import { AdsSection } from './AdsSection'
+import { EnginesSection } from './EnginesSection'
 
 type SectionKey =
   | 'dashboard'
@@ -48,6 +52,8 @@ type SectionKey =
   | 'downloads'
   | 'clean'
   | 'translate'
+  | 'engines'
+  | 'ads'
   | 'settings'
 
 const NAV: { key: SectionKey; label: string; icon: typeof LayoutDashboard }[] = [
@@ -61,6 +67,8 @@ const NAV: { key: SectionKey; label: string; icon: typeof LayoutDashboard }[] = 
   { key: 'themes', label: '主题模板', icon: Palette },
   { key: 'downloads', label: 'TXT下载', icon: FileDown },
   { key: 'translate', label: '内容翻译', icon: Languages },
+  { key: 'engines', label: '引擎部署', icon: Server },
+  { key: 'ads', label: '广告控制', icon: Megaphone },
   { key: 'clean', label: '数据清洗', icon: Sparkles },
   { key: 'settings', label: '系统设置', icon: Settings },
 ]
@@ -119,6 +127,10 @@ export default function AdminApp({ onPreviewSite }: { onPreviewSite?: (themeId?:
         return <CleanSection />
       case 'translate':
         return <TranslateSection />
+      case 'engines':
+        return <EnginesSection />
+      case 'ads':
+        return <AdsSection />
       case 'settings':
         return <SettingsSection />
       case 'dashboard':

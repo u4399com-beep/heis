@@ -64,6 +64,8 @@ export const createSiteSchema = z.object({
   inLinkWheel: z.boolean().optional(),
   // 伪静态风格 id(12 种注册表; 具体白名单由 API 侧 normalizeStyleId 归一, 此处仅限长)
   pseudoStatic: z.string().trim().max(30, '伪静态规则 ID 过长').optional().or(z.literal('')),
+  // 前台预设语种(白名单由 API 侧 parsePublicLang 归一, 此处仅限长)
+  lang: z.string().trim().max(10, '语种代码过长').optional().or(z.literal('')),
 })
 export type CreateSiteInput = z.infer<typeof createSiteSchema>
 

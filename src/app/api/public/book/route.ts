@@ -1,8 +1,9 @@
-// 前台书籍详情 + 目录(TDK/SEO数据源)
+// 前台书籍详情 + 目录(TDK/SEO数据源) + ?lang= 语种本地化
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
 import { isCoverUsable } from '@/lib/crawl/cover-guard'
 import { withGuard, str, clampInt, validateCuid } from '../../_lib/http'
+import { parsePublicLang, localizeBookList, localizeChapterTitles } from '@/lib/translate'
 
 export async function GET(req: Request) {
   return withGuard(async () => {
@@ -52,18 +53,26 @@ export async function GET(req: Request) {
     // 但封面区回退渐变占位而非渲染"暂无封面"样图/碎图
     const coverUsable = await isCoverUsable(book.cover)
 
+    // 语种本地化: 书籍元信息(书名/简介: en 查 Translation 择优) + 目录章题
+    const lang = parsePublicLang(new URL(req.url).searchParams.get('lang'))
+    const meta = { id: book.id, name: book.name, author: book.author, intro: book.intro, keywords: book.keywords, latestChapter: book.latestChapter }
+    const [loc] = lang === 'zh-CN' ? [meta] : await localizeBookList([meta], lang)
+    const [locChapters, locLatest] = lang === 'zh-CN'
+      ? [chapters, latestChapters]
+      : [await localizeChapterTitles(chapters, lang, book.id), await localizeChapterTitles(latestChapters, lang, book.id)]
+
     return ok({
       book: {
         id: book.id,
-        name: book.name,
-        author: book.author,
-        intro: book.intro,
+        name: loc.name,
+        author: loc.author || book.author,
+        intro: loc.intro,
         cover: coverUsable ? book.cover : '',
         status: book.status,
-        keywords: book.keywords,
+        keywords: loc.keywords || book.keywords,
         // 字数以章节聚合为准 (book.wordCount 可能为 0 或过期)
         wordCount: Math.max(book.wordCount, realWordCount),
-        latestChapter: book.latestChapter,
+        latestChapter: loc.latestChapter || book.latestChapter,
         // 安全面(rr-d): sourceUrl 是采集源地址, 仅管理端需要(重采/来源展示), 前台零消费 —
         // 列表/搜索/关键词路由本就不含该字段, 详情路由原先独漏 → 公开面剥离, 防采集源站暴露
         category: book.category?.name || '未分类',
@@ -74,8 +83,8 @@ export async function GET(req: Request) {
       tocPage,
       tocSize,
       tocTotalPages: Math.ceil(total / tocSize) || 1,
-      chapters,
-      latestChapters,
+      chapters: locChapters,
+      latestChapters: locLatest,
       tags,
     })
   })

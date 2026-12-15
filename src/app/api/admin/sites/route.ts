@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { THEMES } from '@/lib/crawl/themes'
 import { normalizeStyleId } from '@/lib/pseudo-styles'
+import { parsePublicLang } from '@/lib/translate'
 import { withGuard, str, clampInt } from '../../_lib/http'
 
 /** 域名格式: 支持多级域名 + 可选端口; 另放行 localhost[:port](种子默认站即此形态, 旧正则误拒致默认站无法回存) */
@@ -39,6 +40,8 @@ export async function POST(req: Request) {
       themeId: validTheme(body?.themeId),
       // 伪静态风格: 注册表白名单内原样, 其余(缺省/非法)回退 query
       pseudoStatic: normalizeStyleId(str(body?.pseudoStatic, 30).trim()),
+      // 前台预设语种: 白名单内原样, 其余回退 zh-CN
+      lang: parsePublicLang(str(body?.lang, 10).trim()),
       title: str(body?.title, 200).trim() || name,
       description: str(body?.description, 500),
       keywords: str(body?.keywords, 500),

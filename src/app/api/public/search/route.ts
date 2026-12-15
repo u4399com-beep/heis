@@ -1,8 +1,9 @@
-// 前台搜索
+// 前台搜索 + ?lang= 语种本地化
 import { db } from '@/lib/db'
 import { ok } from '@/lib/api'
 import { filterUsableCovers } from '@/lib/crawl/cover-guard'
 import { withGuard, likeSafe, clampInt } from '../../_lib/http'
+import { parsePublicLang, localizeBookList } from '@/lib/translate'
 
 export async function GET(req: Request) {
   return withGuard(async () => {
@@ -36,9 +37,11 @@ export async function GET(req: Request) {
     })
     // 文件级兜底(与 books 路由同口径): 占位图/文件缺失的封面不进图文区
     const usableBooks = await filterUsableCovers(books)
+    const lang = parsePublicLang(url.searchParams.get('lang'))
+    const localized = lang === 'zh-CN' ? usableBooks : await localizeBookList(usableBooks, lang)
     return ok({
       q,
-      books: usableBooks.map((b) => ({
+      books: localized.map((b) => ({
         id: b.id, name: b.name, author: b.author, intro: (b.intro || '').slice(0, 150),
         cover: b.cover, status: b.status, wordCount: b.wordCount,
         category: b.category?.name || '未分类',

@@ -93,7 +93,7 @@ async function snapshot(page: any, dir: string, tag: string): Promise<void> {
       const o: Record<string, string> = {}
       for (const p of props) o[p] = cs.getPropertyValue(p)
       const r = el.getBoundingClientRect()
-      o._w = Math.round(r.width); o._h = Math.round(r.height)
+      o._w = String(Math.round(r.width)); o._h = String(Math.round(r.height))
       out[key] = o
     }
     for (const el of document.querySelectorAll('body, header, nav, footer, main, section')) pick(el.tagName.toLowerCase() + (el.id ? '#' + el.id : ''), el)

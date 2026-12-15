@@ -11,6 +11,7 @@ import { readOf } from '@/lib/crawl/themes'
 import { usePublic } from '../ctx'
 import { formatWords, withAlpha } from '../seo'
 import { Sk } from '../bits'
+import { AdSlot } from '../AdSlot'
 import {
   ChapterDeco,
   ChapterEndDeco,
@@ -219,6 +220,9 @@ export function ReadClassic({ data, loading, fontSize, night, onFontSize, onTogg
               </p>
             </header>
 
+            {/* 广告位: 章节标题下方(正文开始前注意力集中) */}
+            <AdSlot slot="read_top" className="mb-4" />
+
             {/* 顶部章节导航(与底部三键镜像, 便于读者换章无需滚到底) */}
             <nav
               className="mb-6 flex flex-wrap items-center justify-center gap-2 border-b border-dashed pb-4 sm:gap-3"
@@ -279,6 +283,9 @@ export function ReadClassic({ data, loading, fontSize, night, onFontSize, onTogg
             </div>
 
             <ChapterEndDeco kind={read.chapterDeco} color={decoColor} />
+
+            {/* 广告位: 正文末尾(读完 60-80% 自然停顿位, 无广告零占位) */}
+            <AdSlot slot="read_bottom" className="mt-4" />
 
             {/* 经典三键导航（guichuideng DNA: 虚线上下缘 + 文字键组） */}
             <nav

@@ -260,10 +260,11 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
   // 字号/夜间模式持久化到 localStorage（SSR 侧返回默认值，前台视图均为客户端渲染，无 hydration 冲突）
   const [fontSize, setFontSize] = useState(readStoredFontSize)
   const [night, setNight] = useState(readStoredNight)
-  // 语言切换 (简/繁/EN): 繁体即时 OpenCC 转换, EN 查翻译缓存
+  // 语言切换 (简/繁/EN): 繁体即时 OpenCC 转换, EN 查翻译缓存。
+  // 缺省语种 = 用户本地偏好 || 站点预设语种(site.lang, 站群系统可配) || 简体
   const [lang, setLang] = useState<string>(() => {
     if (typeof window === 'undefined') return 'zh-CN'
-    return window.localStorage.getItem(READER_LANG_KEY) || 'zh-CN'
+    return window.localStorage.getItem(READER_LANG_KEY) || site.lang || 'zh-CN'
   })
   // 行高/阅读宽度用户偏好持久化 (Task 8-B); 同款 SSR-safe localStorage 模式
   const [readPrefs, setReadPrefs] = useState<ReadPrefs>(readStoredPrefs)

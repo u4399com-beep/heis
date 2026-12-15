@@ -1,8 +1,9 @@
-// 前台书籍列表 — 支持站群偏移量/分类/搜索/分页
+// 前台书籍列表 — 支持站群偏移量/分类/搜索/分页 + ?lang= 语种本地化
 import { db } from '@/lib/db'
 import { ok } from '@/lib/api'
 import { filterUsableCovers } from '@/lib/crawl/cover-guard'
 import { withGuard, str, likeSafe, clampInt, validateCuid } from '../../_lib/http'
+import { parsePublicLang, localizeBookList } from '@/lib/translate'
 
 export async function GET(req: Request) {
   return withGuard(async () => {
@@ -17,6 +18,7 @@ export async function GET(req: Request) {
     // O(n) 扫描, 巨大 page 仅制造全表扫描 DoS 面; 真实万册站点无需深翻页, 用搜索/分类代替)
     const page = clampInt(url.searchParams.get('page'), 1, 1, 10_000)
     const size = clampInt(url.searchParams.get('size'), 24, 1, 60)
+    const lang = parsePublicLang(url.searchParams.get('lang'))
 
     // cuid 早退: 防任意字符串进 DB findUnique (探测/DoS 面); cat 非 cuid 直接走"无分类筛选"
     if (siteId && !validateCuid(siteId)) return ok({ total: 0, page, size, books: [] })
@@ -56,12 +58,14 @@ export async function GET(req: Request) {
     // "暂无封面"占位图的书同样不进图文区。外链封面本地无法校验 → 放行(前端
     // <img> onError 回退渐变占位)。total 为 DB 计数, 与实际展示数可能有少量偏差
     const usableBooks = await filterUsableCovers(books)
+    // 语种本地化: zh-TW 即时 OpenCC / en 查 Translation(缺译保留中文)
+    const localized = lang === 'zh-CN' ? usableBooks : await localizeBookList(usableBooks, lang)
 
     return ok({
       total: Math.max(0, total - offset),
       page,
       size,
-      books: usableBooks.map((b) => ({
+      books: localized.map((b) => ({
         id: b.id,
         name: b.name,
         author: b.author,

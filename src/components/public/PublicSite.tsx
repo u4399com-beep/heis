@@ -12,16 +12,21 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ArrowLeftCircle } from 'lucide-react'
-import { getTheme } from '@/lib/crawl/themes'
-import { fetchSites } from './data'
+import { getTheme, type ThemeDef } from '@/lib/crawl/themes'
+import { fetchSites, setPublicLang } from './data'
 import { parseView, PublicProvider, viewToUrl, isSiteImplicit, type PublicCtxValue, type ViewParams } from './ctx'
 import { useSiteSEO, withAlpha } from './seo'
 import { Sk } from './bits'
+import { GenericThemeShell } from './GenericThemeShell'
 import { JiuxiaoLayout } from '@/components/jiuxiao/JiuxiaoLayout'
 import { IjjLayout } from '@/components/ijj/IjjLayout'
 import type { SiteInfo } from './types'
 
 export type { ViewParams, PublicView } from './ctx'
+
+/** 通用主题壳(GenericThemeShell)承接的首页构图 —— 墨玉青/绯月/青瓷/暮云/霜白/鎏金;
+ *  其余布局(jiuxiao/ijj/pili)走各自专属 1:1 复刻壳 */
+const GENERIC_LAYOUTS = new Set<ThemeDef['layout']>(['grid', 'shelf', 'magazine', 'minimal', 'list', 'theater'])
 
 export default function PublicSite({
   initialSiteId,
@@ -100,6 +105,10 @@ export default function PublicSite({
   }, [sites])
 
   const site = useMemo(() => sites.find((s) => s.id === siteId) || null, [sites, siteId])
+  // 站点预设语种 → 数据层全局注入(列表/详情/搜索请求自动带 lang; 服务端按语种返回对应版本)
+  useEffect(() => {
+    setPublicLang(site?.lang)
+  }, [site?.lang])
   // 当前站伪静态风格(未加载/旧数据缺字段 → query 原生查询串)
   const pseudoStyle = site?.pseudoStatic || 'query'
 
@@ -213,7 +222,13 @@ export default function PublicSite({
   return (
     <PublicProvider value={ctxValue}>
       <div className="relative">
-        {theme.layout === 'ijj' ? <IjjLayout view={view} /> : <JiuxiaoLayout view={view} />}
+        {theme.layout === 'ijj' ? (
+          <IjjLayout view={view} />
+        ) : GENERIC_LAYOUTS.has(theme.layout) ? (
+          <GenericThemeShell view={view} />
+        ) : (
+          <JiuxiaoLayout view={view} />
+        )}
 
         {embedMode && (
           <button

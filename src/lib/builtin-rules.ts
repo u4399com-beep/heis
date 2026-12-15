@@ -24,7 +24,7 @@ import { parseRuleConfig, collectRegexIssues } from './crawl/types'
 import type { RuleConfig, SearchRule } from './crawl/types'
 
 /** 内置规则版本: 修改任一内置规则配置/描述后 +1, 启动同步自动推送新版本到库 */
-export const BUILTIN_VERSION = 1
+export const BUILTIN_VERSION = 2
 
 /** aaawz 主规则名(子库规则名 = 前缀 + 子库名, 脚本薄封装按此区分) */
 export const AAAWZ_MAIN_RULE_NAME = 'AAA小说(www.aaawz.cc)·首页列表采集'
@@ -142,7 +142,7 @@ const AAAWZ_MAIN: BuiltinRuleConfig = {
   // noCurlFallback=true: curl 传输(OpenSSL 指纹)同样被限流层恒拒, 整链禁用。
   // retries=0(单轮): 站点限流对"突发连发"极敏感, 多层重试挤同一窗口只会加深封锁,
   //   恢复交 runner 层跨窗口重试(书籍页 30s×3轮 / 目录页 20s×3轮)。
-  fetch: { engine: 'auto', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 0, noCurlFallback: true, relayTransport: true },
+  fetch: { engine: 'auto', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2, noCurlFallback: true, relayTransport: true },
   clean: {
     removeSelectors: ['.top-nav', '.touch-areas', 'button', 'script', 'style', 'iframe'],
     adPatterns: [],
@@ -150,7 +150,7 @@ const AAAWZ_MAIN: BuiltinRuleConfig = {
     normalize: true,
     // 字体反爬还原: 字符"蛐"(字形"分") → 真实字"分"(映射表 scripts/aaawz-font-map.json);
     // 响应级动态映射(ensureFontMap)优先于该静态表
-    fontMapFile: 'scripts/aaawz-font-map.json',
+    fontMapFile: 'scripts/aaawz-font-map.json', plainText: false,
     // 短章节标记: 正文 <500 字标 contentStatus='truncated', 增量更新时优先重采覆盖
     minChapterTextLength: 500,
     // 鉴黄守卫已全局关闭(2026-12 用户指令): 需要时把 enabled 改回 true
@@ -221,13 +221,13 @@ function buildAaawzSourceRule(siteid: string): BuiltinRuleConfig {
       pagination: { enabled: false, maxPages: 1 },
     },
     search: { enabled: false }, // 子库规则不开搜索(搜索走主规则全库)
-    fetch: { engine: 'auto', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 0, noCurlFallback: true, relayTransport: true },
+    fetch: { engine: 'auto', uaMode: 'rotate', autoCookie: true, referer: true, timeout: 30000, retries: 2, noCurlFallback: true, relayTransport: true },
     clean: {
       removeSelectors: ['.top-nav', '.touch-areas', 'button', 'script', 'style', 'iframe'],
       adPatterns: [],
       whitelist: ['p', 'br', 'b', 'strong', 'em', 'i'],
       normalize: true,
-      fontMapFile: 'scripts/aaawz-font-map.json',
+      fontMapFile: 'scripts/aaawz-font-map.json', plainText: false,
       minChapterTextLength: 500,
       // 鉴黄守卫已全局关闭(2026-12 用户指令): 需要时把 enabled 改回 true
       contentGuard: { enabled: false, threshold: 3, sampleContentLength: 3000 },
@@ -298,6 +298,7 @@ const IJJXS: BuiltinRuleConfig = {
     adPatterns: [],
     whitelist: ['p', 'br', 'b', 'strong', 'em', 'i'],
     normalize: true,
+    plainText: false,
     // 短章节标记: 正文 <500 字标 truncated, 增量重采覆盖
     minChapterTextLength: 500,
     // 鉴黄守卫已全局关闭(2026-12 用户指令): 需要时把 enabled 改回 true

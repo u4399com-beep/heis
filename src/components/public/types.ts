@@ -19,6 +19,8 @@ export interface SiteInfo {
   offset: number
   /** 伪静态风格 id(12 种, 见 @/lib/pseudo-styles; 旧数据缺字段 → 按 query 处理) */
   pseudoStatic?: string
+  /** 前台预设语种(zh-CN | zh-TW | en; 旧数据缺字段 → 简体) */
+  lang?: string
   isDefault: boolean
   status: boolean
 }

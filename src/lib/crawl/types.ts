@@ -259,6 +259,15 @@ export interface CleanConfig {
    *  fontMapFile=映射表 JSON 文件路径(码点hex→真实字码点), 由 scripts/gen-aaawz-font-map.py 生成;
    *  应用于所有文本字段(书名/作者/简介/章节标题/正文), 与 adPatterns 同为数据清洗范围 */
   fontMapFile?: string
+  /** 鉴黄守卫(默认关闭, 仅显式 enabled:true 时生效; 消费方 runner/content-guard):
+   *  硬关键词单次命中或软关键词累计 ≥ threshold 判违规章(标 failed 不入库) */
+  contentGuard?: {
+    enabled?: boolean
+    extraHardKeywords?: string[]
+    extraSoftKeywords?: string[]
+    threshold?: number
+    sampleContentLength?: number
+  }
   /** 运行时动态映射表(fontmap.ts ensureFontMap 按字体 URL 生成/缓存, 不经 JSON 序列化,
    *  sanitize 白名单不含此字段) —— aaawz 字体随会话轮换, 动态表优先于静态 fontMapFile */
   fontMapData?: Map<number, number>
@@ -1063,5 +1072,10 @@ export function sanitizeCleanConfig(v: unknown): CleanConfig | undefined {
   // 字体反爬还原映射表(对标 aaawz.cc 字形交换): JSON 文件路径
   const fontMap = safeStr(r.fontMapFile, 300)
   if (fontMap !== undefined) out.fontMapFile = fontMap
+  // 鉴黄守卫配置透传(纯对象整体保留, 字段合法性由消费方 content-guard 自行钳制)
+  const guard = r.contentGuard
+  if (guard && typeof guard === 'object' && !Array.isArray(guard)) {
+    out.contentGuard = guard as CleanConfig['contentGuard']
+  }
   return out
 }

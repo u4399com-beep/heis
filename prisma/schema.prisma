@@ -210,6 +210,9 @@ model Site {
   // query=原生查询串 /?view=book&id=..(默认, 无需 rewrite); 其余经 next.config rewrites
   // 映射回同一前台路由 —— URL 形态影响站内导航/ canonical / sitemap / 链轮跨站书籍链
   pseudoStatic String @default("query")
+  // 前台展示语种(用户需求): zh-CN 简体(源文, 缺省) | zh-TW 繁体(OpenCC 实时) | en 英文(Translation 库)
+  // 前台渲染按此语种取对应版本; 用户可随时切换器覆盖(会话级)
+  lang       String @default("zh-CN")
   isDefault   Boolean @default(false)
   status      Boolean @default(true)
   // 站群链轮: 是否参与其他站点页脚的互链(缺省参与)
@@ -256,6 +259,36 @@ model FriendLink {
   updatedAt DateTime @updatedAt
 
   @@index([enabled, sortOrder])
+}
+
+// ==================== 广告位 ====================
+// 预设广告位(按阅读行为习惯分析设定, 位置→尺寸上限见 src/lib/ad-slots.ts):
+//   home_hero     首页主视觉下方横幅(首屏停留 8-15s, 曝光最大)      ≤1200x150
+//   home_feed     首页信息流插卡(第 2 屏, 图文混排点击率高)          ≤728x360
+//   read_top      阅读页标题下方横幅(阅读前注意力集中)               ≤970x120
+//   read_bottom   阅读页正文末尾(读完率 60-80% 处, 自然停留位)       ≤970x250
+//   list_sidebar  分类/搜索页侧栏(竖幅, 视线驻留长)                  ≤360x600
+//   list_inline   列表页卡位(与书籍卡等高混排)                       ≤360x480
+// type: image(本地图片/外链) | code(HTML 代码, 仅可信管理员使用)
+// 落库后前台 AdSlot 组件按 slot+enabled 渲染, 尺寸超限裁剪显示(object-fit)
+model Ad {
+  id        String   @id @default(cuid())
+  slot      String // 预设位 id(home_hero/read_top/...)
+  name      String // 广告名(管理端辨识)
+  type      String   @default("image") // image | code
+  // image: 图片地址(外链 http(s) 或 /uploads/... 本地上传路径); code: HTML 片段
+  content   String   @default("")
+  link      String   @default("") // 点击跳转(image 型); code 型自带链接
+  // 目标尺寸(像素, 0=用预设位缺省); 前台按预设位上限约束显示
+  width     Int      @default(0)
+  height    Int      @default(0)
+  enabled   Boolean  @default(false)
+  // 同 slot 多条启用时按 weight 加权随机展示(0=均权)
+  weight    Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([slot, enabled])
 }
 
 // ==================== 翻译缓存 ====================

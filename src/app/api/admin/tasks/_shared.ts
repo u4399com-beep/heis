@@ -64,14 +64,15 @@ export function normalizeTaskData(
   // URL 字段: 必须是合法 http(s) 或空串; 单本模式书名搜索(allowBookName)除外 ——
   // 非 URL 输入视为书名(钳长防滥用), runner 用规则 search 段搜源站
   if (full || body?.bookUrl !== undefined) {
-    const u = httpUrl(body?.bookUrl) || ''
-    if (body?.bookUrl && !u) {
+    const rawBookUrl = body?.bookUrl
+    const u = httpUrl(rawBookUrl) || ''
+    if (rawBookUrl && !u) {
       const nameOk = opts?.allowBookName === true
         && out.mode === 'single'
-        && typeof body.bookUrl === 'string'
-        && body.bookUrl.trim().length > 0
+        && typeof rawBookUrl === 'string'
+        && rawBookUrl.trim().length > 0
       if (!nameOk) return { data: {}, error: '书籍页URL格式非法(需 http/https; 或规则启用书名搜索后填书名)' }
-      out.bookUrl = body.bookUrl.trim().slice(0, 120)
+      out.bookUrl = (rawBookUrl as string).trim().slice(0, 120)
     } else {
       out.bookUrl = u
     }

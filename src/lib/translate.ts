@@ -334,6 +334,53 @@ export async function translateBookField(
   return result.translated
 }
 
+// ---------- 翻译时段控制(Setting: translateSchedule) ----------
+export interface TranslateSchedule {
+  /** true=仅在时段内允许翻译; false=全天候 */
+  enabled: boolean
+  /** "HH:MM" 24h 制 */
+  start: string
+  end: string
+}
+
+export const TRANSLATE_SCHEDULE_KEY = 'translateSchedule'
+export const TRANSLATE_SCHEDULE_DEFAULT: TranslateSchedule = { enabled: false, start: '01:00', end: '07:00' }
+
+/** 读取翻译时段设置(缺省/脏数据回退默认: 不限制) */
+export async function getTranslateSchedule(): Promise<TranslateSchedule> {
+  const row = await db.setting.findUnique({ where: { key: TRANSLATE_SCHEDULE_KEY } }).catch(() => null)
+  if (!row) return TRANSLATE_SCHEDULE_DEFAULT
+  try {
+    const v = JSON.parse(row.value) as Partial<TranslateSchedule>
+    const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/
+    return {
+      enabled: v?.enabled === true,
+      start: typeof v?.start === 'string' && hhmm.test(v.start) ? v.start : TRANSLATE_SCHEDULE_DEFAULT.start,
+      end: typeof v?.end === 'string' && hhmm.test(v.end) ? v.end : TRANSLATE_SCHEDULE_DEFAULT.end,
+    }
+  } catch {
+    return TRANSLATE_SCHEDULE_DEFAULT
+  }
+}
+
+/** 当前是否在允许翻译的时段(支持跨午夜区间, 如 23:00~06:00) */
+export function isWithinSchedule(sched: TranslateSchedule, now: Date = new Date()): boolean {
+  if (!sched.enabled) return true
+  const cur = now.getHours() * 60 + now.getMinutes()
+  const [sh, sm] = sched.start.split(':').map(Number)
+  const [eh, em] = sched.end.split(':').map(Number)
+  const s = sh * 60 + sm
+  const e = eh * 60 + em
+  if (s === e) return true // 起止相同视为全天
+  if (s < e) return cur >= s && cur < e
+  return cur >= s || cur < e // 跨午夜
+}
+
+/** 时段外时的用户提示文案 */
+export function scheduleHint(sched: TranslateSchedule): string {
+  return `当前不在翻译时段(${sched.start}~${sched.end}), 时段外自动暂停; 可在「内容翻译」调整时段或关闭限制`
+}
+
 // ---------- 后台自动翻译(采集收尾时 fire-and-forget) ----------
 // 进程内单例队列: 同时只翻译一本书(CPU MT 单核跑, 并发多书互相抢资源反而更慢)。
 // 后续书籍入队后排队等待; 当前书翻译完毕后自动取下一本。
@@ -355,23 +402,30 @@ let currentJob: TranslateJob | null = null
  *  - 断点续译: 该引擎已完成的章节自动跳过(增量采集时只译新增章)
  *  - opts.limit: 只译前 N 章(试译用; 缺省全本)
  *  - opts.engine: 指定引擎(缺省用 service 默认引擎)
- *  返回 true=已入队(或已在队列中), false=翻译服务不可用已跳过 */
+ *  返回 { queued, reason? }: queued=已入队/已在队列; reason=未入队原因(服务离线/时段外) */
 export async function autoTranslateBook(
   bookId: string,
   bookName?: string,
   opts?: { limit?: number; engine?: TranslateEngine },
-): Promise<boolean> {
+): Promise<{ queued: boolean; reason?: string }> {
   // 翻译服务不可用 → 静默跳过(不阻塞采集)
   const svc = await checkTranslateService()
-  if (!svc.ok) return false
+  if (!svc.ok) return { queued: false, reason: '翻译服务不可用' }
 
   const engine = isTranslateEngine(opts?.engine) ? opts.engine : (svc.defaultEngine ?? 'hymt')
+
+  // 时段控制: 限制开启且当前不在时段 → 不入队(静默跳过, 不阻塞采集)
+  const sched = await getTranslateSchedule()
+  if (!isWithinSchedule(sched)) {
+    console.log(`[translate] 跳过入队(时段外 ${sched.start}~${sched.end}): ${bookName || bookId}`)
+    return { queued: false, reason: scheduleHint(sched) }
+  }
 
   // 已在队列中或正在翻译(同书同引擎) → 不重复入队
   const duplicated =
     translateQueue.some((it) => it.bookId === bookId && it.engine === engine) ||
     (isTranslating && currentJob?.bookId === bookId && currentJob?.engine === engine)
-  if (duplicated) return true
+  if (duplicated) return { queued: true }
 
   translateQueue.push({ bookId, limit: opts?.limit, engine })
   console.log(`[translate] 入队: ${bookName || bookId} (队列${translateQueue.length}, 引擎 ${engine}${opts?.limit ? `, 试译前${opts.limit}章` : ''})`)
@@ -380,7 +434,7 @@ export async function autoTranslateBook(
   if (!isTranslating) {
     void processTranslateQueue()
   }
-  return true
+  return { queued: true }
 }
 
 /** 队列处理器: 逐本翻译, 完成一本取下一本 */
@@ -397,7 +451,7 @@ async function processTranslateQueue(): Promise<void> {
       }).catch(() => null)
       console.log(`[translate] 开始翻译: ${book?.name || job.bookId} (引擎 ${job.engine})${job.limit ? `(试译前${job.limit}章)` : ''}`)
       const result = await batchTranslateBook(job.bookId, { limit: job.limit, engine: job.engine })
-      console.log(`[translate] 完成: ${book?.name || job.bookId} 引擎${job.engine} 总${result.total} 译${result.translated} 跳${result.skipped} 败${result.failed}`)
+      console.log(`[translate] 完成: ${book?.name || job.bookId} 引擎${job.engine} 总${result.total} 译${result.translated} 跳${result.skipped} 败${result.failed}${result.repaired ? ` 修正${result.repaired}` : ''}`)
     } catch (e: any) {
       console.error(`[translate] 失败 ${job.bookId}:`, e?.message || e)
     } finally {
@@ -411,8 +465,9 @@ async function processTranslateQueue(): Promise<void> {
 // ---------- 批量翻译(管理员手动触发 / 自动翻译队列内部调用) ----------
 /** 批量翻译一本书的全部章节为英文。
  *  逐章翻译(避免并发压垮 CPU MT), 每章完成后立即入库, 支持断点续译(该引擎已完成的跳过)。
+ *  全本(非试译)完成后做落库前校验: 扫描全书缺漏行补译一次后定稿, 定稿行不再重译(增量模式)。
  *  opts.engine 指定引擎(缺省用 service 当前默认引擎); opts.limit 只译前 N 章(试译);
- *  返回 { total, translated, skipped, failed, engine } */
+ *  返回 { total, translated, skipped, failed, repaired, engine } */
 export async function batchTranslateBook(
   bookId: string,
   opts?: {
@@ -420,7 +475,7 @@ export async function batchTranslateBook(
     limit?: number
     engine?: TranslateEngine
   },
-): Promise<{ total: number; translated: number; skipped: number; failed: number; engine: TranslateEngine }> {
+): Promise<{ total: number; translated: number; skipped: number; failed: number; repaired: number; engine: TranslateEngine }> {
   let engine = isTranslateEngine(opts?.engine) ? opts.engine : undefined
   if (!engine) {
     const svc = await checkTranslateService()
@@ -490,7 +545,45 @@ export async function batchTranslateBook(
     opts?.onProgress?.(i + 1, total)
   }
 
-  return { total, translated, skipped, failed, engine }
+  // 落库前校验修正(用户需求): 全书扫描缺漏行(空/失败/未生成), 补译一次后定稿 ——
+  // 定稿(completed)行此后永不重译(增量模式只补新章); 试译(limit)跳过校验。
+  let verified = 0
+  let repaired = 0
+  if (!opts?.limit && translated + skipped > 0) {
+    const allChapters = await db.chapter.findMany({
+      where: { bookId, fetched: true },
+      select: { id: true, title: true, content: true, storage: true, filePath: true },
+      orderBy: { idx: 'asc' },
+    })
+    const rows = await db.translation.findMany({
+      where: { bookId, lang: LANG_EN, engine, field: { in: ['content', 'title'] } },
+      select: { chapterId: true, field: true, status: true, content: true },
+    }).catch(() => [])
+    const okSet = new Set(rows.filter((r) => r.status === 'completed' && r.content).map((r) => `${r.chapterId}:${r.field}`))
+    for (const ch of allChapters) {
+      verified++
+      // 正文缺漏 → 重译一次(修正)
+      if (!okSet.has(`${ch.id}:content`)) {
+        let content = ch.content || ''
+        if (ch.storage === 'txt' && ch.filePath) {
+          const { readChapterTxt } = await import('@/lib/crawl/storage')
+          const raw = await readChapterTxt(ch.filePath)
+          if (raw) content = raw.split('\n').slice(1).join('\n')
+        }
+        if (content.trim()) {
+          const r = await translateChapterContent(bookId, ch.id, content, engine)
+          if (r) repaired++
+        }
+      }
+      // 标题缺漏 → 补译
+      if (ch.title && !okSet.has(`${ch.id}:title`)) {
+        await translateChapterTitle(bookId, ch.id, ch.title, engine)
+      }
+    }
+    if (repaired > 0) console.log(`[translate] 校验修正: 《${bookId}》扫描 ${verified} 章, 补译 ${repaired} 章后定稿`)
+  }
+
+  return { total, translated, skipped, failed, repaired, engine }
 }
 
 /** 获取某章节的英文翻译(前台按需查库; 多引擎按 ENGINE_PREFERENCE 择优) */
@@ -522,4 +615,86 @@ export async function getBookTranslation(
   const nameRow = pickPreferredRow(rows.filter((r) => r.field === 'name'))
   const introRow = pickPreferredRow(rows.filter((r) => r.field === 'intro'))
   return { name: nameRow?.content || null, intro: introRow?.content || null }
+}
+
+// ---------- 前台列表/详情本地化(站点预设语种 → 对应语种版本) ----------
+/** 语种白名单(前台 ?lang= 与站点 lang 字段共用) */
+export const PUBLIC_LANGS = ['zh-CN', 'zh-TW', 'en'] as const
+
+export function isPublicLang(v: unknown): v is (typeof PUBLIC_LANGS)[number] {
+  return typeof v === 'string' && (PUBLIC_LANGS as readonly string[]).includes(v)
+}
+
+/** 解析前台语种参数(非法/缺省 → zh-CN) */
+export function parsePublicLang(v: unknown): (typeof PUBLIC_LANGS)[number] {
+  return isPublicLang(v) ? v : 'zh-CN'
+}
+
+/** 列表本地化: zh-TW → OpenCC 即时简→繁(书名/作者/简介/关键词/最新章);
+ *  en → Translation 库择优(书名/简介, 缺译保留中文); zh-CN 原样 */
+export async function localizeBookList<
+  T extends { id: string; name: string; author?: string; intro?: string; keywords?: string; latestChapter?: string },
+>(items: T[], lang: string): Promise<T[]> {
+  if (items.length === 0) return items
+  if (lang === 'zh-TW') {
+    return items.map((b) => ({
+      ...b,
+      name: toTraditionalText(b.name),
+      author: b.author ? toTraditionalText(b.author) : b.author,
+      intro: b.intro ? toTraditionalText(b.intro) : b.intro,
+      keywords: b.keywords ? toTraditionalText(b.keywords) : b.keywords,
+      latestChapter: b.latestChapter ? toTraditionalText(b.latestChapter) : b.latestChapter,
+    }))
+  }
+  if (lang !== 'en') return items
+  const rows = await db.translation.findMany({
+    where: {
+      bookId: { in: items.map((i) => i.id) },
+      chapterId: '',
+      lang: LANG_EN,
+      status: 'completed',
+      field: { in: ['name', 'intro'] },
+    },
+    select: { bookId: true, field: true, content: true, engine: true, status: true },
+  }).catch(() => [])
+  const byBook = new Map<string, { name: string | null; intro: string | null }>()
+  for (const b of items) {
+    const bookRows = rows.filter((r) => r.bookId === b.id)
+    byBook.set(b.id, {
+      name: pickPreferredRow(bookRows.filter((r) => r.field === 'name'))?.content || null,
+      intro: pickPreferredRow(bookRows.filter((r) => r.field === 'intro'))?.content || null,
+    })
+  }
+  return items.map((b) => {
+    const t = byBook.get(b.id)
+    if (!t) return b
+    return { ...b, name: t.name || b.name, intro: t.intro || b.intro }
+  })
+}
+
+/** 目录章节标题本地化: zh-TW 即时 / en 查章节级 title 翻译(择优) */
+export async function localizeChapterTitles<
+  T extends { id: string; bookId?: string; title: string },
+>(items: T[], lang: string, bookId?: string): Promise<T[]> {
+  if (items.length === 0) return items
+  if (lang === 'zh-TW') return items.map((c) => ({ ...c, title: toTraditionalText(c.title) }))
+  if (lang !== 'en') return items
+  const rows = await db.translation.findMany({
+    where: {
+      chapterId: { in: items.map((i) => i.id) },
+      ...(bookId ? { bookId } : {}),
+      lang: LANG_EN,
+      field: 'title',
+      status: 'completed',
+    },
+    select: { chapterId: true, content: true, engine: true, status: true },
+  }).catch(() => [])
+  const byCh = new Map<string, string>()
+  for (const c of items) {
+    byCh.set(c.id, pickPreferredRow(rows.filter((r) => r.chapterId === c.id))?.content || '')
+  }
+  return items.map((c) => {
+    const t = byCh.get(c.id)
+    return t ? { ...c, title: t } : c
+  })
 }

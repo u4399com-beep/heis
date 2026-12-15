@@ -53,10 +53,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     })
     if (!book) return fail('书籍不存在', 404)
 
-    // 入翻译队列(内部检查服务可用性 + 防重复入队)
-    const queued = await autoTranslateBook(id, book.name, { limit, engine })
-    if (!queued) {
-      return fail('翻译服务不可用。请启动 translate-service (cd mini-services/translate-service && bun run dev)', 503)
+    // 入翻译队列(内部检查服务可用性/翻译时段 + 防重复入队)
+    const res = await autoTranslateBook(id, book.name, { limit, engine })
+    if (!res.queued) {
+      return fail(
+        res.reason === '翻译服务不可用'
+          ? '翻译服务不可用。请启动 translate-service (cd mini-services/translate-service && bun run dev)'
+          : res.reason || '未能加入翻译队列',
+        503,
+      )
     }
 
     return ok({

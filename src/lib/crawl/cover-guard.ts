@@ -13,12 +13,18 @@ import { createHash } from 'crypto'
 import sharp from 'sharp'
 import { readCover } from './storage'
 
-/** 源站"暂无封面"占位图特征(用户提供样例 upload/cover.webp):
- *  原始字节 sha256(4600B) 与 16x16 灰度 aHash(64 hex)。发现新样例时向集合追加 */
+/** 源站"暂无封面"占位图特征(用户先后提供两个样例 upload/cover.webp 4600B 与
+ *  upload/cover (1).webp 7620B 188x270 —— 同设计不同裁切, aHash 汉明距离 134 互不命中,
+ *  必须逐样例注册)。发现新样例时: 算 sha256 + aHash 向两个集合追加 */
 const PLACEHOLDER_SHA256 = new Set([
-  '48fc9df3a3d177f17db3632a8337073d65d0ab68fcd3cbb54c4e52e698e2a6fb',
+  '48fc9df3a3d177f17db3632a8337073d65d0ab68fcd3cbb54c4e52e698e2a6fb', // cover.webp 4600B
+  'eec4605ada7ecf8550124dd14eeedb38a2208ebdfc7d6653b849c2691a5694cd', // cover (1).webp 7620B
 ])
-const PLACEHOLDER_AHASH = 'bfff87ff87878f038783c781cffbc7ef87cf87ffc7c087c1c603f00180018f8f'
+/** 各占位样例的 16x16 灰度 aHash(64 hex) */
+const PLACEHOLDER_AHASHES = [
+  'bfff87ff87878f038783c781cffbc7ef87cf87ffc7c087c1c603f00180018f8f', // cover.webp
+  'ffffe8df40df01df077f07ff7fff6492c000fff0fff8fff8fffc1ffefffeffff', // cover (1).webp
+]
 /** aHash 汉明距离阈值(共 256bit): 同图经 sharp webp 转码实测 2, 真实封面典型 ≥100 */
 const AHASH_HAMMING_MAX = 8
 
@@ -48,9 +54,9 @@ function hammingHex(a: string, b: string): number {
   return d
 }
 
-/** aHash 是否命中占位图特征 */
+/** aHash 是否命中任一占位图特征 */
 function isPlaceholderAhash(hex: string): boolean {
-  return hammingHex(hex, PLACEHOLDER_AHASH) <= AHASH_HAMMING_MAX
+  return PLACEHOLDER_AHASHES.some((known) => hammingHex(hex, known) <= AHASH_HAMMING_MAX)
 }
 
 /** 采集侧: 下载到的封面原始字节是否为"暂无封面"占位图

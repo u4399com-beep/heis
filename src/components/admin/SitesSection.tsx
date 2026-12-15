@@ -63,6 +63,7 @@ interface SiteForm {
   geoPlacename: string
   offset: number
   pseudoStatic: string
+  lang: string
   isDefault: boolean
   status: boolean
   inLinkWheel: boolean
@@ -80,6 +81,7 @@ const emptyForm: SiteForm = {
   geoPlacename: '中国',
   offset: 0,
   pseudoStatic: 'query',
+  lang: 'zh-CN',
   isDefault: false,
   status: true,
   inLinkWheel: true,
@@ -151,6 +153,7 @@ export function SitesSection() {
       geoPlacename: s.geoPlacename,
       offset: s.offset,
       pseudoStatic: s.pseudoStatic || 'query',
+      lang: s.lang || 'zh-CN',
       isDefault: s.isDefault,
       status: s.status,
       inLinkWheel: s.inLinkWheel ?? true,
@@ -375,9 +378,11 @@ export function SitesSection() {
           <SelectContent className="admin-scroll max-h-64">
             {PSEUDO_STYLES.map((st) => (
               <SelectItem key={st.id} value={st.id} className="text-xs">
-                <span className="flex flex-col gap-0.5">
-                  <span>{st.name}</span>
-                  <span className="font-mono text-[10px] text-zinc-500">{pseudoExample(st.id)}</span>
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="truncate">{st.name}</span>
+                  <span className="max-w-56 truncate font-mono text-[10px] text-zinc-500" title={pseudoExample(st.id)}>
+                    {pseudoExample(st.id)}
+                  </span>
                 </span>
               </SelectItem>
             ))}
@@ -610,15 +615,18 @@ export function SitesSection() {
                 <SelectContent className="admin-scroll max-h-72">
                   {PSEUDO_STYLES.map((st) => (
                     <SelectItem key={st.id} value={st.id} className="text-sm">
-                      <span className="flex flex-col gap-0.5 py-0.5">
+                      <span className="flex min-w-0 flex-col gap-0.5 py-0.5">
                         <span className="flex items-center gap-2">
-                          <span>{st.name}</span>
+                          <span className="truncate">{st.name}</span>
                           {st.id === 'query' && (
                             <span className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">默认</span>
                           )}
                         </span>
-                        <span className="text-[11px] text-zinc-500">{st.desc}</span>
-                        <span className="font-mono text-[10px] text-teal-400/80">
+                        <span className="truncate text-[11px] text-zinc-500">{st.desc}</span>
+                        <span
+                          className="max-w-72 truncate font-mono text-[10px] text-teal-400/80"
+                          title={['book', 'read', 'category'].map((v) => pseudoExample(st.id, v as PseudoViewKey)).join('  ')}
+                        >
                           {(['book', 'read', 'category'] as PseudoViewKey[]).map((v) => pseudoExample(st.id, v)).join('  ')}
                         </span>
                       </span>
@@ -628,6 +636,21 @@ export function SitesSection() {
               </Select>
               <p className="mt-1 text-[10px] leading-relaxed text-zinc-600">
                 按站点选择 URL 形态, 影响站内导航 / canonical / sitemap / 链轮跨站书籍链。切换即生效, 无需重启。
+              </p>
+            </AdminField>
+            <AdminField label={<>前台预设语种 <span className="text-zinc-600">列表/详情/搜索/阅读按此语种取对应版本</span></>}>
+              <Select value={form.lang || 'zh-CN'} onValueChange={(v) => setForm({ ...form, lang: v })}>
+                <SelectTrigger className="h-9 border-zinc-700 bg-zinc-950 text-sm" aria-label="前台预设语种">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="admin-scroll max-h-48">
+                  <SelectItem value="zh-CN" className="text-sm">简体中文(源文, 缺省)</SelectItem>
+                  <SelectItem value="zh-TW" className="text-sm">繁體中文(OpenCC 实时转换)</SelectItem>
+                  <SelectItem value="en" className="text-sm">English(Translation 库, 需先批量翻译)</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="mt-1 text-[10px] leading-relaxed text-zinc-600">
+                简→繁即时转换不入库; 简→英为落库翻译(管理端「内容翻译」先批量生成), 未翻译内容回退简体。
               </p>
             </AdminField>
             <AdminField label={<>书库偏移量 <span className="text-zinc-600">不同站点展示不同切片</span></>}>
