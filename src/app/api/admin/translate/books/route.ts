@@ -1,12 +1,18 @@
 // 翻译书籍列表(带进度统计) — 内容翻译工作台数据源
-// GET /api/admin/translate/books → [{ id, name, author, chaptersTotal, translated, pending, failed }]
+// GET /api/admin/translate/books?engine=opus|hymt|libre
+//   → [{ id, name, author, chaptersTotal, translated, pending, failed }]
+//   engine 缺省 = 任一引擎已完成即算已译(多引擎去重); 传参只统计该引擎
 import { db } from '@/lib/db'
 import { ok } from '@/lib/api'
 import { withGuard } from '../../../_lib/http'
-import { LANG_EN } from '@/lib/translate'
+import { isTranslateEngine, TranslateEngine, translateProgressMap } from '@/lib/translate'
 
-export async function GET() {
+export async function GET(req: Request) {
   return withGuard(async () => {
+    const url = new URL(req.url)
+    const engineParam = url.searchParams.get('engine')?.trim() || ''
+    const engine: TranslateEngine | undefined = isTranslateEngine(engineParam) ? engineParam : undefined
+
     // 有已采章节的书才可翻译
     const books = await db.book.findMany({
       where: { chapters: { some: { fetched: true } } },
@@ -20,20 +26,8 @@ export async function GET() {
       take: 200,
     })
 
-    // 章节级 content 翻译按书聚合计数(status 三态)
-    const grouped = await db.translation.groupBy({
-      by: ['bookId', 'status'],
-      where: { lang: LANG_EN, field: 'content' },
-      _count: { _all: true },
-    })
-    const byBook = new Map<string, { translated: number; pending: number; failed: number }>()
-    for (const g of grouped) {
-      const cur = byBook.get(g.bookId) || { translated: 0, pending: 0, failed: 0 }
-      if (g.status === 'completed') cur.translated = g._count._all
-      else if (g.status === 'pending') cur.pending = g._count._all
-      else if (g.status === 'failed') cur.failed = g._count._all
-      byBook.set(g.bookId, cur)
-    }
+    // 章节级 content 翻译按书聚合(多引擎去重/按引擎过滤)
+    const byBook = await translateProgressMap({}, engine)
 
     return ok(
       books.map((b) => ({

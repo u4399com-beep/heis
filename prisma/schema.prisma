@@ -270,17 +270,24 @@ model Translation {
   chapterId String   @default("") // 空=书籍级(name/intro), 非空=章节级(title/content)
   field     String   // name | intro | keywords | title | content
   lang      String   // en | ja | ko | fr | ... (zh-TW 不入库, OpenCC 即时转)
+  // 翻译引擎: opus(OPUS-MT 快) | hymt(HY-MT1.5-1.8B 高质量) | libre(LibreTranslate)
+  // 多引擎各行独立存译文(对比/回退/择优), 互不覆盖
+  engine    String   @default("opus")
   content   String
   // pending(翻译中) | completed | failed
   status    String   @default("completed")
   error     String   @default("") // status=failed 时的错误信息
+  // 引擎耗时毫秒(service /translate 返回 ms; 对比效率用)
+  ms        Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  // 同一章节+字段+语种仅一条(空 chapterId 不冲突, 因书籍级翻译 field 固定 name/intro)
-  @@unique([bookId, chapterId, field, lang])
+  // 同一章节+字段+语种+引擎仅一条(空 chapterId 不冲突, 因书籍级翻译 field 固定 name/intro)
+  @@unique([bookId, chapterId, field, lang, engine])
   // 前台"获取本书 EN 翻译列表"按 bookId+lang 查
   @@index([bookId, lang])
   // 前台"获取某章 EN 翻译"按 chapterId+lang 查
   @@index([chapterId, lang])
+  // 对比面板/进度按引擎过滤
+  @@index([bookId, engine])
 }
