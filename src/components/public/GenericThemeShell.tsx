@@ -1,7 +1,7 @@
 // ============================================================
 // 通用主题壳 — 6 套独立主题模版(墨玉青/绯月/青瓷/暮云/霜白/鎏金)共用的前台布局
 // - 视图分发: home → 按 theme.layout 选 HomeGrid/Shelf/Magazine/Minimal/List/Theater;
-//   book → BookView; read → ReadView(全屏阅读原型, 无页头页脚);
+//   book → BookView(主题变量驱动的详情+多列目录, ?page= 分页); read → ReadView(全屏阅读原型, 无页头页脚);
 //   category / search / keyword → 对应主题化视图
 // - 页头/页脚完全由 theme.vars 驱动(配色/圆角/标题字体), headerStyle 五种形态:
 //   solid 实色 / gradient 渐变色带 / transparent 透明毛玻璃 / split 分体双条 / centered 居中刊头
@@ -668,7 +668,7 @@ export function GenericThemeShell({ view }: { view: ViewParams }) {
         {view.view === 'book' && (
           <>
             <BookSeo bookId={view.bookId} />
-            <BookView bookId={view.bookId} />
+            <BookView bookId={view.bookId} page={view.page || 1} />
           </>
         )}
         {view.view === 'read' && <ReadView chapterId={view.chapterId} />}

@@ -1248,12 +1248,11 @@ export class TaskRunner {
     }
 
     let detectedFontUrl = '' // aaawz 类源站 toc API 响应携带的字体 URL(font.url, 随会话轮换)
-    const tocRes = await extractToc(bookRes.html, bookUrl)
-    let tocItems = reorderToc(tocRes.items)
+    let fontMapData: Map<number, number> | undefined
     // 字体反爬还原: 章节标题同样是字符码(如"艰1焦 脉屠"实际"第1章 空屋")
     // 动态映射表(按 toc 响应 font.url 现场生成)优先于静态 fontMapFile —— aaawz 字体
     // 随会话轮换, 静态表跨会话必然全错(实测旧表把"衤"→"鹪"而非"第")
-    let fontMapData: Map<number, number> | undefined
+    const tocRes = await extractToc(bookRes.html, bookUrl)
     if (fontMapCfg?.fontMapFile) {
       if (detectedFontUrl) {
         try {
@@ -1264,15 +1263,25 @@ export class TaskRunner {
       } else {
         await this.log(taskId, 'warn', 'toc 响应未携带 font.url, 使用静态映射表(若源站字体已轮换可能失准)')
       }
+    }
+    /** 目录标题解码(字体映射 + "第N章"模式后处理); 未配置 fontMapFile 时原样返回 */
+    const decodeTocTitles = (items: TocItem[]): TocItem[] => {
+      if (!fontMapCfg?.fontMapFile) return items
       const mapCfg = fontMapData ? { ...fontMapCfg, fontMapData } : fontMapCfg
-      for (const item of tocItems) item.title = applyFontMap(item.title, mapCfg)
+      for (const item of items) item.title = applyFontMap(item.title, mapCfg)
       // 标题模式后处理: aaawz 全部标题为"第N章 xxx"模式, 映射表对动态字符替换的
       // 部分字符(约3%)位图对比匹配错误(如"娱"→"辱"而非"第"), 用高频结构模式兜底:
       // 数字前单CJK字符→"第", 数字后(允许空格)单CJK字符→"章"(幂等: 已是"第N章"不变)
-      for (const item of tocItems) {
+      for (const item of items) {
         item.title = item.title.replace(/^([\u4E00-\u9FFF])\s*(\d+)\s*([\u4E00-\u9FFF])\s*/, '第$2章 ')
       }
+      return items
     }
+    // 乱序重排必须在标题解码之后 —— aaawz 类源站 toc API 按"最新章在前"返回, 解码前
+    // 标题全是字符码, extractChapterNo 整体提号失败 → 退化为 locale 比较, 原序被保留,
+    // 入库 idx=1 落在大结局(实测《万相之王》idx=1 为"第一千八百三十七章 大结局", 目录/开始
+    // 阅读/上一章下一章全部倒置)。解码后章号可提, 按章号升序即正序(第一章 idx=1)。
+    let tocItems = reorderToc(decodeTocTitles(tocRes.items))
     await this.log(taskId, 'success', `目录解析完成: ${tocItems.length} 章(含翻页${tocRes.pages}页, 乱序重排+去重后)`)
 
     await waitIfPaused()
@@ -1285,7 +1294,8 @@ export class TaskRunner {
         const bPage = await this.gateFetch(taskId, bookUrl, { ...fetchCfg, engine: 'browser', waitMs: Math.max(fetchCfg.waitMs || 0, 2500) }, { minGapMs: nextInterval() })
         const bToc = await extractToc(bPage.html, bookUrl)
         if (bToc.items.length > httpTocCount) {
-          tocItems = reorderToc(bToc.items)
+          // 浏览器渲染 DOM 仍是字符码文本(靠自定义字体视觉还原), 同样先解码再重排
+          tocItems = reorderToc(decodeTocTitles(bToc.items))
           tocRes.tocUrl = bToc.tocUrl
           await this.log(taskId, 'success', `浏览器渲染目录解析完成: ${tocItems.length} 章(此前仅${httpTocCount}章)`)
         }

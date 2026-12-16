@@ -36,6 +36,7 @@ import {
   Download,
   Eye,
   Layers,
+  ListOrdered,
   Loader2,
   Plus,
   RefreshCw,
@@ -95,6 +96,10 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
   const [batchCategoryPick, setBatchCategoryPick] = useState('')
   const [batchStatusPick, setBatchStatusPick] = useState('')
   const [batchRecrawlPick, setBatchRecrawlPick] = useState('')
+  // 目录序号体检(全库): issues=null 关闭对话框; 非 null 时列出判定倒序的书待确认修复
+  const [tocIssues, setTocIssues] = useState<TocIssueRow[] | null>(null)
+  const [tocScanning, setTocScanning] = useState(false)
+  const [tocRepairing, setTocRepairing] = useState(false)
 
   const SIZE = 20
   const seqRef = useRef(0)
@@ -230,6 +235,55 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
     )
   }
 
+  // ---- 目录序号体检/修复(/api/admin/books/toc-repair: 判定规则与翻转算法见 @/lib/crawl/toc-repair) ----
+  // 全库体检: 命中倒序书 → 确认框逐本列出; 未命中 → toast 通过
+  const runTocCheck = async () => {
+    setTocScanning(true)
+    try {
+      const d = await api.get<{ issues: TocIssueRow[]; scanned: number }>('/api/admin/books/toc-repair')
+      if (d.issues.length > 0) setTocIssues(d.issues)
+      else toast.success(`目录序号体检通过: 全部 ${d.scanned} 本书均从第一章起正序排列`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '目录体检失败')
+    } finally {
+      setTocScanning(false)
+    }
+  }
+
+  const doTocRepair = async () => {
+    setTocRepairing(true)
+    try {
+      const d = await api.post<{ repaired: TocIssueRow[]; skipped: { name: string; reason: string }[] }>('/api/admin/books/toc-repair', {})
+      const chapters = d.repaired.reduce((s, b) => s + b.chapters, 0)
+      toast.success(`已翻转 ${d.repaired.length} 本书(${chapters.toLocaleString('zh-CN')} 章)的目录序号, 现从第一章起正序`)
+      setTocIssues(null)
+      load()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '目录修复失败')
+    } finally {
+      setTocRepairing(false)
+    }
+  }
+
+  // 所选书籍体检+修复: 倒序书直接翻转, 正序书进 skipped 不动
+  const doBatchTocRepair = async () => {
+    setBatchRunning(true)
+    try {
+      const d = await api.post<{ repaired: TocIssueRow[]; skipped: { name: string; reason: string }[] }>('/api/admin/books/toc-repair', { ids: batch.selectedOrdered })
+      if (d.repaired.length === 0) {
+        toast.info(`所选 ${batch.selectedCount} 本书目录序号正常, 无需修复`)
+      } else {
+        toast.success(`已翻转 ${d.repaired.length} 本书的目录序号${d.skipped.length ? `, 其余 ${d.skipped.length} 本正常跳过` : ''}`)
+        batch.clearSelection()
+        load()
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '目录修复失败')
+    } finally {
+      setBatchRunning(false)
+    }
+  }
+
   const totalPages = Math.max(1, Math.ceil(total / SIZE))
 
   return (
@@ -296,6 +350,17 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
             <RefreshCw className="h-3.5 w-3.5" />
             刷新
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 border-teal-800/70 bg-teal-500/10 text-teal-300 hover:bg-teal-500/20"
+            onClick={runTocCheck}
+            disabled={tocScanning}
+            title="扫描全部书籍目录: 识别倒序目录(第一章不在最前)并可一键翻转序号修复"
+          >
+            {tocScanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ListOrdered className="h-3.5 w-3.5" />}
+            目录体检
+          </Button>
           <Button size="sm" className="h-9 gap-1.5" onClick={() => setCreating(true)}>
             <Plus className="h-3.5 w-3.5" />
             手动新增
@@ -354,6 +419,15 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
                 <SelectItem value="full" className="text-xs text-red-400">完全覆盖</SelectItem>
               </SelectContent>
             </Select>
+            <BatchActionButton
+              running={batchRunning}
+              className="text-teal-400 hover:text-teal-300"
+              onClick={doBatchTocRepair}
+              title="体检所选书籍目录序号: 倒序(第一章不在最前)的翻转修复, 正序的不动"
+            >
+              <ListOrdered className="h-3 w-3" />
+              目录体检
+            </BatchActionButton>
             <BatchActionButton
               running={batchRunning}
               className="text-amber-400 hover:text-amber-300"
@@ -585,8 +659,42 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
       />
 
       <CreateBookDialog open={creating} onOpenChange={setCreating} onSaved={load} categories={categories} />
+
+      {/* 全库目录倒序修复确认: 逐本列出判定结果 */}
+      <ConfirmDialog
+        open={!!tocIssues}
+        onOpenChange={(v) => !v && setTocIssues(null)}
+        title={`发现 ${tocIssues?.length ?? 0} 本书的目录倒序(第一章不在最前), 确认翻转序号修复?`}
+        description={
+          <>
+            <span className="text-zinc-300">将整书镜像翻转章节序号(idx' = N + 1 - idx), 目录页 / 开始阅读 / 上下章翻页随即可恢复正常, 正文内容不变。</span>
+            <ul className="admin-scroll mt-2 max-h-40 space-y-1 overflow-y-auto rounded-md border border-zinc-800 bg-zinc-950 p-2 text-xs">
+              {(tocIssues || []).map((b) => (
+                <li key={b.bookId} className="flex items-center justify-between gap-3">
+                  <span className="truncate text-zinc-300">{b.name}</span>
+                  <span className="shrink-0 tabular-nums text-zinc-500">{b.chapters.toLocaleString('zh-CN')} 章 · 递减对 {b.desc}/{b.pairs}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        }
+        tone="amber"
+        confirmText="翻转序号修复"
+        loading={tocRepairing}
+        onConfirm={doTocRepair}
+      />
     </div>
   )
+}
+
+/** 目录体检结果行(/api/admin/books/toc-repair; 结构见 @/lib/crawl/toc-repair TocOrderIssue) */
+interface TocIssueRow {
+  bookId: string
+  name: string
+  chapters: number
+  valid: number
+  pairs: number
+  desc: number
 }
 
 // ---------------- 手动新增书籍 ----------------
