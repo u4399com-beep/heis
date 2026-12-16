@@ -29,7 +29,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         if (!s.startsWith('/') && !httpUrl(s, 2000)) return fail('图片地址必须为 http(s) 外链或 / 开头站内路径', 400)
         content = s
       } else {
-        if (!s) return fail('HTML 代码不能为空', 400)
+        if (!s) return fail('代码不能为空', 400)
         content = s
       }
     }

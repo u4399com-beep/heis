@@ -12,6 +12,7 @@ import { readOf } from '@/lib/crawl/themes'
 import { usePublic } from '../ctx'
 import { formatWords, withAlpha } from '../seo'
 import { Sk } from '../bits'
+import { AdSlot } from '../AdSlot'
 import {
   ChapterDeco,
   TocDrawer,
@@ -259,6 +260,9 @@ export function ReadPaginated({ data, loading, fontSize, night, onFontSize, onTo
         </header>
       )}
 
+      {/* 广告位: 章节标题下方(正文开始前注意力集中) */}
+      <AdSlot slot="read_top" className="mb-4" />
+
       {/* 分页舞台：固定高度 + 多列横滑 */}
       <div
         className="relative overflow-hidden"
@@ -335,6 +339,10 @@ export function ReadPaginated({ data, loading, fontSize, night, onFontSize, onTo
           </span>
         </button>
       </div>
+
+      {/* 广告位: 正文中部/末尾(分页横滑正文为多列流, 广告置于舞台与翻章条之间) */}
+      <AdSlot slot="read_mid" className="mt-4" />
+      <AdSlot slot="read_bottom" className="mt-3" />
 
       {/* 底部工具条（bottom 形态）: 页码 + 翻章 */}
       <nav className="mt-4 flex items-center justify-between gap-2" aria-label="章节导航">

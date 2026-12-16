@@ -13,6 +13,7 @@ import type { SearchData } from './types'
 import { usePublic } from './ctx'
 import { siteKeywordList, useSiteSEO, withAlpha } from './seo'
 import { EmptyState, ErrorState, TagCloud } from './bits'
+import { AdSlot } from './AdSlot'
 import { ThemeBookList } from './BookCard'
 
 const SEARCH_HISTORY_KEY = 'heis:search-history'
@@ -276,6 +277,9 @@ export function SearchView({ q }: { q?: string }) {
                 </h1>
               </div>
               <ThemeBookList books={data?.books || []} loading={loading} />
+
+              {/* 广告位: 侧栏竖幅(单栏布局下置于结果尾部, 不挤占首屏结果) */}
+              {!loading && data && data.books.length > 0 && <AdSlot slot="list_sidebar" className="mt-6" />}
 
               {/* 相关搜索词 */}
               {!loading && data && data.relatedTags.length > 0 && (

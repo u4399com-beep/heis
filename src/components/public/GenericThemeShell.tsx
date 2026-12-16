@@ -112,6 +112,8 @@ function HomeContainer() {
     <>
       <AdSlot slot="home_hero" className="py-2" />
       <HomeComp books={books} loading={loading} />
+      {/* 信息流插卡位: 书卡列表之后(第 2 屏滚动动线上) */}
+      <AdSlot slot="home_feed" className="py-2" />
     </>
   )
 }

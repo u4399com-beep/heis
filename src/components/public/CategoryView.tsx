@@ -11,6 +11,7 @@ import { usePublic } from './ctx'
 import { useSiteSEO } from './seo'
 import { ErrorState, Sk } from './bits'
 import { Pagination } from './Pagination'
+import { AdSlot } from './AdSlot'
 import { ThemeBookList } from './BookCard'
 
 type SortMode = 'latest' | 'words'
@@ -241,6 +242,8 @@ export function CategoryView({ cat, page }: { cat?: string; page: number }) {
               center
             />
           )}
+          {/* 广告位: 侧栏竖幅(单栏布局下置于列表尾部, 不挤占首屏书列表) */}
+          {!loading && data && data.books.length > 0 && <AdSlot slot="list_sidebar" className="mt-6" />}
           {loading && <Sk className="mx-auto mt-4 h-9 w-64" />}
         </>
       )}

@@ -27,6 +27,7 @@ import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
 import { formatWords, useSiteSEO } from '../public/seo'
 import { useJxTheme, JxGuestAvatar } from './JiuxiaoChrome'
 import { noop } from './tokens'
+import { AdSlot } from '../public/AdSlot'
 
 /** 正文 HTML → 段落数组 (reader-paragraph + reader-paragraph-text) */
 function toParagraphs(html: string): string[] {
@@ -242,6 +243,8 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
   }, [])
 
   const paras = useMemo(() => (data ? toParagraphs(data.chapter.content) : []), [data])
+  // read_mid 正文中部广告位: 段落 ≥6 时二分插入, 短章整段渲染(广告紧随其后)
+  const midIdx = paras.length >= 6 ? Math.ceil(paras.length / 2) : paras.length
   const backToBook = () => {
     if (bookId) navigate({ view: 'book', bookId })
     else navigate({ view: 'home' })
@@ -363,17 +366,30 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
                       }}
                     >
                       <h1>{ch.title}</h1>
+                      {/* 广告位: 章节标题下方 */}
+                      <AdSlot slot="read_top" className="my-3" />
                       {paras.length === 0 ? (
                         <p className="reader-paragraph" data-empty="true" style={{ color: 'var(--reader-ink)', opacity: 0.5, textAlign: 'center', padding: '3rem 1rem', fontSize: 15 }}>
                           本章內容暫未採集完成，請稍後刷新或從目錄閱讀其他章節。
                         </p>
                       ) : (
-                        paras.map((p, i) => (
-                          <p key={i} className="reader-paragraph" data-marked="false" data-selected="false" tabIndex={0}>
-                            <span className="reader-paragraph-text">{p}</span>
-                          </p>
-                        ))
+                        <>
+                          {paras.slice(0, midIdx).map((p, i) => (
+                            <p key={i} className="reader-paragraph" data-marked="false" data-selected="false" tabIndex={0}>
+                              <span className="reader-paragraph-text">{p}</span>
+                            </p>
+                          ))}
+                          {/* 广告位: 正文中部(段落二分插入) */}
+                          <AdSlot slot="read_mid" className="my-4" />
+                          {paras.slice(midIdx).map((p, i) => (
+                            <p key={i + midIdx} className="reader-paragraph" data-marked="false" data-selected="false" tabIndex={0}>
+                              <span className="reader-paragraph-text">{p}</span>
+                            </p>
+                          ))}
+                        </>
                       )}
+                      {/* 广告位: 正文末尾(进度条之前) */}
+                      <AdSlot slot="read_bottom" className="my-4" />
                     </div>
                   </div>
                   <footer className="reader-status-bottom">

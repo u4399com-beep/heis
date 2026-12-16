@@ -8,7 +8,7 @@
 // ============================================================
 'use client'
 
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, RefObject } from 'react'
 import { ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react'
 import type { ReadVars } from '@/lib/crawl/themes'
@@ -16,6 +16,7 @@ import { fetchBook } from '../data'
 import type { ChapterData } from '../types'
 import { usePublic } from '../ctx'
 import { withAlpha } from '../seo'
+import { AdSlot } from '../AdSlot'
 
 /**
  * 三种阅读布局的统一入参（数据与用户偏好由 ReadView 编排, 布局组件只管形态）。
@@ -53,6 +54,42 @@ export function contentToHtml(raw: string): string {
     .filter(Boolean)
     .map((s) => `<p>${s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`)
     .join('')
+}
+
+/**
+ * 正文 HTML 按段落边界二分(read_mid 正文中部广告位用):
+ * 取最接近全文中点的 </p> 闭合边界切分, 绝不切入标签内部;
+ * 段落 < 4 的短章不切(second 为空串, 调用方整段渲染, 广告紧随其后)。
+ */
+export function splitMidHtml(html: string): [string, string] {
+  const safe = contentToHtml(html) || '<p>本章节内容为空</p>'
+  const marks: number[] = []
+  const re = /<\/p\s*>/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(safe))) marks.push(m.index + m[0].length)
+  if (marks.length < 4) return [safe, '']
+  const half = safe.length / 2
+  let best = marks[0]
+  for (const p of marks) {
+    if (Math.abs(p - half) < Math.abs(best - half)) best = p
+  }
+  return [safe.slice(0, best), safe.slice(best)]
+}
+
+/**
+ * 正文容器(含 read_mid 正文中部广告位): 前半段 + 广告 + 后半段。
+ * innerClassName/innerStyle 与各布局原正文容器一致, 两半共用保证样式零跳变;
+ * html 变化(换章)时 useMemo 重切。
+ */
+export function MidAdContent({ html, innerClassName, innerStyle }: { html: string; innerClassName?: string; innerStyle?: CSSProperties }) {
+  const [a, b] = useMemo(() => splitMidHtml(html), [html])
+  return (
+    <>
+      <div className={innerClassName} style={innerStyle} dangerouslySetInnerHTML={{ __html: a }} />
+      <AdSlot slot="read_mid" className="my-5" />
+      {b ? <div className={innerClassName} style={innerStyle} dangerouslySetInnerHTML={{ __html: b }} /> : null}
+    </>
+  )
 }
 
 /**

@@ -26,6 +26,7 @@ import { fetchBooks, fetchCategories, type BooksData } from '../public/data'
 import { coverSrc, useSiteSEO } from '../public/seo'
 import type { BookItem, CategoryItem } from '../public/types'
 import { catClass, fmtWan, relTime } from './tokens'
+import { AdSlot } from '../public/AdSlot'
 
 const LU_VISIBLE = 16
 const CAT_TABS = 6
@@ -189,6 +190,9 @@ export function IjjHome() {
     <>
       <main className="layout">
         <section>
+          {/* 广告位: 首页主视觉下方 */}
+          <div style={{ margin: '14px 0' }}><AdSlot slot="home_hero" /></div>
+
           {/* 阅读历史面板: 源站为 JS 驱动的隐藏面板(#hcPanel), 无记录时不显示 */}
           <article className="panel hc-panel" id="hcPanel" hidden style={{ marginBottom: 14 }}>
             <div className="body">
@@ -339,6 +343,9 @@ export function IjjHome() {
               )}
             </div>
           </article>
+
+          {/* 广告位: 首页信息流插卡(榜单与书单之间) */}
+          <div style={{ margin: '14px 0' }}><AdSlot slot="home_feed" /></div>
 
           {/* 专题书单 */}
           <article className="panel bl-panel" style={{ marginTop: 14 }}>

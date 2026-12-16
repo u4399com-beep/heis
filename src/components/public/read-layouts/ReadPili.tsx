@@ -11,12 +11,13 @@ import { readOf } from '@/lib/crawl/themes'
 import { usePublic } from '../ctx'
 import { formatWords, withAlpha } from '../seo'
 import { Sk } from '../bits'
+import { AdSlot } from '../AdSlot'
 import {
   ChapterDeco,
   ChapterEndDeco,
+  MidAdContent,
   TocDrawer,
   actualFontPx,
-  contentToHtml,
   lineHeightLabel,
   measureLabel,
   nextLineHeight,
@@ -172,7 +173,11 @@ export function ReadPili({ data, loading, fontSize, night, onFontSize, onToggleN
                 </p>
               </header>
 
-              {/* 正文: 段首缩进 + 主题行高/字号, 内容来自后端清洗白名单; 行高/宽度用户可调 (Task 8-B) */}
+              {/* 广告位: 章节标题下方(正文开始前注意力集中) */}
+              <AdSlot slot="read_top" className="mb-5" />
+
+              {/* 正文: 段首缩进 + 主题行高/字号, 内容来自后端清洗白名单; 行高/宽度用户可调 (Task 8-B)
+                  正文中部插入 read_mid 广告位(段落边界二分) */}
               <div
                 style={{
                   fontSize: fontPx,
@@ -183,15 +188,17 @@ export function ReadPili({ data, loading, fontSize, night, onFontSize, onToggleN
                 }}
               >
                 {/* 原站 read-content 直接排在 text-wrap 纸面上, 卡内不再二次缩窄居中 */}
-                <div
-                  data-pili-content
-                  className={read.indent ? '[&_p]:my-3 [&_p]:indent-8' : '[&_p]:my-4'}
-                  style={read.justify ? { textAlign: 'justify' } : undefined}
-                  dangerouslySetInnerHTML={{ __html: contentToHtml(ch.content) || '<p>本章节内容为空</p>' }}
+                <MidAdContent
+                  html={ch.content}
+                  innerClassName={read.indent ? '[&_p]:my-3 [&_p]:indent-8' : '[&_p]:my-4'}
+                  innerStyle={read.justify ? { textAlign: 'justify' } : undefined}
                 />
               </div>
 
               <ChapterEndDeco kind={read.chapterDeco} color={night ? '#5a6470' : v.primary} />
+
+              {/* 广告位: 正文末尾(自然停顿位) */}
+              <AdSlot slot="read_bottom" className="mt-6" />
 
               {/* 文内章节导航(非固定, 移动端在底部条之上多一组入口) */}
               <nav

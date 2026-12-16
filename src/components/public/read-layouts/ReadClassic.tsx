@@ -15,9 +15,9 @@ import { AdSlot } from '../AdSlot'
 import {
   ChapterDeco,
   ChapterEndDeco,
+  MidAdContent,
   TocDrawer,
   actualFontPx,
-  contentToHtml,
   lineHeightLabel,
   measureLabel,
   nextLineHeight,
@@ -263,7 +263,8 @@ export function ReadClassic({ data, loading, fontSize, night, onFontSize, onTogg
               </button>
             </nav>
 
-            {/* 正文：主题化行宽/行高/缩进/对齐, 内容来自后端清洗白名单; 行高/宽度用户可调 (Task 8-B) */}
+            {/* 正文：主题化行宽/行高/缩进/对齐, 内容来自后端清洗白名单; 行高/宽度用户可调 (Task 8-B)
+                正文中部插入 read_mid 广告位(段落边界二分, 样式两半共用) */}
             <div
               className="text-justify"
               style={{
@@ -275,10 +276,10 @@ export function ReadClassic({ data, loading, fontSize, night, onFontSize, onTogg
                 margin: '0 auto',
               }}
             >
-              <div
-                className={read.indent ? '[&_p]:my-3 [&_p]:indent-8' : '[&_p]:my-4'}
-                style={read.justify ? { textAlign: 'justify' } : undefined}
-                dangerouslySetInnerHTML={{ __html: contentToHtml(ch.content) || '<p>本章节内容为空</p>' }}
+              <MidAdContent
+                html={ch.content}
+                innerClassName={read.indent ? '[&_p]:my-3 [&_p]:indent-8' : '[&_p]:my-4'}
+                innerStyle={read.justify ? { textAlign: 'justify' } : undefined}
               />
             </div>
 

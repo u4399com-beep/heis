@@ -37,6 +37,7 @@ import {
   type HomeBand,
 } from './tokens'
 import { JxMobileBottomNav, JxMobileTopbar } from './JiuxiaoChrome'
+import { AdSlot } from '../public/AdSlot'
 
 /** 封面图 (无封面时渲染同尺寸渐变占位, 不破坏布局) */
 function Cover({ book, cls, eager = false }: { book: BookItem; cls: string; eager?: boolean }) {
@@ -712,6 +713,8 @@ export function JiuxiaoHome({ books, loading }: { books: BookItem[]; loading: bo
       <div className="mobile-home md:hidden" data-home-href="/" aria-busy={loading ? 'true' : 'false'}>
         <JxMobileTopbar />
         <MhCarousel books={featured} />
+        {/* 广告位: 首页主视觉下方(移动端轮播之后) */}
+        <AdSlot slot="home_hero" className="my-2" />
         <MhShortcuts />
         <div className="mh-lists">
           {bands.map((band, i) => (
@@ -719,6 +722,8 @@ export function JiuxiaoHome({ books, loading }: { books: BookItem[]; loading: bo
           ))}
         </div>
         <MhMore colls={colls} />
+        {/* 广告位: 首页信息流插卡(移动端信息流尾部) */}
+        <AdSlot slot="home_feed" className="my-2" />
         <p className="mh-feed-end">
           今天的好書先逛到這裡
           <button type="button" onClick={() => navigate({ view: 'category', cat: '' })}>
@@ -730,6 +735,8 @@ export function JiuxiaoHome({ books, loading }: { books: BookItem[]; loading: bo
 
       {/* 桌面首页 (源站: div.desktop-home.rl.hidden.md:block) */}
       <div className="desktop-home rl hidden md:block">
+        {/* 广告位: 首页主视觉下方(桌面 Hero 之上, 同源站横幅槽位) */}
+        <AdSlot slot="home_hero" className="my-2" />
         <RlHero books={featured} />
         {bands.map((band, i) => {
           const layout = DESKTOP_LAYOUTS[i % DESKTOP_LAYOUTS.length]
@@ -752,6 +759,8 @@ export function JiuxiaoHome({ books, loading }: { books: BookItem[]; loading: bo
             </section>
           )
         })}
+        {/* 广告位: 首页信息流插卡(桌面 band 流与书单合集之间) */}
+        <AdSlot slot="home_feed" className="my-3" />
         <RlMore colls={colls} />
       </div>
 

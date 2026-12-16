@@ -1,4 +1,5 @@
-// 广告 CRUD(列表/新建) — slot 白名单 / image 外链或站内路径 / code 仅受信管理员
+// 广告 CRUD(列表/新建) — slot 白名单 / image 外链或站内路径 / code 为 HTML/JS 片段(仅受信管理员,
+// 前台原文渲染且 <script> 会执行)
 // GET  /api/admin/ads            → { slots: AdSlotDef[], ads: Ad[] }
 // POST /api/admin/ads             → 新建(字段深消毒)
 import { db } from '@/lib/db'
@@ -28,10 +29,10 @@ function normalizeLink(raw: unknown): { value?: string; error?: string } {
   return { value: url }
 }
 
-/** code 型内容: HTML 片段(受信管理员录入, 前台原文渲染) */
+/** code 型内容: HTML/JS 片段(受信管理员录入, 前台原文渲染; <script> 挂载后重执行) */
 function normalizeCodeContent(raw: unknown): { value?: string; error?: string } {
   const s = str(raw, 20_000)
-  if (!s.trim()) return { error: 'HTML 代码不能为空' }
+  if (!s.trim()) return { error: '代码不能为空' }
   return { value: s }
 }
 

@@ -4,7 +4,7 @@
 // AdsSection — 广告控制工作台
 // 预设广告位(行为习惯分析结论, 见 @/lib/ad-slots) × 尺寸上限 × 启停开关
 // 能力: 槽位总览(每槽启用数) / 新建-编辑对话框 / 启用切换 / 删除
-// 约束: 尺寸服务端钳制到槽位上限; code 型提示"仅受信管理员"
+// 约束: 尺寸服务端钳制到槽位上限; code 型为 HTML/JS 片段(支持 <script>, 前台挂载后重执行)
 // ============================================================
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -175,7 +175,7 @@ export function AdsSection() {
             广告控制
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500">
-            预设 6 个广告位(按阅读行为习惯分析设定); 尺寸超限自动约束, 开关即时生效
+            预设 7 个广告位(按阅读行为习惯设定, 含正文中部 read_mid); 全部支持 HTML/JS 代码; 无广告时展示招租占位图
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -282,7 +282,7 @@ export function AdsSection() {
                             <div className="min-w-0">
                               <div className="truncate font-medium text-zinc-200" title={a.name}>{a.name}</div>
                               <div className="truncate text-[11px] text-zinc-500" title={a.content}>
-                                {a.type === 'code' ? '(HTML 代码)' : a.content}
+                                {a.type === 'code' ? '(HTML/JS 代码)' : a.content}
                               </div>
                             </div>
                           </div>
@@ -364,14 +364,14 @@ export function AdsSection() {
                         : 'border-zinc-700 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    {t === 'image' ? '图片' : 'HTML 代码'}
+                    {t === 'image' ? '图片' : 'HTML / JS 代码'}
                   </button>
                 ))}
               </div>
             </div>
             <div className="col-span-2">
               <Label className="text-xs text-zinc-400">
-                {form.type === 'image' ? '图片地址(http(s) 外链或 / 开头站内路径)' : 'HTML 代码(仅受信管理员录入)'}
+                {form.type === 'image' ? '图片地址(http(s) 外链或 / 开头站内路径)' : 'HTML / JS 代码(支持 <script> 脚本, 仅受信管理员录入)'}
               </Label>
               {form.type === 'code' ? (
                 <textarea
@@ -379,7 +379,7 @@ export function AdsSection() {
                   rows={5}
                   value={form.content}
                   onChange={(e) => setForm({ ...form, content: e.target.value })}
-                  placeholder="<a href=...><img src=...></a>"
+                  placeholder={'<a href="https://..."><img src="https://..."></a>\n<script src="https://cdn.example.com/ad.js"></script>\n<script>document.title = "js 广告也可"</script>'}
                 />
               ) : (
                 <Input

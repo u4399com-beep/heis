@@ -8,6 +8,7 @@ import type { BookItem } from './types'
 import { usePublic } from './ctx'
 import { fmtDate, formatWords, withAlpha } from './seo'
 import { BookCover } from './BookCover'
+import { AdSlot } from './AdSlot'
 import { bookNavProps, EmptyState, Sk, StatusBadge } from './bits'
 
 /** 通用书籍卡片（网格布局，主题化圆角/阴影/描边） */
@@ -158,6 +159,8 @@ export function ThemeBookList({ books, loading }: { books: BookItem[]; loading?:
     return (
       <div className="divide-y-0">
         {books.map((b, i) => <BookLine key={b.id} book={b} index={i} />)}
+        {/* 广告位: 列表页卡位(行列表尾部) */}
+        <AdSlot slot="list_inline" className="mt-3" />
       </div>
     )
   }
@@ -165,12 +168,16 @@ export function ThemeBookList({ books, loading }: { books: BookItem[]; loading?:
     return (
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
         {books.map((b) => <BookPoster key={b.id} book={b} />)}
+        {/* 广告位: 列表页卡位(与书籍卡等高混排, 末位居尾) */}
+        <AdSlot slot="list_inline" className="!px-0" />
       </div>
     )
   }
   return (
     <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
       {books.map((b) => <BookCard key={b.id} book={b} />)}
+      {/* 广告位: 列表页卡位(与书籍卡等高混排, 末位居尾) */}
+      <AdSlot slot="list_inline" className="!px-0" />
     </div>
   )
 }

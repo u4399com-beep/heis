@@ -26,6 +26,7 @@ import type { ChapterData, TocChapter } from '../public/types'
 import { siteParamFor, usePublic, viewToUrl, type ViewParams } from '../public/ctx'
 import { useSiteSEO } from '../public/seo'
 import { fmtWan } from './tokens'
+import { AdSlot } from '../public/AdSlot'
 
 // ---------------- 共享: 段落 / 时间 / 目录 ----------------
 
@@ -434,6 +435,8 @@ export function IjjChapter({ chapterId, bookId }: { chapterId?: string; bookId?:
     if (time) introParts.push(time)
   }
   const paras = useMemo(() => (ch ? toParagraphs(ch.content) : []), [ch])
+  // read_mid 正文中部广告位: 段落 ≥6 时二分插入, 短章整段渲染(广告紧随其后)
+  const midIdx = paras.length >= 6 ? Math.ceil(paras.length / 2) : paras.length
 
   const siteTitle = site.title || site.name
   const hrefFor = (p: ViewParams) => viewToUrl(p, sp, pse)
@@ -673,15 +676,30 @@ export function IjjChapter({ chapterId, bookId }: { chapterId?: string; bookId?:
         <div className="view_intro">{introParts.join(' · ')}</div>
       </div>
 
+      {/* 广告位: 章节标题下方 */}
+      <div style={paperStyle}>
+        <AdSlot slot="read_top" className="py-1" />
+      </div>
+
       {/* 正文 */}
       <div className="view_content" style={paperStyle} onDoubleClick={onDblClick}>
         <div id="view_content_txt" style={contentStyle}>
           {paras.length === 0 ? (
             <p>本章内容暂未采集完成，请稍后刷新或从目录阅读其他章节。</p>
           ) : (
-            paras.map((p, i) => (i === 0 ? <p key={i} style={{ textIndent: 0 }}>{p}</p> : <p key={i}>{p}</p>))
+            <>
+              {paras.slice(0, midIdx).map((p, i) => (i === 0 ? <p key={i} style={{ textIndent: 0 }}>{p}</p> : <p key={i}>{p}</p>))}
+              {/* 广告位: 正文中部(段落二分插入) */}
+              <AdSlot slot="read_mid" className="my-4" />
+              {paras.slice(midIdx).map((p, i) => <p key={i + midIdx}>{p}</p>)}
+            </>
           )}
         </div>
+      </div>
+
+      {/* 广告位: 正文末尾(翻页条之前) */}
+      <div style={paperStyle}>
+        <AdSlot slot="read_bottom" className="py-1" />
       </div>
 
       {/* 翻页 + 进度 + 小提示 */}
