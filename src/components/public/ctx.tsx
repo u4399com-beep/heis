@@ -87,6 +87,12 @@ function mainValueOf(v: ViewParams): string | undefined {
   return undefined
 }
 
+/** 页码钳制: 防深链/异常状态把 page 写成巨数(如 1e21)溢出到 URL */
+function clampPage(p: number | undefined): number | undefined {
+  if (!p || p <= 1) return undefined
+  return Math.min(99999, Math.trunc(p))
+}
+
 /**
  * 视图参数 → 导航地址。pseudoStyle=站点伪静态风格 id(Site.pseudoStatic):
  * - 'query'(缺省/历史调用) → 原生查询串 /?view=book&id=xx&site=xx
@@ -94,12 +100,15 @@ function mainValueOf(v: ViewParams): string | undefined {
  *   路径后(/book/xx.html?site=..&page=2), rewrite 原样透传;
  *   必需参数缺失(如 book 视图无 bookId)时该次导航回退查询串, 保证落在真实路由上;
  *   php 风格模板无路径参数, 主参数同样走查询串(/book.php?id=xx)
+ * 溢出防护: q/tag/cat 的 encoded 路径段超长时 pseudoPathOf 返回 null, 自动回退
+ * 查询串地址(真实路由可承载长参数); page 钉到 1..99999 防巨数溢出。
  */
 export function viewToUrl(v: ViewParams, siteId: string, pseudoStyle?: string): string {
   const style = pseudoStyle || PSEUDO_DEFAULT_ID
   const extra = new URLSearchParams()
   if (siteId) extra.set('site', siteId)
-  if (v.page && v.page > 1) extra.set('page', String(v.page))
+  const pg = clampPage(v.page)
+  if (pg) extra.set('page', String(pg))
   const extraQs = extra.toString()
   const pview = PUBLIC_TO_PSEUDO[v.view]
   if (style !== PSEUDO_DEFAULT_ID && pview) {
@@ -107,8 +116,8 @@ export function viewToUrl(v: ViewParams, siteId: string, pseudoStyle?: string): 
     const value = mainValueOf(v)
     const path = pseudoPathOf(style, pview, value)
     if (path) {
-      // php 风格模板无路径参数 → 主参数以查询串附加(/book.php?id=xx)
-      if (value && !pseudoParamOf(styleOf(style)[pview])) extra.set(PSEUDO_PARAM_KEY[pview], value)
+      // php 风格模板无路径参数 → 主参数以查询串附加(/book.php?id=xx); 值钉上限防溢出
+      if (value && !pseudoParamOf(styleOf(style)[pview])) extra.set(PSEUDO_PARAM_KEY[pview], value.slice(0, 100))
       const qs = extra.toString()
       return qs ? `${path}?${qs}` : path
     }
@@ -118,10 +127,10 @@ export function viewToUrl(v: ViewParams, siteId: string, pseudoStyle?: string): 
   sp.set('view', v.view)
   if (v.bookId) sp.set('id', v.bookId)
   if (v.chapterId) sp.set('chapter', v.chapterId)
-  if (v.q) sp.set('q', v.q)
-  if (v.tag) sp.set('tag', v.tag)
-  if (v.cat) sp.set('cat', v.cat)
-  if (v.page && v.page > 1) sp.set('page', String(v.page))
+  if (v.q) sp.set('q', v.q.slice(0, 100))
+  if (v.tag) sp.set('tag', v.tag.slice(0, 100))
+  if (v.cat) sp.set('cat', v.cat.slice(0, 100))
+  if (pg) sp.set('page', String(pg))
   if (siteId) sp.set('site', siteId)
   const qs = sp.toString()
   return qs ? `/?${qs}` : '/'
@@ -140,7 +149,8 @@ const VIEW_LIST: PublicView[] = ['home', 'book', 'read', 'search', 'keyword', 'c
 export function parseView(search: string, pathname?: string): ViewParams {
   const sp = new URLSearchParams(search)
   const pageN = Number(sp.get('page')) || 1
-  const page = pageN > 0 ? pageN : 1
+  // 溢出防护: page 钉到 1..99999(与 viewToUrl 同口径), 搜索/标签/分类参数钉 100 字符
+  const page = pageN > 0 ? Math.min(99999, pageN) : 1
   const site = sp.get('site') || undefined
   if (pathname) {
     const m = matchPseudoPath(pathname)
@@ -165,9 +175,9 @@ export function parseView(search: string, pathname?: string): ViewParams {
     view,
     bookId: sp.get('id') || undefined,
     chapterId: sp.get('chapter') || undefined,
-    q: sp.get('q') || undefined,
-    tag: sp.get('tag') || undefined,
-    cat: sp.get('cat') || undefined,
+    q: (sp.get('q') || '').slice(0, 100) || undefined,
+    tag: (sp.get('tag') || '').slice(0, 100) || undefined,
+    cat: (sp.get('cat') || '').slice(0, 100) || undefined,
     page,
     site,
   }

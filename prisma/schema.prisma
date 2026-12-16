@@ -195,7 +195,7 @@ model Site {
   id      String @id @default(cuid())
   name    String
   domain  String @unique // 例: www.a.com (含端口亦可)
-  themeId String @default("aurora")
+  themeId String @default("jiuxiao") // 主题注册表(src/lib/crawl/themes.ts)首个主题; 历史值 aurora 已下架, 保留会被 getTheme 回退
   // TDK
   title       String @default("")
   description String @default("")
@@ -210,6 +210,16 @@ model Site {
   // query=原生查询串 /?view=book&id=..(默认, 无需 rewrite); 其余经 next.config rewrites
   // 映射回同一前台路由 —— URL 形态影响站内导航/ canonical / sitemap / 链轮跨站书籍链
   pseudoStatic String @default("query")
+  // SEO 预设 ID(src/lib/seo-presets.ts 注册表 12 套: classic/brand/longtail/...);
+  // 决定各视图(首页/书籍/阅读/搜索/标签/分类)的 TDK 标题/描述模板拼法,
+  // SSR generateMetadata 与前台各视图 useSiteSEO 同预设同结果
+  seoPreset String @default("classic")
+  // GEO(生成式引擎优化): 是否允许 AI 爬虫(GPTBot/ClaudeBot/PerplexityBot...)收录本站;
+  // false 时 robots.txt 对全部 AI 爬虫 Disallow
+  aiIndex Boolean @default(true)
+  // GEO 放行的 AI 爬虫 token 表(逗号分隔, canonical 写法见 src/lib/ai-bots.ts);
+  // 缺省全量放行; 消毒入口 sanitizeAiBots(白名单外回退全量)
+  aiBots String @default("GPTBot,OAI-SearchBot,ChatGPT-User,ClaudeBot,Claude-User,PerplexityBot,Perplexity-User,Google-Extended,Applebot-Extended,Amazonbot,meta-externalagent,CCBot,Bytespider,cohere-ai")
   // 前台展示语种(用户需求): zh-CN 简体(源文, 缺省) | zh-TW 繁体(OpenCC 实时) | en 英文(Translation 库)
   // 前台渲染按此语种取对应版本; 用户可随时切换器覆盖(会话级)
   lang       String @default("zh-CN")

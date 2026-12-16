@@ -9,7 +9,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
-import { coverSrc, useSiteSEO } from '../public/seo'
+import { coverSrc, useSiteSEO, siteVars, seoTitle, seoDesc } from '../public/seo'
 import { fetchBooks, fetchCategories } from '../public/data'
 import type { BookItem, CategoryItem } from '../public/types'
 import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
@@ -91,11 +91,14 @@ export function JiuxiaoCategory({
     spParam,
     site.pseudoStatic,
   )
+  const jxSeoVars = isSearch ? { ...siteVars(site), q } : { ...siteVars(site), cat: label }
   useSiteSEO({
-    title: isSearch ? `“${q}”的搜索结果 - ${siteTitle}` : cat ? `分类:${cat} - ${siteTitle}` : siteTitle,
+    title: isSearch
+      ? (q ? seoTitle(site, 'search', jxSeoVars) : `搜索 - ${site.name}`)
+      : seoTitle(site, 'category', jxSeoVars),
     description: isSearch
-      ? `${site.name}站内搜索“${q}”的结果页面`
-      : `${site.name}${label}下的小说列表，共 ${data?.total ?? 0} 本，支持在线阅读与TXT下载`,
+      ? seoDesc(site, 'search', jxSeoVars)
+      : seoDesc(site, 'category', jxSeoVars),
     keywords: (isSearch ? `${q},${site.keywords}` : `${label},${label}小说,${site.keywords}`).replace(/,+$/, ''),
     robots: isSearch ? 'noindex,follow' : undefined,
     canonicalPath: listCanonical,

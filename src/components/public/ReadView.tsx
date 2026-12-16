@@ -26,7 +26,7 @@ import { Clock, Languages } from 'lucide-react'
 import { fetchChapter } from './data'
 import type { ChapterData } from './types'
 import { usePublic, viewToUrl, isSiteImplicit } from './ctx'
-import { formatWords, useSiteSEO } from './seo'
+import { formatWords, statusLabel, useSiteSEO, siteVars, seoTitle, seoDesc } from './seo'
 import { ErrorState } from './bits'
 import { readOf } from '@/lib/crawl/themes'
 import { ReadClassic } from './read-layouts/ReadClassic'
@@ -503,9 +503,24 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
   const readUrl = data
     ? viewToUrl({ view: 'read', chapterId: data.chapter.id }, (site.pseudoStatic && site.pseudoStatic !== 'query' && isSiteImplicit(sites, site.id)) ? '' : site.id, site.pseudoStatic)
     : undefined
+  const readVars = {
+    ...siteVars(site),
+    ...(data
+      ? {
+          book: data.book.name,
+          author: data.book.author,
+          keywords: data.book.keywords,
+          words: formatWords(data.chapter.wordCount),
+          status: statusLabel(data.book.status),
+          // classic 预设的 read 描述 = 历史拼法(intro 直传); 其余预设模板内引用
+          intro: `${data.book.name} ${data.chapter.title} 在线阅读，${formatWords(data.chapter.wordCount)}。`,
+        }
+      : {}),
+    ...(data ? { chapter: data.chapter.title } : {}),
+  }
   useSiteSEO({
-    title: data ? `${data.chapter.title}_${data.book.name} - ${site.name}` : `阅读 - ${site.name}`,
-    description: data ? `${data.book.name} ${data.chapter.title} 在线阅读，${formatWords(data.chapter.wordCount)}。` : undefined,
+    title: data ? seoTitle(site, 'read', readVars) : `阅读 - ${site.name}`,
+    description: data ? seoDesc(site, 'read', readVars) : undefined,
     keywords: data?.book.keywords || undefined,
     canonicalPath: readUrl,
     site,

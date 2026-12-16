@@ -19,6 +19,12 @@ export interface SiteInfo {
   offset: number
   /** 伪静态风格 id(12 种, 见 @/lib/pseudo-styles; 旧数据缺字段 → 按 query 处理) */
   pseudoStatic?: string
+  /** SEO 预设 id(12 套, 见 @/lib/seo-presets; 旧数据缺字段 → 按 classic 处理) */
+  seoPreset?: string
+  /** GEO: 是否允许 AI 爬虫收录(旧数据缺字段 → 允许) */
+  aiIndex?: boolean
+  /** GEO: 放行 AI 爬虫 token 逗号表(见 @/lib/ai-bots) */
+  aiBots?: string
   /** 前台预设语种(zh-CN | zh-TW | en; 旧数据缺字段 → 简体) */
   lang?: string
   isDefault: boolean

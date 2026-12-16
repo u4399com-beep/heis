@@ -7,13 +7,13 @@ import { useEffect, useState } from 'react'
 import { BookOpen, ListTree, Network, Tag, User } from 'lucide-react'
 import { fetchKeyword } from './data'
 import type { KeywordData } from './types'
-import { usePublic } from './ctx'
-import { formatWords, useSiteSEO, withAlpha } from './seo'
+import { usePublic, viewToUrl, siteParamFor } from './ctx'
+import { formatWords, useSiteSEO, withAlpha, siteVars, seoTitle, seoDesc } from './seo'
 import { BookCover } from './BookCover'
 import { EmptyState, ErrorState, Sk, StatusBadge, TagCloud } from './bits'
 
 export function KeywordView({ tag }: { tag?: string }) {
-  const { site, theme, navigate } = usePublic()
+  const { site, sites, theme, navigate } = usePublic()
   const v = theme.vars
   const [data, setData] = useState<KeywordData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -46,17 +46,19 @@ export function KeywordView({ tag }: { tag?: string }) {
     }
   }, [tag])
 
+  // canonical 按站点伪静态风格生成(与地址栏一致; 超长 tag 自动回退查询串)
+  const kwCanonical = viewToUrl({ view: 'keyword', tag }, siteParamFor(sites, site), site.pseudoStatic || 'query')
   useSiteSEO({
-    title: tag ? `${tag} - ${site.name}` : `关键词 - ${site.name}`,
+    title: tag ? seoTitle(site, 'keyword', { ...siteVars(site), tag, book: data?.book?.name, author: data?.book?.author, words: formatWords(data?.book?.wordCount) }) : `关键词 - ${site.name}`,
     description: tag
       ? data?.book
         ? `${tag}主题小说推荐：《${data.book.name}》${data.book.author} 著，${formatWords(data.book.wordCount)}，${data.book.intro.slice(0, 80)}`
-        : `${site.name}为您呈现“${tag}”相关的小说专题`
+        : seoDesc(site, 'keyword', { ...siteVars(site), tag })
       : undefined,
     keywords: tag ? `${tag},${data?.book?.name || ''},${site.keywords}`.replace(/,+$/, '') : site.keywords,
     // 关键词落地页为聚合过渡页，统一 noindex 防止低质索引
     robots: 'noindex,follow',
-    canonicalPath: tag ? `/?view=keyword&tag=${encodeURIComponent(tag)}&site=${site.id}` : undefined,
+    canonicalPath: tag ? kwCanonical : undefined,
     site,
     jsonLd: tag
       ? [

@@ -43,7 +43,7 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { usePublic, viewToUrl, siteParamFor, type ViewParams } from '../public/ctx'
 import { fetchBooks, fetchSuggestTags } from '../public/data'
-import { coverSrc, fmtDate, useSiteSEO } from '../public/seo'
+import { coverSrc, fmtDate, useSiteSEO, siteVars, seoTitle, seoDesc } from '../public/seo'
 import type { BookItem } from '../public/types'
 import { FALLBACK_HOT_WORDS, fmtWan, relTime, useIjjCategories } from './tokens'
 
@@ -310,11 +310,17 @@ export function IjjCategory({ cat, q, page }: { cat?: string; q?: string; page?:
     sp,
     style,
   )
+  // SEO 预设合成(搜索/分类分支同 hook)
+  const seoVars = isSearch
+    ? { ...siteVars(site), q }
+    : { ...siteVars(site), cat: label }
   useSiteSEO({
-    title: isSearch ? `“${q}”的搜索结果 - ${siteTitle}` : `分类:${label} - ${siteTitle}`,
+    title: isSearch
+      ? (q ? seoTitle(site, 'search', seoVars) : `搜索 - ${site.name}`)
+      : seoTitle(site, 'category', seoVars),
     description: isSearch
-      ? `${site.name}站内搜索“${q}”的结果页面`
-      : `${site.name}${label}下的小说列表，共 ${total} 本，支持在线阅读与TXT下载`,
+      ? seoDesc(site, 'search', seoVars)
+      : seoDesc(site, 'category', seoVars),
     keywords: (isSearch ? `${q},${site.keywords}` : `${label},${label}小说,${site.keywords}`).replace(/,+$/, ''),
     robots: isSearch ? 'noindex,follow' : undefined,
     canonicalPath: listCanonical,

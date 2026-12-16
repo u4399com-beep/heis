@@ -24,7 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { fetchBook, fetchChapter, type BookDetailData } from '../public/data'
 import type { ChapterData, TocChapter } from '../public/types'
 import { siteParamFor, usePublic, viewToUrl, type ViewParams } from '../public/ctx'
-import { useSiteSEO } from '../public/seo'
+import { useSiteSEO, siteVars, seoTitle, seoDesc } from '../public/seo'
 import { fmtWan } from './tokens'
 import { AdSlot } from '../public/AdSlot'
 
@@ -285,13 +285,23 @@ export function IjjReaderIndex({ bookId }: { bookId?: string }) {
   const first = chapters.length ? chapters[0] : null
   const total = (cat.data ? cat.data.tocTotal : 0) || chapters.length
   const list = useMemo(() => (desc ? [...chapters].reverse() : chapters), [chapters, desc])
-  const siteTitle = site.title || site.name
   const hrefFor = (p: ViewParams) => viewToUrl(p, sp, pse)
   const go = (p: ViewParams) => (e: ReactMouseEvent) => { e.preventDefault(); navigate(p) }
   const dlHref = bookId ? `/api/public/download?book=${encodeURIComponent(bookId)}` : '#'
   const introDesc = book ? book.intro.replace(/\s+/g, ' ').trim().slice(0, 200) : ''
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const indexHref = bookId ? hrefFor({ view: 'read', bookId }) : undefined
+  // SEO 预设合成变量(目录页: book 视觉, read 预设模板)
+  const idxVars = book
+    ? {
+        ...siteVars(site),
+        book: book.name,
+        author: book.author,
+        keywords: book.keywords,
+        words: fmtWan(book.wordCount),
+        intro: introDesc,
+      }
+    : {}
 
   // 视图 SEO: SPA 内切换后同步 TDK / canonical / Book JSON-LD(首载由 page.tsx SSR 产出);
   // useSiteSEO 内部按 JSON.stringify 后的字符串做 effect 依赖, 无需手动 memo
@@ -306,8 +316,8 @@ export function IjjReaderIndex({ bookId }: { bookId?: string }) {
     }]
     : []
   useSiteSEO({
-    title: book ? `${book.name}全文阅读 - ${siteTitle}` : `全文阅读 - ${site.name}`,
-    description: book ? introDesc || undefined : undefined,
+    title: book ? seoTitle(site, 'read', idxVars) : `全文阅读 - ${site.name}`,
+    description: book ? seoDesc(site, 'read', idxVars) || undefined : undefined,
     keywords: book ? book.keywords || site.keywords : site.keywords,
     canonicalPath: indexHref,
     site,
@@ -462,8 +472,8 @@ export function IjjChapter({ chapterId, bookId }: { chapterId?: string; bookId?:
     }]
     : []
   useSiteSEO({
-    title: fresh ? `${fresh.chapter.title} - ${fresh.book.name} - ${siteTitle}` : `阅读 - ${site.name}`,
-    description: fresh ? `${fresh.book.name} ${fresh.chapter.title} 在线阅读，${fmtWan(fresh.chapter.wordCount)}。` : undefined,
+    title: fresh ? seoTitle(site, 'read', { ...siteVars(site), book: fresh.book.name, author: fresh.book.author, chapter: fresh.chapter.title, words: fmtWan(fresh.chapter.wordCount) }) : `阅读 - ${site.name}`,
+    description: fresh ? seoDesc(site, 'read', { ...siteVars(site), book: fresh.book.name, chapter: fresh.chapter.title, intro: `${fresh.book.name} ${fresh.chapter.title} 在线阅读，${fmtWan(fresh.chapter.wordCount)}。` }) : undefined,
     keywords: (fresh && fresh.book.keywords) || site.keywords,
     canonicalPath: chHref,
     site,

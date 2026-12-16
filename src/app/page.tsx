@@ -5,12 +5,15 @@
 //   /?view=home|book|read|search|keyword|category → 前台站点 (SSR metadata)
 //   /?admin=1        → 强制后台 (无 view 时也走后台)
 // 站群: /?view=...&site=<siteId> 指定站点(或按域名自动匹配)
-// 服务端 generateMetadata 读 DB 给爬虫产 title/description/canonical/OG
+// 服务端 generateMetadata 读 DB 给爬虫产 title/description/canonical/OG;
+// TDK 标题/描述按站点 SEO 预设(12 套, src/lib/seo-presets.ts)合成;
+// 前台分支同时服务端渲染 JSON-LD(GEO: AI 爬虫不执行 JS, 结构化数据必须 SSR)
 // ============================================================
 import type { Metadata } from 'next'
 import { headers } from 'next/headers'
 import { db } from '@/lib/db'
-import { pseudoPathOf, PSEUDO_DEFAULT_ID, type PseudoViewKey } from '@/lib/pseudo-styles'
+import { pseudoPathOf, PSEUDO_DEFAULT_ID, PSEUDO_PARAM_KEY, type PseudoViewKey } from '@/lib/pseudo-styles'
+import { composeTitle, composeDescription, type SeoVars } from '@/lib/seo-presets'
 import AdminApp from '@/components/admin/AdminApp'
 import PublicSite from '@/components/public/PublicSite'
 
@@ -38,6 +41,11 @@ function safeDecode(v: string | undefined): string | undefined {
   try { return decodeURIComponent(v) } catch { return v }
 }
 
+/** 参数长度上限(与前台 ctx.parseView/搜索 likeSafe 同口径): 防超长 q/tag/cat 巨串溢出 */
+const PARAM_MAX = 100
+/** 页码上限: 深链 page 巨数(如 1e21)钳到 99999 */
+const PAGE_MAX = 99999
+
 function parseView(sp: Record<string, string | undefined>): ParsedView {
   const rawView = sp.view
   const forceAdmin = sp.admin === '1'
@@ -45,16 +53,17 @@ function parseView(sp: Record<string, string | undefined>): ParsedView {
     rawView && (VIEW_LIST as readonly string[]).includes(rawView) ? (rawView as PublicView) : undefined
   const isSite = !!view && !forceAdmin
   const pageN = Number(sp.page) || 1
+  const clampStr = (v: string | undefined) => (v ? v.slice(0, PARAM_MAX) : v)
   return {
     isSite,
     view,
     site: sp.site,
     bookId: safeDecode(sp.id),
     chapterId: safeDecode(sp.chapter),
-    q: safeDecode(sp.q),
-    tag: safeDecode(sp.tag),
-    cat: safeDecode(sp.cat),
-    page: pageN > 0 ? pageN : 1,
+    q: clampStr(safeDecode(sp.q)),
+    tag: clampStr(safeDecode(sp.tag)),
+    cat: clampStr(safeDecode(sp.cat)),
+    page: pageN > 0 ? Math.min(PAGE_MAX, pageN) : 1,
     theme: sp.theme,
   }
 }
@@ -74,6 +83,54 @@ function absoluteCover(cover: string | null | undefined, origin: string): string
   if (c.startsWith('covers/')) return `${origin}/api/public/cover?file=${encodeURIComponent(c.replace(/^covers\//, ''))}`
   if (c.startsWith('/')) return `${origin}${c}`
   return null
+}
+
+/** 字数文案(与前台 seo.ts formatWords 同规则, 服务端独立实现避免引 client 模块) */
+function fmtWords(n?: number | null): string {
+  if (!n || n <= 0) return ''
+  if (n >= 100000000) return (n / 100000000).toFixed(2).replace(/\.?0+$/, '') + ' 亿字'
+  if (n >= 10000) {
+    const w = n / 10000
+    return (w >= 100 ? Math.round(w) : Number(w.toFixed(1))) + ' 万字'
+  }
+  return n + ' 字'
+}
+
+/** 完结状态文案(与前台 seo.ts statusLabel 同规则) */
+function statusLabel(s?: string | null): string {
+  if (s === 'completed') return '已完结'
+  if (s === 'ongoing') return '连载中'
+  return ''
+}
+
+/** 站点解析(生成元数据/JSON-LD 共用): 显式 ?site= → host 域名匹配 → 默认站 → 任意启用站 */
+type SeoSiteRow = {
+  id: string
+  name: string
+  domain: string
+  title: string
+  description: string
+  keywords: string
+  pseudoStatic: string
+  seoPreset: string
+}
+
+async function resolveSite(parsedSite: string | undefined, hostHeader: string): Promise<SeoSiteRow | null> {
+  try {
+    if (parsedSite) {
+      const explicit = await db.site.findUnique({ where: { id: parsedSite } })
+      if (explicit && explicit.status) return explicit
+    }
+    if (hostHeader) {
+      const byHost = await db.site.findFirst({ where: { domain: hostHeader, status: true } })
+      if (byHost) return byHost
+    }
+    const def = await db.site.findFirst({ where: { isDefault: true, status: true } })
+    if (def) return def
+    return await db.site.findFirst({ where: { status: true } })
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -99,6 +156,90 @@ function canonicalPathOf(
   return { path, extra }
 }
 
+/** 当前请求 origin(host header 推导; 失败返回 '') */
+async function originOf(): Promise<string> {
+  try {
+    const hdrs = await headers()
+    const hostHeader = hdrs.get('host') || ''
+    const proto = hdrs.get('x-forwarded-proto') || (hostHeader.startsWith('localhost') ? 'http' : 'https')
+    return hostHeader ? `${proto}://${hostHeader}` : ''
+  } catch {
+    return ''
+  }
+}
+
+// ---------------- 视图主数据查询(metadata + JSON-LD 共用形状) ----------------
+
+interface BookLite {
+  id: string
+  name: string
+  author: string
+  intro: string
+  cover: string | null
+  keywords: string
+  status: string
+  wordCount: number
+  category: string
+}
+
+interface ChapterLite {
+  id: string
+  title: string
+  wordCount: number
+  content: string
+  book: BookLite
+}
+
+async function loadBook(bookId?: string): Promise<BookLite | null> {
+  if (!bookId) return null
+  try {
+    return await db.book.findUnique({
+      where: { id: bookId },
+      select: { id: true, name: true, author: true, intro: true, cover: true, keywords: true, status: true, wordCount: true, category: true },
+    })
+  } catch {
+    return null
+  }
+}
+
+async function loadChapter(chapterId?: string): Promise<ChapterLite | null> {
+  if (!chapterId) return null
+  try {
+    return await db.chapter.findUnique({
+      where: { id: chapterId },
+      select: {
+        id: true, title: true, wordCount: true, content: true,
+        book: { select: { id: true, name: true, author: true, intro: true, cover: true, keywords: true, status: true, wordCount: true, category: true } },
+      },
+    })
+  } catch {
+    return null
+  }
+}
+
+/** 书籍简介变量: intro → 作者+关键词 → 书名(SSR 历史回退链) */
+function bookIntroOf(book: { name: string; author: string; keywords: string; intro: string }): string {
+  return (book.intro || `${book.author} ${book.keywords}`.trim() || book.name).slice(0, 200)
+}
+
+/** 组装某视图的 SEO 变量(标题/描述共用; 实体缺失的视图由调用方落回 home 模板) */
+function seoVarsOf(parsed: ParsedView, siteTitle: string, siteDesc: string, site: SeoSiteRow | null, book: BookLite | null, chapter: ChapterLite | null): SeoVars {
+  return {
+    site: siteTitle,
+    sitename: site?.name || siteTitle,
+    sitedesc: siteDesc,
+    book: book?.name || chapter?.book.name,
+    author: book?.author || chapter?.book.author,
+    keywords: book?.keywords || chapter?.book.keywords,
+    intro: book ? bookIntroOf(book) : undefined,
+    words: fmtWords(book?.wordCount ?? chapter?.book.wordCount),
+    status: statusLabel(book?.status ?? chapter?.book.status),
+    q: parsed.q,
+    tag: parsed.tag,
+    cat: parsed.cat,
+  }
+}
+
 export async function generateMetadata({
   searchParams,
 }: {
@@ -112,7 +253,6 @@ export async function generateMetadata({
     return FALLBACK_METADATA
   }
 
-  // 取 host header 决定当前访问的站群站点 (sandbox 通常是 localhost:3000)
   let hostHeader = ''
   let origin = ''
   try {
@@ -124,71 +264,50 @@ export async function generateMetadata({
     /* headers() 在某些边缘环境不可用 → 静默降级 */
   }
 
-  // 站点解析: 显式 ?site= → 域名匹配 → 默认站 → 任意启用站
-  let site: { id: string; name: string; title: string; description: string; keywords: string; domain: string; pseudoStatic?: string } | null = null
-  try {
-    if (parsed.site) {
-      const explicit = await db.site.findUnique({ where: { id: parsed.site } })
-      if (explicit && explicit.status) site = explicit
-    }
-    if (!site && hostHeader) {
-      site = await db.site.findFirst({ where: { domain: hostHeader, status: true } })
-    }
-    if (!site) {
-      site = await db.site.findFirst({ where: { isDefault: true, status: true } })
-    }
-    if (!site) {
-      site = await db.site.findFirst({ where: { status: true } })
-    }
-  } catch {
-    /* DB 不可用 → 静默降级到 fallback */
-  }
+  const site = await resolveSite(parsed.site, hostHeader)
 
   const siteTitle = site?.title || site?.name || '小说在线阅读'
   const siteDesc = site?.description || '精品小说在线阅读, 支持站群主题、检索与 TXT 下载。'
   const siteKeywords = site?.keywords || ''
+  const preset = site?.seoPreset || 'classic'
 
+  // 视图主数据: 书籍/阅读页查实体, 其余视图零查询
+  let book: BookLite | null = null
+  let chapter: ChapterLite | null = null
+  if (parsed.view === 'book') book = await loadBook(parsed.bookId)
+  else if (parsed.view === 'read') chapter = await loadChapter(parsed.chapterId)
+
+  // SEO 预设合成 TDK: classic 与历史 SSR 拼法逐字段对齐; 实体缺失落回 home 模板
+  const vars = seoVarsOf(parsed, siteTitle, siteDesc, site, book, chapter)
   let title = siteTitle
   let description = siteDesc
   let cover: string | null = null
   // 用于 OG 图: read 视图 URL 不含 ?id=bookId, 需从 chapter 反查 bookId
   let ogBookId: string | undefined = parsed.view === 'book' ? parsed.bookId : undefined
 
-  try {
-    if (parsed.view === 'book' && parsed.bookId) {
-      const book = await db.book.findUnique({ where: { id: parsed.bookId } })
-      if (book) {
-        title = `${book.name} - ${siteTitle}`
-        description =
-          (book.intro || `${book.author || ''} ${book.keywords || ''}`.trim() || book.name).slice(0, 200) ||
-          `${book.name} ${book.author || ''}`.trim()
-        cover = absoluteCover(book.cover, origin)
-      }
-    } else if (parsed.view === 'read' && parsed.chapterId) {
-      const chapter = await db.chapter.findUnique({
-        where: { id: parsed.chapterId },
-        include: { book: true },
-      })
-      if (chapter) {
-        title = `${chapter.title} - ${chapter.book.name} - ${siteTitle}`
-        const plain = (chapter.content || '').replace(/<[^>]+>/g, '').trim()
-        description = plain.slice(0, 200) || chapter.title
-        cover = absoluteCover(chapter.book.cover, origin)
-        // 记录 chapter 的 book id 给 OG 图用(让 read 视图也用 type=book OG 图)
-        ogBookId = chapter.book.id
-      }
-    } else if (parsed.view === 'search' && parsed.q) {
-      title = `搜索"${parsed.q}" - ${siteTitle}`
-      description = `在 ${siteTitle} 中搜索"${parsed.q}"相关的小说, ${siteDesc}`.slice(0, 200)
-    } else if (parsed.view === 'keyword' && parsed.tag) {
-      title = `标签:${parsed.tag} - ${siteTitle}`
-      description = `"${parsed.tag}"相关小说 - ${siteDesc}`.slice(0, 200)
-    } else if (parsed.view === 'category' && parsed.cat) {
-      title = `分类:${parsed.cat} - ${siteTitle}`
-      description = `${parsed.cat}分类下的小说 - ${siteDesc}`.slice(0, 200)
-    }
-  } catch {
-    /* 单条查询失败 → 用站点级元数据兜底 */
+  if (parsed.view === 'book' && book) {
+    title = composeTitle(preset, 'book', vars)
+    description = composeDescription(preset, 'book', vars)
+    cover = absoluteCover(book.cover, origin)
+  } else if (parsed.view === 'read' && chapter) {
+    title = composeTitle(preset, 'read', { ...vars, chapter: chapter.title, intro: (chapter.content || '').replace(/<[^>]+>/g, '').trim().slice(0, 200) || chapter.title })
+    description = composeDescription(preset, 'read', { ...vars, chapter: chapter.title, intro: (chapter.content || '').replace(/<[^>]+>/g, '').trim().slice(0, 200) || chapter.title })
+    cover = absoluteCover(chapter.book.cover, origin)
+    ogBookId = chapter.book.id
+  } else if (parsed.view === 'search' && parsed.q) {
+    title = composeTitle(preset, 'search', vars)
+    description = composeDescription(preset, 'search', vars)
+  } else if (parsed.view === 'keyword' && parsed.tag) {
+    title = composeTitle(preset, 'keyword', vars)
+    description = composeDescription(preset, 'keyword', vars)
+  } else if (parsed.view === 'category' && parsed.cat) {
+    title = composeTitle(preset, 'category', vars)
+    description = composeDescription(preset, 'category', vars)
+  } else {
+    // home 视图(及缺参回退): 与前台 HomeContainer 同预设同结果 —— classic=裸站点名(历史一致),
+    // 其余预设(如 geo)首页附加定位词, 首页是收录权重最高的页面, SSR 必须与客户端一致
+    title = composeTitle(preset, 'home', vars)
+    description = composeDescription(preset, 'home', vars)
   }
 
   // canonical: 按站点伪静态风格生成(query 风格=重组当前 view 的查询串, 去掉 admin/theme
@@ -255,6 +374,121 @@ export async function generateMetadata({
   }
 }
 
+// ---------------- SSR JSON-LD (GEO: AI 引擎不执行 JS, 结构化数据必须服务端渲染) ----------------
+
+/** 伪静态搜索入口(与站内导航/前台 SearchAction 同口径, php 风格参数在查询串);
+ *  占位符 {search_term_string} 在路径中必须保持字面量(pseudoFill 会 encode, 需还原) */
+function searchTargetOf(origin: string, style: string): string {
+  const PH = '{search_term_string}'
+  if (style !== PSEUDO_DEFAULT_ID) {
+    const base = pseudoPathOf(style, 'search', PH)
+    if (base) return `${origin}${base.split(encodeURIComponent(PH)).join(PH)}`
+    // php 风格: 模板无路径参数 → 参数在查询串
+    const php = pseudoPathOf(style, 'search', 'x')
+    if (php) return `${origin}${php}?q=${PH}`
+  }
+  return `${origin}/?view=search&q=${PH}`
+}
+
+/** 组装当前视图的 JSON-LD 数组(WebSite + Book/Article + BreadcrumbList) */
+async function buildJsonLd(parsed: ParsedView, origin: string): Promise<Record<string, unknown>[]> {
+  const hostHeader = origin.replace(/^[a-z]+:\/\//i, '')
+  const site = await resolveSite(parsed.site, hostHeader)
+  if (!site) return []
+  const siteTitle = site.title || site.name || '小说在线阅读'
+  const style = site.pseudoStatic || PSEUDO_DEFAULT_ID
+  const ld: Record<string, unknown>[] = []
+
+  // WebSite + SearchAction: 站点身份与站内搜索入口(AI 引擎识别站点结构的关键信号)
+  ld.push({
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: siteTitle,
+    url: `${origin}/?view=home`,
+    description: site.description || undefined,
+    inLanguage: 'zh-CN',
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: searchTargetOf(origin, style),
+      'query-input': 'required name=search_term_string',
+    },
+  })
+
+  const cp = canonicalPathOf(parsed, style)
+  const qs = cp.extra.toString()
+  const canonicalUrl = origin + (cp.path ? (qs ? `${cp.path}?${qs}` : cp.path) : `/?view=${parsed.view}`)
+
+  if (parsed.view === 'book' || parsed.view === 'read') {
+    const book = parsed.view === 'book' ? await loadBook(parsed.bookId) : null
+    const chapter = parsed.view === 'read' ? await loadChapter(parsed.chapterId) : null
+    const b = book || chapter?.book
+    if (b) {
+      // 书籍页 canonical(同视图规则): view=book + bookId, 其余视图参数剥离
+      const bookParsed: ParsedView = parsed.view === 'book'
+        ? parsed
+        : { ...parsed, view: 'book', bookId: b.id, chapterId: undefined, q: undefined, tag: undefined, cat: undefined }
+      const bookUrl = `${origin}${canonicalPathOf(bookParsed, style).path || `/?view=book&id=${b.id}`}`
+      // Book: 书籍实体(AI 引擎引用书籍信息的结构化来源)
+      ld.push({
+        '@context': 'https://schema.org',
+        '@type': 'Book',
+        name: b.name,
+        author: { '@type': 'Person', name: b.author || undefined },
+        description: b.intro || undefined,
+        inLanguage: 'zh-CN',
+        url: bookUrl,
+        genre: b.category || undefined,
+        isPartOf: { '@type': 'WebSite', name: siteTitle },
+      })
+      if (parsed.view === 'book') {
+        // BreadcrumbList: 首页 > 分类 > 书名(层级信号)
+        ld.push({
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: '首页', item: `${origin}/?view=home` },
+            ...(b.category ? [{ '@type': 'ListItem', position: 2, name: b.category, item: `${origin}/?view=category&cat=${encodeURIComponent(b.category)}` }] : []),
+            { '@type': 'ListItem', position: b.category ? 3 : 2, name: b.name, item: bookUrl },
+          ],
+        })
+      }
+      if (chapter) {
+        // Article: 章节(阅读页)实体, headline+isPartOf Book
+        ld.push({
+          '@context': 'https://schema.org',
+          '@type': 'Article',
+          headline: chapter.title,
+          name: chapter.title,
+          isPartOf: { '@type': 'Book', name: b.name, url: bookUrl },
+          author: { '@type': 'Person', name: b.author || undefined },
+          inLanguage: 'zh-CN',
+          wordCount: chapter.wordCount,
+          url: canonicalUrl,
+        })
+        ld.push({
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: '首页', item: `${origin}/?view=home` },
+            { '@type': 'ListItem', position: 2, name: b.name, item: bookUrl },
+            { '@type': 'ListItem', position: 3, name: chapter.title, item: canonicalUrl },
+          ],
+        })
+      }
+    }
+  } else if (parsed.view === 'category' && parsed.cat) {
+    ld.push({
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      name: parsed.cat,
+      url: canonicalUrl,
+      isPartOf: { '@type': 'WebSite', name: siteTitle },
+    })
+  }
+
+  return ld
+}
+
 export default async function Home({
   searchParams,
 }: {
@@ -276,7 +510,22 @@ export default async function Home({
       site: parsed.site,
       theme: parsed.theme,
     }
-    return <PublicSite initialSiteId={parsed.site} initialView={initialView} />
+    // SSR JSON-LD: 直接渲染进 HTML(GEO — GPTBot/PerplexityBot/ClaudeBot 等不执行
+    // JS, 前台 useSiteSEO 的运行时注入对它们不可见)
+    const origin = await originOf()
+    let ldScript = ''
+    try {
+      const ld = await buildJsonLd(parsed, origin)
+      if (ld.length) ldScript = JSON.stringify(ld)
+    } catch {
+      /* JSON-LD 失败不影响页面渲染 */
+    }
+    return (
+      <>
+        {ldScript && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldScript }} />}
+        <PublicSite initialSiteId={parsed.site} initialView={initialView} />
+      </>
+    )
   }
 
   // 后台管理: 默认入口 (?admin=1 或无 view)

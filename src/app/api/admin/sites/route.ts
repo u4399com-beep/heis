@@ -3,6 +3,8 @@ import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { THEMES } from '@/lib/crawl/themes'
 import { normalizeStyleId } from '@/lib/pseudo-styles'
+import { normalizeSeoPreset } from '@/lib/seo-presets'
+import { sanitizeAiBots } from '@/lib/ai-bots'
 import { parsePublicLang } from '@/lib/translate'
 import { withGuard, str, clampInt } from '../../_lib/http'
 
@@ -11,7 +13,9 @@ const DOMAIN_RE = /^(localhost(:\d{1,5})?|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-
 
 function validTheme(raw: unknown): string {
   const id = str(raw, 50).trim()
-  return THEMES.some((t) => t.id === id) ? id : 'aurora'
+  // 非法/历史遗留 id(如已下架的 aurora) → 回退注册表首个主题(与前台 getTheme 同口径),
+  // 不得回退硬编码 'aurora'(已不在 THEMES 注册表内, 会造成后台可存前台渲染不一致)
+  return THEMES.some((t) => t.id === id) ? id : THEMES[0].id
 }
 
 export async function GET() {
@@ -40,6 +44,11 @@ export async function POST(req: Request) {
       themeId: validTheme(body?.themeId),
       // 伪静态风格: 注册表白名单内原样, 其余(缺省/非法)回退 query
       pseudoStatic: normalizeStyleId(str(body?.pseudoStatic, 30).trim()),
+      // SEO 预设: 12 套 TDK 模板(src/lib/seo-presets.ts 注册表白名单校验)
+      seoPreset: normalizeSeoPreset(str(body?.seoPreset, 30).trim()),
+      // GEO: AI 收录总开关(缺省允许) + 放行爬虫清单消毒(非法回退全量)
+      aiIndex: body?.aiIndex !== false,
+      aiBots: sanitizeAiBots(str(body?.aiBots, 500)),
       // 前台预设语种: 白名单内原样, 其余回退 zh-CN
       lang: parsePublicLang(str(body?.lang, 10).trim()),
       title: str(body?.title, 200).trim() || name,

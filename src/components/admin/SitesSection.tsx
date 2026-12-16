@@ -42,6 +42,8 @@ import {
 import { api, type SiteRow } from './helpers'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PSEUDO_STYLES, styleOf, pseudoExample, type PseudoViewKey } from '@/lib/pseudo-styles'
+import { SEO_PRESETS, seoPresetOf, seoPresetExample, SEO_PRESET_DEFAULT_ID } from '@/lib/seo-presets'
+import { AI_BOTS, AI_BOTS_DEFAULT, aiBotsList } from '@/lib/ai-bots'
 
 interface SiteTheme {
   id: string
@@ -63,7 +65,10 @@ interface SiteForm {
   geoPlacename: string
   offset: number
   pseudoStatic: string
+  seoPreset: string
   lang: string
+  aiIndex: boolean
+  aiBots: string
   isDefault: boolean
   status: boolean
   inLinkWheel: boolean
@@ -81,7 +86,10 @@ const emptyForm: SiteForm = {
   geoPlacename: '中国',
   offset: 0,
   pseudoStatic: 'query',
+  seoPreset: SEO_PRESET_DEFAULT_ID,
   lang: 'zh-CN',
+  aiIndex: true,
+  aiBots: AI_BOTS_DEFAULT,
   isDefault: false,
   status: true,
   inLinkWheel: true,
@@ -105,6 +113,8 @@ export function SitesSection() {
   const [pendingOffset, setPendingOffset] = useState('')
   // ---- 批量伪静态: 下拉待应用的风格 id ----
   const [pendingPseudo, setPendingPseudo] = useState('')
+  // ---- 批量 SEO 预设: 下拉待应用的预设 id ----
+  const [pendingSeo, setPendingSeo] = useState('')
   // ---- 健康检查状态 (Task 23-A 新功能): 单次探活进行中的站点 ID 集合 ----
   const [healthChecking, setHealthChecking] = useState<Set<string>>(new Set())
 
@@ -153,7 +163,10 @@ export function SitesSection() {
       geoPlacename: s.geoPlacename,
       offset: s.offset,
       pseudoStatic: s.pseudoStatic || 'query',
+      seoPreset: s.seoPreset || SEO_PRESET_DEFAULT_ID,
       lang: s.lang || 'zh-CN',
+      aiIndex: s.aiIndex !== false,
+      aiBots: s.aiBots || AI_BOTS_DEFAULT,
       isDefault: s.isDefault,
       status: s.status,
       inLinkWheel: s.inLinkWheel ?? true,
@@ -262,6 +275,33 @@ export function SitesSection() {
       { action: 'pseudostatic', payload: { pseudoStatic: pendingPseudo } },
       (r) => `已将 ${r.affected ?? 0} 个站点的伪静态规则设为「${st.name}」`
     )
+  }
+
+  // 批量应用 SEO 预设(服务端校验 12 套预设注册表)
+  const doBatchSeo = () => {
+    if (!pendingSeo) return
+    const p = seoPresetOf(pendingSeo)
+    void runSitesBatch(
+      { action: 'seopreset', payload: { seoPreset: pendingSeo } },
+      (r) => `已将 ${r.affected ?? 0} 个站点的 SEO 预设设为「${p.name}」`
+    )
+  }
+
+  // GEO: 切换单个 AI 爬虫勾选(维护 form.aiBots 逗号表, 注册表顺序稳定序列化);
+  // 全不勾 = 关闭总开关的活儿(空表入库会被消毒回退全量), 故保底留 1 个
+  const toggleAiBot = (token: string) => {
+    const cur = new Set(aiBotsList(form.aiBots))
+    if (cur.has(token)) {
+      if (cur.size <= 1) {
+        toast.error('至少需放行一个 AI 爬虫; 屏蔽全部请直接关闭「AI 收录」总开关')
+        return
+      }
+      cur.delete(token)
+    } else {
+      cur.add(token)
+    }
+    const ordered = AI_BOTS.filter((b) => cur.has(b.token)).map((b) => b.token)
+    setForm({ ...form, aiBots: ordered.join(',') })
   }
 
   // ---- 单站健康检查 (Task 23-A 新功能): 调 /api/admin/sites/[id]/health HEAD 探活 ----
@@ -391,6 +431,29 @@ export function SitesSection() {
         <BatchActionButton running={batchRunning} disabled={!pendingPseudo} className="text-violet-400 hover:text-violet-300" onClick={doBatchPseudo}>
           应用伪静态
         </BatchActionButton>
+        <Select value={pendingSeo} onValueChange={setPendingSeo}>
+          <SelectTrigger className="h-7 w-40 border-zinc-700 bg-zinc-950 text-xs" aria-label="批量设置 SEO 预设">
+            <SelectValue placeholder="SEO 预设" />
+          </SelectTrigger>
+          <SelectContent className="admin-scroll max-h-64">
+            {SEO_PRESETS.map((p) => (
+              <SelectItem key={p.id} value={p.id} className="text-xs">
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="flex items-center gap-2">
+                    <span className="truncate">{p.name}</span>
+                    {p.geo && <span className="rounded bg-emerald-900/60 px-1 text-[9px] text-emerald-300">GEO</span>}
+                  </span>
+                  <span className="max-w-56 truncate text-[10px] text-zinc-500" title={seoPresetExample(p.id)}>
+                    {seoPresetExample(p.id)}
+                  </span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <BatchActionButton running={batchRunning} disabled={!pendingSeo} className="text-emerald-400 hover:text-emerald-300" onClick={doBatchSeo}>
+          应用预设
+        </BatchActionButton>
       </BatchBar>
 
       {loading && sites.length === 0 ? (
@@ -497,6 +560,26 @@ export function SitesSection() {
                     </div>
                   )}
 
+                  {/* SEO 预设 + GEO(AI 收录) 徽标: 非 classic 显示预设名; AI 状态一目了然 */}
+                  {((s.seoPreset && s.seoPreset !== 'classic') || s.aiIndex === false) && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {s.seoPreset && s.seoPreset !== 'classic' && (
+                        <Badge
+                          variant="outline"
+                          className="border-emerald-700/60 bg-emerald-950/40 text-[10px] text-emerald-300"
+                          title={seoPresetOf(s.seoPreset).desc}
+                        >
+                          SEO · {seoPresetOf(s.seoPreset).name}
+                        </Badge>
+                      )}
+                      {s.aiIndex === false && (
+                        <Badge variant="outline" className="border-zinc-700 bg-zinc-950 text-[10px] text-zinc-500">
+                          AI 收录关
+                        </Badge>
+                      )}
+                    </div>
+                  )}
+
                   <div className="mt-3 space-y-1 text-xs text-zinc-500">
                     <div className="truncate" title={s.title}>
                       <span className="text-zinc-600">T:</span> {s.title || '-'}
@@ -568,7 +651,7 @@ export function SitesSection() {
         <DialogContent className="admin-scroll max-h-[92vh] sm:max-w-[min(680px,96vw)] overflow-y-auto border-zinc-800 bg-zinc-900">
           <DialogHeader>
             <DialogTitle className="text-base text-zinc-100">{editing ? '编辑站点' : '新建站点'}</DialogTitle>
-            <DialogDescription className="text-xs text-zinc-500">TDK 用于前台 meta 标签, 偏移量使各站点书库切片不同, 伪静态规则决定该站 URL 形态</DialogDescription>
+            <DialogDescription className="text-xs text-zinc-500">TDK 用于前台 meta 标签, 偏移量使各站点书库切片不同, 伪静态规则决定该站 URL 形态, SEO 预设决定各页标题/描述拼法, GEO 决定 AI 引擎收录</DialogDescription>
           </DialogHeader>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -635,7 +718,41 @@ export function SitesSection() {
                 </SelectContent>
               </Select>
               <p className="mt-1 text-[10px] leading-relaxed text-zinc-600">
-                按站点选择 URL 形态, 影响站内导航 / canonical / sitemap / 链轮跨站书籍链。切换即生效, 无需重启。
+                按站点选择 URL 形态, 影响站内导航 / canonical / sitemap / 链轮跨站书籍链。切换即生效, 无需重启。超长搜索词/标签会自动回退查询串地址(溢出防护)。
+              </p>
+            </AdminField>
+            <AdminField
+              label={<>SEO 预设 <span className="text-zinc-600">内置 12 套 TDK 模板</span></>}
+              className="sm:col-span-2"
+            >
+              <Select value={form.seoPreset || SEO_PRESET_DEFAULT_ID} onValueChange={(v) => setForm({ ...form, seoPreset: v })}>
+                <SelectTrigger className="h-9 border-zinc-700 bg-zinc-950 text-sm" aria-label="SEO 预设">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="admin-scroll max-h-72">
+                  {SEO_PRESETS.map((p) => (
+                    <SelectItem key={p.id} value={p.id} className="text-sm">
+                      <span className="flex min-w-0 flex-col gap-0.5 py-0.5">
+                        <span className="flex items-center gap-2">
+                          <span className="truncate">{p.name}</span>
+                          {p.id === SEO_PRESET_DEFAULT_ID && (
+                            <span className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">默认</span>
+                          )}
+                          {p.geo && (
+                            <span className="rounded bg-emerald-900/60 px-1 text-[10px] text-emerald-300">GEO 强化</span>
+                          )}
+                        </span>
+                        <span className="truncate text-[11px] text-zinc-500">{p.desc}</span>
+                        <span className="max-w-72 truncate font-mono text-[10px] text-emerald-400/80" title={seoPresetExample(p.id)}>
+                          {seoPresetExample(p.id)}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="mt-1 text-[10px] leading-relaxed text-zinc-600">
+                决定首页/书籍/阅读/搜索/标签/分类六类页面的 title 与 description 拼法；SSR 与前台水合后同预设同结果。
               </p>
             </AdminField>
             <AdminField label={<>前台预设语种 <span className="text-zinc-600">列表/详情/搜索/阅读按此语种取对应版本</span></>}>
@@ -676,6 +793,49 @@ export function SitesSection() {
             <AdminField label="SEO 关键词 (K)" className="sm:col-span-2">
               <Input className="h-9 border-zinc-700 bg-zinc-950 text-sm" value={form.keywords} onChange={(e) => setForm({ ...form, keywords: e.target.value })} placeholder="逗号分隔" />
             </AdminField>
+            {/* GEO: AI 引擎收录设置(生成式引擎优化) — robots.txt 按此输出 AI 爬虫规则 */}
+            <div className="rounded-md border border-emerald-900/50 bg-emerald-950/10 p-3 sm:col-span-2">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+                    AI 收录 (GEO)
+                    <span className="rounded bg-emerald-900/60 px-1 py-px text-[9px] text-emerald-300">生成式引擎优化</span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] leading-relaxed text-zinc-600">
+                    放行 AI 爬虫抓取, 使 ChatGPT / Perplexity / Claude / 豆包等能收录与引用本站内容; 同时输出 /llms.txt 内容入口与 SSR 结构化数据。关闭后 robots.txt 对全部 AI 爬虫 Disallow。
+                  </div>
+                </div>
+                <Switch checked={form.aiIndex} onCheckedChange={(v) => setForm({ ...form, aiIndex: v })} aria-label="AI 收录总开关" />
+              </div>
+              {form.aiIndex && (
+                <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {AI_BOTS.map((b) => {
+                    const on = aiBotsList(form.aiBots).includes(b.token)
+                    return (
+                      <button
+                        type="button"
+                        key={b.token}
+                        onClick={() => toggleAiBot(b.token)}
+                        className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                          on ? 'border-emerald-700/50 bg-emerald-950/30' : 'border-zinc-800 bg-zinc-950/60 hover:border-zinc-700'
+                        }`}
+                        aria-pressed={on}
+                        aria-label={`放行 ${b.token}`}
+                      >
+                        <span className="min-w-0">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className={`font-mono text-[11px] ${on ? 'text-emerald-300' : 'text-zinc-500'}`}>{b.token}</span>
+                            <span className="text-[10px] text-zinc-600">{b.company}</span>
+                          </span>
+                          <span className="block truncate text-[10px] text-zinc-600">{b.note}</span>
+                        </span>
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${on ? 'bg-emerald-400' : 'bg-zinc-700'}`} aria-hidden />
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
             <AdminField label="ICBM 坐标">
               <Input className="h-9 border-zinc-700 bg-zinc-950 font-mono text-xs" value={form.icbm} onChange={(e) => setForm({ ...form, icbm: e.target.value })} placeholder="35.86166,104.195397" />
             </AdminField>

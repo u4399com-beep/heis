@@ -19,7 +19,7 @@ import { ChevronDown, Search } from 'lucide-react'
 import type { ThemeDef } from '@/lib/crawl/themes'
 import { fetchBook, fetchBooks, fetchCategories, fetchFooterLinks, type FooterLinksData } from './data'
 import { usePublic, siteParamFor, viewToUrl, type PublicView, type ViewParams } from './ctx'
-import { useSiteSEO, withAlpha } from './seo'
+import { useSiteSEO, withAlpha, siteVars, seoTitle, seoDesc } from './seo'
 import { SuggestTagCloud } from './bits'
 import type { BookItem, CategoryItem } from './types'
 import { BookView } from './BookView'
@@ -80,8 +80,9 @@ function HomeContainer() {
   const siteParam = siteParamFor(sites, site)
   const homeCanonical = viewToUrl({ view: 'home' }, siteParam, style)
   useSiteSEO({
-    title: site.title || `${site.name} - 精品小说在线阅读`,
-    description: site.description || `${site.name}提供各类小说在线阅读`,
+    // SEO 预设合成(12 套, classic=历史拼法): 与 SSR generateMetadata 同预设同结果
+    title: seoTitle(site, 'home', siteVars(site)),
+    description: seoDesc(site, 'home', siteVars(site)),
     keywords: site.keywords || '小说,在线阅读',
     canonicalPath: homeCanonical,
     site,
@@ -155,9 +156,16 @@ function BookSeo({ bookId }: { bookId?: string }) {
   const style = site.pseudoStatic || 'query'
   const siteParam = siteParamFor(sites, site)
   const bookPath = bookId ? viewToUrl({ view: 'book', bookId }, siteParam, style) : undefined
+  const bookVars = useMemo(
+    () => ({
+      ...siteVars(site),
+      ...(info ? { book: info.name, author: info.author, keywords: info.keywords, intro: info.intro || `${info.name} ${info.author}`.trim() } : {}),
+    }),
+    [site, info],
+  )
   useSiteSEO({
-    title: info ? `${info.name} - ${site.name}` : `书籍详情 - ${site.name}`,
-    description: info ? (info.intro || `${info.name} ${info.author}`.trim()).slice(0, 200) : `${site.name}书籍详情页`,
+    title: info ? seoTitle(site, 'book', bookVars) : `书籍详情 - ${site.name}`,
+    description: info ? seoDesc(site, 'book', bookVars) : `${site.name}书籍详情页`,
     keywords: info ? `${info.name},${info.author},${info.keywords || ''}`.replace(/,+$/, '') : site.keywords,
     canonicalPath: bookPath,
     site,

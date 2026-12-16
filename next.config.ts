@@ -7,10 +7,14 @@ import { pseudoRewrites } from "./src/lib/pseudo-styles";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  /* SEO: /sitemap.xml 与 /robots.txt 直接可用; 伪静态: 12 种风格路径 → /?view=.. */
+  /* SEO/GEO: /sitemap.xml(书籍+章节索引) + /robots.txt(动态, 含 AI 爬虫 GEO 规则)
+     + /llms.txt(生成式引擎内容入口, llmstxt.org 规范); 伪静态: 12 种风格路径 → /?view=..
+     注: robots.txt 必须删除 public/robots.txt 静态文件 — afterFiles rewrite 不覆盖静态文件 */
   async rewrites() {
     return [
       { source: "/sitemap.xml", destination: "/api/public/sitemap" },
+      { source: "/robots.txt", destination: "/api/public/robots" },
+      { source: "/llms.txt", destination: "/api/public/llms" },
       ...pseudoRewrites(),
     ];
   },

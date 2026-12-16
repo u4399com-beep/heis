@@ -178,6 +178,12 @@ export interface SiteRow {
   offset: number
   /** 伪静态风格 id(@/lib/pseudo-styles 12 种); 旧数据缺字段 → 按 query 处理 */
   pseudoStatic?: string
+  /** SEO 预设 id(@/lib/seo-presets 12 套); 旧数据缺字段 → 按 classic 处理 */
+  seoPreset?: string
+  /** GEO: 是否允许 AI 爬虫收录; 旧数据缺字段 → 允许 */
+  aiIndex?: boolean
+  /** GEO: 放行 AI 爬虫 token 逗号表(@/lib/ai-bots) */
+  aiBots?: string
   /** 前台预设语种(zh-CN | zh-TW | en); 旧数据缺字段 → 简体 */
   lang?: string
   isDefault: boolean

@@ -33,7 +33,7 @@
 import { Fragment, useEffect, useState, type MouseEvent } from 'react'
 import { usePublic, viewToUrl, siteParamFor, type ViewParams } from '../public/ctx'
 import { fetchBook, fetchBooks } from '../public/data'
-import { coverSrc, fmtDate, statusLabel, useSiteSEO } from '../public/seo'
+import { coverSrc, fmtDate, statusLabel, useSiteSEO, siteVars, seoTitle, seoDesc } from '../public/seo'
 import type { BookDetail, BookItem } from '../public/types'
 import { fmtWan } from './tokens'
 
@@ -134,9 +134,18 @@ export function IjjBook({ bookId }: { bookId?: string }) {
   // canonical 与地址栏同口径(伪静态默认站省略 ?site=)
   const sp = siteParamFor(sites, site)
   const style = site.pseudoStatic
-  const siteTitle = site.title || site.name
   const canonical = book ? viewToUrl({ view: 'book', bookId: book.id }, sp, style) : undefined
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  // SEO 预设合成变量(与 SSR 同预设同结果)
+  const bookVars = book
+    ? {
+        ...siteVars(site),
+        book: book.name,
+        author: book.author,
+        keywords: book.keywords,
+        intro: (book.intro || `${book.author} ${book.keywords}`.trim() || book.name).replace(/\s+/g, ' ').trim().slice(0, 200),
+      }
+    : {}
   // JSON-LD 直接构造(useSiteSEO 以序列化串为 effect 依赖, 新对象不触发重写, 无需手动 memo)
   const bookLd: Record<string, unknown>[] = book
     ? [{
@@ -151,10 +160,8 @@ export function IjjBook({ bookId }: { bookId?: string }) {
       }]
     : []
   useSiteSEO({
-    title: book ? `${book.name} - ${siteTitle}` : `书籍 - ${site.name}`,
-    description: book
-      ? (book.intro || `${book.author} ${book.keywords}`.trim() || book.name).replace(/\s+/g, ' ').trim().slice(0, 200)
-      : undefined,
+    title: book ? seoTitle(site, 'book', bookVars) : `书籍 - ${site.name}`,
+    description: book ? seoDesc(site, 'book', bookVars) : undefined,
     keywords: book?.keywords || site.keywords,
     canonicalPath: canonical,
     site,

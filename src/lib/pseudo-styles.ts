@@ -140,6 +140,14 @@ export function normalizeStyleId(id: unknown): string {
 
 const PARAM_RE = /:([A-Za-z]+)/
 
+/** 伪静态路径段(单个参数 encoded 后)最大长度。
+ *  溢出防护: q/tag/cat 等中文值 percent-encoding 每字 9 字符, 100 字长搜索词
+ *  会产生 ~900 字符路径段 —— 超过本上限时 pseudoPathOf 返回 null, 调用方回退
+ *  原生查询串地址(查询串是真实路由, 可承载长参数)。书籍/章节 cuid(≤40 字符)不受影响 */
+export const PSEUDO_MAX_SEGMENT = 120
+/** 路径反解安全上限: 超长 pathname 不跑正则(异常输入防御) */
+export const PSEUDO_MAX_PATH = 2048
+
 /** 模板中的参数名(book→id / read→chapter / category→cat / tag→tag / search→q); php 风格无参数返回 '' */
 export function pseudoParamOf(template: string): string {
   return template.match(PARAM_RE)?.[1] ?? ''
@@ -149,6 +157,11 @@ export function pseudoParamOf(template: string): string {
 export function pseudoFill(template: string, value: string): string {
   if (!PARAM_RE.test(template)) return template
   return template.replace(PARAM_RE, encodeURIComponent(value))
+}
+
+/** 参数值 encoded 后是否超出伪静态路径段上限(溢出防护; 超长回退查询串风格) */
+function segmentOverflow(value: string): boolean {
+  return encodeURIComponent(value).length > PSEUDO_MAX_SEGMENT
 }
 
 /** 视图键 → 前台路由 view 参数值 */
@@ -177,6 +190,8 @@ export function pseudoPathOf(styleId: string | null | undefined, view: PseudoVie
   if (!pseudoParamOf(template)) return template
   const v = (value || '').trim()
   if (!v) return null
+  // 溢出防护: encoded 段超长(长搜索词/长标签)回退 null → 调用方落回查询串地址
+  if (segmentOverflow(v)) return null
   return pseudoFill(template, v)
 }
 
@@ -264,9 +279,10 @@ export interface PseudoPathMatch {
   value: string
 }
 
-/** pathname → 视图匹配; 非伪静态路径返回 null(首页/静态资源等) */
+/** pathname → 视图匹配; 非伪静态路径返回 null(首页/静态资源等);
+ *  超长 pathname(> PSEUDO_MAX_PATH)直接 null, 防异常巨串打满正则回溯 */
 export function matchPseudoPath(pathname: string): PseudoPathMatch | null {
-  if (!pathname || pathname.length < 4 || pathname === '/') return null
+  if (!pathname || pathname.length < 4 || pathname.length > PSEUDO_MAX_PATH || pathname === '/') return null
   for (const c of COMPILED) {
     const m = c.re.exec(pathname)
     if (!m) continue

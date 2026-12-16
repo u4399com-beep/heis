@@ -20,7 +20,7 @@ import {
   Link2,
   Check,
 } from 'lucide-react'
-import { coverSrc, useSiteSEO } from '../public/seo'
+import { coverSrc, useSiteSEO, siteVars, seoTitle, seoDesc } from '../public/seo'
 import { fetchBook, fetchBooks } from '../public/data'
 import type { BookDetail, BookItem, TocChapter } from '../public/types'
 import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
@@ -180,9 +180,18 @@ export function JiuxiaoBook({ bookId }: { bookId?: string }) {
     ? viewToUrl({ view: 'book', bookId: seoBook.id }, siteParamFor(sites, site), site.pseudoStatic)
     : undefined
   const bookOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+  const jxBookVars = seoBook
+    ? {
+        ...siteVars(site),
+        book: seoBook.name,
+        author: seoBook.author,
+        keywords: seoBook.keywords,
+        intro: (seoBook.intro || `${seoBook.author} ${seoBook.keywords}`.trim() || seoBook.name).slice(0, 200),
+      }
+    : {}
   useSiteSEO({
-    title: seoBook ? `${seoBook.name} - ${siteTitle}` : `书籍 - ${site.name}`,
-    description: seoBook ? (seoBook.intro || `${seoBook.author} ${seoBook.keywords}`.trim() || seoBook.name).slice(0, 200) : undefined,
+    title: seoBook ? seoTitle(site, 'book', jxBookVars) : `书籍 - ${site.name}`,
+    description: seoBook ? seoDesc(site, 'book', jxBookVars) : undefined,
     keywords: seoBook?.keywords || site.keywords,
     canonicalPath: bookCanonical,
     site,

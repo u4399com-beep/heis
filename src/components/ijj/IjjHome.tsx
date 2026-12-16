@@ -23,7 +23,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
 import { fetchBooks, fetchCategories, type BooksData } from '../public/data'
-import { coverSrc, useSiteSEO } from '../public/seo'
+import { coverSrc, useSiteSEO, siteVars, seoTitle, seoDesc } from '../public/seo'
 import type { BookItem, CategoryItem } from '../public/types'
 import { catClass, fmtWan, relTime } from './tokens'
 import { AdSlot } from '../public/AdSlot'
@@ -150,8 +150,8 @@ export function IjjHome() {
   const homeCanonical = viewToUrl({ view: 'home' }, siteParam, style)
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   useSiteSEO({
-    title: site.title || `${site.name} - 精品小说在线阅读`,
-    description: site.description || `${site.name}提供各类小说在线阅读`,
+    title: seoTitle(site, 'home', siteVars(site)),
+    description: seoDesc(site, 'home', siteVars(site)),
     keywords: site.keywords || '小说,在线阅读',
     canonicalPath: homeCanonical,
     site,

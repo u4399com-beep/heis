@@ -18,7 +18,7 @@ import { JiuxiaoCategory } from './JiuxiaoCategory'
 import { fetchBooks } from '../public/data'
 import type { BookItem } from '../public/types'
 import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
-import { useSiteSEO } from '../public/seo'
+import { useSiteSEO, siteVars, seoTitle, seoDesc } from '../public/seo'
 
 export interface JiuxiaoViewParams {
   view: string
@@ -52,8 +52,8 @@ function HomeContainer() {
   const siteParam = siteParamFor(sites, site)
   const homeCanonical = viewToUrl({ view: 'home' }, siteParam, style)
   useSiteSEO({
-    title: site.title || `${site.name} - 精品小说在线阅读`,
-    description: site.description || `${site.name}提供各类小说在线阅读`,
+    title: seoTitle(site, 'home', siteVars(site)),
+    description: seoDesc(site, 'home', siteVars(site)),
     keywords: site.keywords || '小说,在线阅读',
     canonicalPath: homeCanonical,
     site,

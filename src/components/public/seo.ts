@@ -6,7 +6,30 @@
 import { useEffect } from 'react'
 import type { CSSProperties } from 'react'
 import type { ThemeDef } from '@/lib/crawl/themes'
+import { composeTitle, composeDescription, type SeoVars, type SeoViewKey } from '@/lib/seo-presets'
 import type { SiteInfo } from './types'
+
+export type { SeoViewKey }
+
+/** 站点级基础 SEO 变量(site/sitename/sitedesc) — 各视图再合并自己的实体变量(book/chapter/q/…) */
+export function siteVars(site: SiteInfo | null | undefined): SeoVars {
+  const name = site?.name || ''
+  return {
+    site: site?.title || name || '小说在线阅读',
+    sitename: name,
+    sitedesc: site?.description || `${name}提供各类小说在线阅读`,
+  }
+}
+
+/** 按站点 SEO 预设合成标题(站点未配置/旧数据 → classic, 与 SSR 同口径) */
+export function seoTitle(site: SiteInfo | null | undefined, view: SeoViewKey, vars: SeoVars): string {
+  return composeTitle(site?.seoPreset, view, vars)
+}
+
+/** 按站点 SEO 预设合成描述 */
+export function seoDesc(site: SiteInfo | null | undefined, view: SeoViewKey, vars: SeoVars): string {
+  return composeDescription(site?.seoPreset, view, vars)
+}
 
 export interface SeoOptions {
   /** 页面标题；不传则跳过 document.title（由子视图负责，避免父子互相覆盖） */

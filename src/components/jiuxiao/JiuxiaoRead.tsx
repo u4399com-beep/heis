@@ -24,7 +24,7 @@ import {
 import { fetchChapter, fetchBook } from '../public/data'
 import type { TocChapter } from '../public/types'
 import { usePublic, viewToUrl, siteParamFor } from '../public/ctx'
-import { formatWords, useSiteSEO } from '../public/seo'
+import { formatWords, useSiteSEO, siteVars, seoTitle, seoDesc } from '../public/seo'
 import { useJxTheme, JxGuestAvatar } from './JiuxiaoChrome'
 import { noop } from './tokens'
 import { AdSlot } from '../public/AdSlot'
@@ -140,9 +140,19 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
     ? viewToUrl({ view: 'read', chapterId: seoCh.chapter.id }, siteParamFor(sites, site), site.pseudoStatic)
     : undefined
   const readOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+  const jxReadVars = seoCh
+    ? {
+        ...siteVars(site),
+        book: seoCh.book.name,
+        author: seoCh.book.author,
+        chapter: seoCh.chapter.title,
+        words: formatWords(seoCh.chapter.wordCount),
+        intro: `${seoCh.book.name} ${seoCh.chapter.title} 在线阅读，${formatWords(seoCh.chapter.wordCount)}。`,
+      }
+    : {}
   useSiteSEO({
-    title: seoCh ? `${seoCh.chapter.title} - ${seoCh.book.name} - ${siteTitle}` : `阅读 - ${site.name}`,
-    description: seoCh ? `${seoCh.book.name} ${seoCh.chapter.title} 在线阅读，${formatWords(seoCh.chapter.wordCount)}。` : undefined,
+    title: seoCh ? seoTitle(site, 'read', jxReadVars) : `阅读 - ${site.name}`,
+    description: seoCh ? seoDesc(site, 'read', jxReadVars) : undefined,
     keywords: seoCh?.book.keywords || site.keywords,
     canonicalPath: readCanonical,
     site,

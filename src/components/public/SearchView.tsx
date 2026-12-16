@@ -10,8 +10,8 @@ import type { MouseEvent as ReactMouseEvent } from 'react'
 import { Search, X } from 'lucide-react'
 import { fetchSearch } from './data'
 import type { SearchData } from './types'
-import { usePublic } from './ctx'
-import { siteKeywordList, useSiteSEO, withAlpha } from './seo'
+import { usePublic, viewToUrl, siteParamFor } from './ctx'
+import { siteKeywordList, useSiteSEO, withAlpha, siteVars, seoTitle, seoDesc } from './seo'
 import { EmptyState, ErrorState, TagCloud } from './bits'
 import { AdSlot } from './AdSlot'
 import { ThemeBookList } from './BookCard'
@@ -36,7 +36,7 @@ function readSearchHistory(): string[] {
 }
 
 export function SearchView({ q }: { q?: string }) {
-  const { site, theme, navigate } = usePublic()
+  const { site, sites, theme, navigate } = usePublic()
   const v = theme.vars
   const [input, setInput] = useState(q || '')
   const [data, setData] = useState<SearchData | null>(null)
@@ -147,13 +147,17 @@ export function SearchView({ q }: { q?: string }) {
     if (val) setHistoryOpen(false)
   }
 
+  // canonical/搜索目标地址按站点伪静态风格生成(与地址栏一致; 超长 q 自动回退查询串);
+  // 旧拼法固定 /?view=search&q=.. 会与伪静态地址栏不一致 → 收录双地址
+  const style = site.pseudoStatic || 'query'
+  const searchCanonical = viewToUrl({ view: 'search', q: q || undefined }, siteParamFor(sites, site), style)
   useSiteSEO({
-    title: q ? `“${q}”的搜索结果 - ${site.name}` : `搜索 - ${site.name}`,
-    description: q ? `${site.name}站内搜索“${q}”的结果页面` : `${site.name}站内搜索，支持书名/作者/关键词检索`,
+    title: q ? seoTitle(site, 'search', { ...siteVars(site), q }) : `搜索 - ${site.name}`,
+    description: q ? seoDesc(site, 'search', { ...siteVars(site), q }) : `${site.name}站内搜索，支持书名/作者/关键词检索`,
     keywords: q ? `${q},${site.keywords}`.replace(/,+$/, '') : site.keywords,
     // 搜索结果页对搜索引擎无独立价值，统一 noindex 防止低质索引
     robots: 'noindex,follow',
-    canonicalPath: q ? `/?view=search&q=${encodeURIComponent(q)}&site=${site.id}` : `/?view=search&site=${site.id}`,
+    canonicalPath: searchCanonical,
     site,
     jsonLd: [
       {
@@ -195,6 +199,7 @@ export function SearchView({ q }: { q?: string }) {
             aria-label="搜索关键词"
             autoComplete="off"
             autoFocus={!q}
+            maxLength={100}
           />
           {input && (
             <button type="button" onClick={() => setInput('')} aria-label="清空输入" style={{ color: v.textMuted }}>

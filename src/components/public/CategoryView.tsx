@@ -7,8 +7,8 @@ import { useEffect, useState } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { fetchBooks, fetchCategories, type BooksData } from './data'
-import { usePublic } from './ctx'
-import { useSiteSEO } from './seo'
+import { usePublic, viewToUrl, siteParamFor } from './ctx'
+import { useSiteSEO, siteVars, seoTitle, seoDesc } from './seo'
 import { ErrorState, Sk } from './bits'
 import { Pagination } from './Pagination'
 import { AdSlot } from './AdSlot'
@@ -45,7 +45,7 @@ function readStatusFromUrl(): StatusMode {
 }
 
 export function CategoryView({ cat, page }: { cat?: string; page: number }) {
-  const { site, theme, navigate } = usePublic()
+  const { site, sites, theme, navigate } = usePublic()
   const v = theme.vars
   const [data, setData] = useState<BooksData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -166,12 +166,21 @@ export function CategoryView({ cat, page }: { cat?: string; page: number }) {
     // sort/status 在 navigate 之后由上面的 useEffect 追加到 URL
   }
 
+  // canonical 按站点伪静态风格生成(与地址栏一致); sort/status 为客户端筛选态仍以查询串追加
+  const catCanonical = (() => {
+    const base = viewToUrl({ view: 'category', cat: cat || undefined, page }, siteParamFor(sites, site), site.pseudoStatic || 'query')
+    const extra = new URLSearchParams()
+    if (sort === 'words') extra.set('sort', 'words')
+    if (status !== 'all') extra.set('status', status)
+    const qs = extra.toString()
+    return qs ? `${base}${base.includes('?') ? '&' : '?'}${qs}` : base
+  })()
   useSiteSEO({
-    title: `${label} - ${site.name}`,
-    description: `${site.name}${label}分类下的小说列表，共 ${data?.total ?? 0} 本，支持在线阅读与TXT下载`,
+    title: seoTitle(site, 'category', { ...siteVars(site), cat: label }),
+    description: seoDesc(site, 'category', { ...siteVars(site), cat: label }),
     keywords: `${label},${label}小说,${site.keywords}`.replace(/,+$/, ''),
     // 首页与 page=1 共享同一 canonical，避免重复收录
-    canonicalPath: `/?view=category&cat=${encodeURIComponent(cat || '')}${page > 1 ? `&page=${page}` : ''}${sort === 'words' ? '&sort=words' : ''}${status !== 'all' ? `&status=${status}` : ''}&site=${site.id}`,
+    canonicalPath: catCanonical,
     site,
     jsonLd: [
       {

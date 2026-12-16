@@ -3,6 +3,8 @@ import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { THEMES } from '@/lib/crawl/themes'
 import { normalizeStyleId } from '@/lib/pseudo-styles'
+import { normalizeSeoPreset } from '@/lib/seo-presets'
+import { sanitizeAiBots } from '@/lib/ai-bots'
 import { parsePublicLang } from '@/lib/translate'
 import { withGuard, str, clampInt, validateCuid } from '../../../_lib/http'
 
@@ -29,12 +31,18 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       if (body?.[k] !== undefined) data[k] = str(body[k], FIELD_CAPS[k])
     }
     if (body?.themeId !== undefined) {
+      // 与 POST validTheme 同口径: 非法/历史遗留 id 归一到注册表首个主题(硬 400 会让
+      // 存量死 themeId 站点(如已下架的 aurora)永远无法编辑保存), 前台 getTheme 同回退
       const tid = str(body.themeId, 50).trim()
-      if (!THEMES.some((t) => t.id === tid)) return fail('未知主题模板')
-      data.themeId = tid
+      data.themeId = THEMES.some((t) => t.id === tid) ? tid : THEMES[0].id
     }
     // 伪静态风格: 注册表白名单内原样, 其余回退 query(与 POST 同口径, 不报错)
     if (body?.pseudoStatic !== undefined) data.pseudoStatic = normalizeStyleId(str(body.pseudoStatic, 30).trim())
+    // SEO 预设: 注册表白名单内原样, 其余回退 classic(与 POST 同口径)
+    if (body?.seoPreset !== undefined) data.seoPreset = normalizeSeoPreset(str(body.seoPreset, 30).trim())
+    // GEO: AI 收录总开关 + 放行爬虫清单消毒(非法回退全量)
+    if (body?.aiIndex !== undefined) data.aiIndex = !!body.aiIndex
+    if (body?.aiBots !== undefined) data.aiBots = sanitizeAiBots(str(body.aiBots, 500))
     // 前台预设语种: 白名单内原样, 其余回退 zh-CN(与 POST 同口径)
     if (body?.lang !== undefined) data.lang = parsePublicLang(str(body.lang, 10).trim())
     if (body?.domain !== undefined) {
