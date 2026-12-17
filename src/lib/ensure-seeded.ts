@@ -19,74 +19,9 @@ const DEMO_BOOKS = [
   { name: '重回1999', author: '锋临天下', cat: '都市', status: 'completed', intro: '重生回到1999年，带着未来记忆，在这个充满机遇的年代打造商业帝国。', words: 1500000, cover: 'covers/b-dushi.webp' },
 ]
 
-// blqiuge 首页最近更新采集规则配置
-const BLQ_RULE_CONFIG = {
-  list: {
-    enabled: true,
-    urlTemplate: 'https://www.blqiuge.cc/',
-    itemSelector: { type: 'css', expression: '.up .l.bd li' },
-    fields: {
-      title: { type: 'css', expression: '.s2 a', attr: 'text' },
-      url: { type: 'css', expression: '.s2 a', attr: 'href' },
-      author: { type: 'css', expression: '.s4', attr: 'text' },
-      category: { type: 'css', expression: '.s1', attr: 'text', replaceFrom: '\\[|\\]', replaceTo: '' },
-      latestChapter: { type: 'css', expression: '.s3 a', attr: 'text' },
-    },
-    pagination: { enabled: false, maxPages: 1 },
-  },
-  book: {
-    enabled: true,
-    fields: {
-      name: { type: 'css', expression: "meta[property='og:novel:book_name']", attr: 'content' },
-      author: { type: 'css', expression: "meta[property='og:novel:author']", attr: 'content' },
-      category: { type: 'css', expression: "meta[property='og:novel:category']", attr: 'content' },
-      cover: { type: 'css', expression: "meta[property='og:image']", attr: 'content' },
-      intro: { type: 'css', expression: "meta[property='og:description']", attr: 'content' },
-      latestChapter: { type: 'css', expression: "meta[property='og:novel:latest_chapter_name']", attr: 'content' },
-      status: { type: 'css', expression: "meta[property='og:novel:status']", attr: 'content' },
-    },
-  },
-  toc: {
-    enabled: true,
-    itemSelector: { type: 'css', expression: '.listmain dd a' },
-    fields: {
-      title: { type: 'css', expression: 'a', attr: 'text' },
-      url: { type: 'css', expression: 'a', attr: 'href' },
-    },
-    pagination: { enabled: false, maxPages: 1 },
-  },
-  content: {
-    enabled: true,
-    fields: {
-      content: { type: 'css', expression: '#content', attr: 'html' },
-    },
-    pagination: { enabled: false, maxPages: 1 },
-  },
-  fetch: {
-    engine: 'http',
-    uaMode: 'rotate',
-    autoCookie: true,
-    referer: true,
-    refererChain: true,
-    timeout: 20000,
-    retries: 2,
-  },
-  clean: {
-    removeSelectors: ['script', 'style', 'iframe', 'ins', 'noscript'],
-    adPatterns: [
-      '(www\\.)?blqiuge\\.cc',
-      '笔趣阁',
-      '请记住本书首发域名',
-      '手机版阅读网址',
-      'm\\.blqiuge\\.cc',
-      '后面还有\\d+个字内容被隐藏了',
-      '本章未完.*?点击下一页继续阅读',
-      '：。手机',
-    ],
-    whitelist: ['p', 'br', 'b', 'strong', 'em', 'i', 'u'],
-    normalize: true,
-  },
-}
+// blqiuge 首页最近更新采集规则已升级为内置规则(src/lib/builtin-rules.ts 族 3,
+// 本文件 doSeed 开头 ensureBuiltinRules 已先于空库早退创建), 此处仅按名引用创建
+// 演示采集任务; 内置同步未覆盖的任务/演示数据仍由本文件负责
 
 // 单例守卫: 同进程多次调用只跑一次 (HMR / 多次 import 安全)
 let seeded = false
@@ -145,23 +80,16 @@ async function doSeed(): Promise<void> {
       console.log('[ensureSeeded] 默认站点: 九霄书城 (jiuxiao 主题)')
     }
 
-    // 3. 默认采集规则 (blqiuge 首页最近更新): 按名查缺补建(内置规则同步可能已让
-    //    ruleCount>0, 不能再用计数守卫, 否则空库只装内置规则时演示任务拿不到规则)
+    // 3. 默认采集任务的规则引用 (blqiuge 首页最近更新, 内置规则同步已在上文创建;
+    // 早退前 ensureBuiltinRules 必先执行, 空库首启动时此处必能查到)
     let ruleId = ''
     const blqExisting = await db.rule.findFirst({ where: { name: '笔趣阁(www.blqiuge.cc)·首页最近更新采集' } })
     if (blqExisting) {
       ruleId = blqExisting.id
     } else {
-      const rule = await db.rule.create({
-        data: {
-          name: '笔趣阁(www.blqiuge.cc)·首页最近更新采集',
-          description: 'blqiuge.cc 首页「最近更新」模块采集。GBK 编码直连 SSR。',
-          enabled: true,
-          config: JSON.stringify(BLQ_RULE_CONFIG),
-        },
-      })
-      ruleId = rule.id
-      console.log('[ensureSeeded] 默认规则: blqiuge 首页最近更新')
+      // 防御分支: 内置同步未建(如 DB 写入异常被吞)时告警, 不再本地重建 —— 唯一
+      // 事实源在 builtin-rules.ts, 此处另建会成无版本标记的孤儿规则
+      console.warn('[ensureSeeded] 内置 blqiuge 规则缺失, 演示任务未创建(重启后自动恢复)')
     }
 
     // 4. 演示书籍 (前台开箱即有内容可看, 不必等采集)

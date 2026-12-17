@@ -1,10 +1,11 @@
 // ============================================================
 // builtin-rules — 内置采集规则库(代码即唯一事实源, 固化到系统内)
 // ============================================================
-// 固化范围(3 族 8 条规则 + 2 个源站站点):
+// 固化范围(4 族 9 条规则 + 3 个源站站点):
 //   aaawz 主规则  ×1   AAA小说(www.aaawz.cc)·首页列表采集
 //   aaawz 子库    ×6   按 siteid 拆分的独立采集规则(玄幻奇幻/玄幻修炼/综合精品/科幻末日/男频主站/女生频道)
 //   ijjxs        ×1   久久小说下载网(www.ijjxsxzw.com)·全站列表采集
+//   blqiuge      ×1   笔趣阁(www.blqiuge.cc)·首页最近更新采集
 //
 // 固化语义(ensureBuiltinRules, 启动时自动执行, 幂等):
 //   1. 缺失自动补建 —— 库被重置/规则被误删后, 下次启动自动恢复(不依赖手工跑脚本)
@@ -24,7 +25,7 @@ import { parseRuleConfig, collectRegexIssues } from './crawl/types'
 import type { RuleConfig, SearchRule } from './crawl/types'
 
 /** 内置规则版本: 修改任一内置规则配置/描述后 +1, 启动同步自动推送新版本到库 */
-export const BUILTIN_VERSION = 2
+export const BUILTIN_VERSION = 5
 
 /** aaawz 主规则名(子库规则名 = 前缀 + 子库名, 脚本薄封装按此区分) */
 export const AAAWZ_MAIN_RULE_NAME = 'AAA小说(www.aaawz.cc)·首页列表采集'
@@ -48,7 +49,7 @@ export function isBuiltinRuleDescription(description: string | null | undefined)
 type BuiltinRuleConfig = Omit<RuleConfig, 'search'> & { search?: Partial<SearchRule> }
 
 /** 内置规则族(用于按族同步/脚本薄封装) */
-export type BuiltinFamily = 'aaawz' | 'ijjxs'
+export type BuiltinFamily = 'aaawz' | 'ijjxs' | 'blqiuge'
 
 // ============================================================
 // 族 1: AAA小说(www.aaawz.cc) —— 主规则
@@ -307,6 +308,117 @@ const IJJXS: BuiltinRuleConfig = {
 }
 
 // ============================================================
+// 族 3: 笔趣阁(www.blqiuge.cc) —— 顶点小说网克隆, GBK 编码 SSR
+// ============================================================
+// 站点结构: 首页最近更新 .up .l.bd li(.s1分类/.s2书/.s3最新章/.s4作者/.s5日期);
+//   书籍页 /book/{id}/ (og:novel 全套 meta); 目录 .listmain dd a
+//   (href="/book/{bid}/{cid}.html"); 正文 www 端对数据中心 IP 截断
+//   ("后面还有N个字内容被隐藏了"+引流 114xs.cc), 但 m.blqiuge.cc 同 ID 空间
+//   (book_{bid}/{cid}.html) 提供章内分页(_2/_3.html)且截断更少 —— 内容段改写
+//   URL 到 m 站 + 章内分页合并, 拿到约 80%~100% 正文(部分书完全无隐藏)。
+// GBK 编码: fetcher decodeBuffer 三级探测自动转码。
+const BLQ: BuiltinRuleConfig = {
+  list: {
+    enabled: true,
+    // 首页最近更新模块(单页, ~30 本; 采集任务范围 1-1, 无翻页)
+    urlTemplate: 'https://www.blqiuge.cc/',
+    itemSelector: { type: 'css', expression: '.up .l.bd li' },
+    fields: {
+      title: { type: 'css', expression: '.s2 a', attr: 'text' },
+      // bookUrl 相对路径 /book/{id}/, parser absolutize 自动补全
+      bookUrl: { type: 'css', expression: '.s2 a', attr: 'href' },
+      author: { type: 'css', expression: '.s4', attr: 'text' },
+      // .s1 = "[玄幻小说]", replaceFrom 剥中括号 → 玄幻小说
+      category: { type: 'css', expression: '.s1', attr: 'text', replaceFrom: '\\[|\\]', replaceTo: '' },
+      latestChapter: { type: 'css', expression: '.s3 a', attr: 'text' },
+    },
+    pagination: { enabled: false, maxPages: 1 },
+  },
+  book: {
+    enabled: true,
+    fields: {
+      name: { type: 'css', expression: "meta[property='og:novel:book_name']", attr: 'content' },
+      author: { type: 'css', expression: "meta[property='og:novel:author']", attr: 'content' },
+      // "玄幻小说"→"玄幻"(与站内分类口径对齐, replaceFrom 剥尾部"小说")
+      category: { type: 'css', expression: "meta[property='og:novel:category']", attr: 'content', replaceFrom: '小说$', replaceTo: '' },
+      cover: { type: 'css', expression: "meta[property='og:image']", attr: 'content' },
+      intro: { type: 'css', expression: "meta[property='og:description']", attr: 'content' },
+      latestChapter: { type: 'css', expression: "meta[property='og:novel:latest_chapter_name']", attr: 'content' },
+      // "连载"→"连载中"(归一化站内状态口径)
+      status: { type: 'css', expression: "meta[property='og:novel:status']", attr: 'content', replaceFrom: '^连载$', replaceTo: '连载中' },
+    },
+  },
+  toc: {
+    enabled: true,
+    itemSelector: { type: 'css', expression: '.listmain dd a' },
+    fields: {
+      title: { type: 'css', expression: 'a', attr: 'text' },
+      // 关键: www 章节链 /book/{bid}/{cid}.html → m 站同 ID 页面($1/$2 反向引用,
+      // applyTransform 走 String.replace 支持捕获组)。m 站章内分页可见 + 截断更少;
+      // www 目录页内另有 /book/{id}/(书籍页)链接不在 dd 内, 不会被误改写
+      url: {
+        type: 'css', expression: 'a', attr: 'href',
+        replaceFrom: '^/book/(\\d+)/(\\d+)\\.html$', replaceTo: 'https://m.blqiuge.cc/book_$1/$2.html',
+      },
+    },
+    pagination: { enabled: false, maxPages: 1 },
+  },
+  content: {
+    enabled: true,
+    fields: {
+      content: { type: 'css', expression: '#chaptercontent', attr: 'html' },
+    },
+    // 章内分页合并: m 站长章拆 _2/_3.html 页, #pb_next 文案是“下一章”但 href 指向
+    // 分页(末页反向链回 _2); regex 只匹配 {cid}_{N}.html 形态 → 永不误入下一章,
+    // visited 防回环, 末页无匹配自然停止; 默认“下一页”文本兑底在此站无命中。
+    // joinWith 必须显式 <br/>: 源站每页内容是单行, 页间无分隔符会把上页页脚
+    // (记住手机版网址…)与下页正文拼到同一行, 行界广告模式误吞下页整页正文
+    pagination: {
+      enabled: true,
+      maxPages: 10,
+      joinWith: '<br/>',
+      nextLink: { type: 'regex', expression: 'href="(/book_\\d+/\\d+_\\d+\\.html)"' },
+    },
+  },
+  search: { enabled: false },
+  // engine=auto: www/m 均间歇性 403/503(数据中心 IP 风控), HTTP 失败自动升级浏览器渲染
+  fetch: { engine: 'auto', uaMode: 'rotate', autoCookie: true, referer: true, refererChain: true, timeout: 20000, retries: 2 },
+  clean: {
+    removeSelectors: ['script', 'style', 'iframe', 'ins', 'noscript'],
+    adPatterns: [
+      // 全部用 [^\n<>] 有界量词(在 <br>/标签/换行处停): 源站每页内容是单行,
+      // 开放 .* 会吞到行尾的跨段正文; 60/100/40 字上限按实测垃圾行长度留余量
+      '(www\\.)?blqiuge\\.cc',
+      'm\\.blqiuge\\.cc',
+      '114xs\\.cc',
+      '笔趣阁',
+      '请记住本书首发域名[^\\n<>]{0,40}',
+      '手机版阅读网址[^\\n<>]{0,40}',
+      '记住手机版网址[^\\n<>]{0,40}',
+      // 引流标记行: "******后面还有N个字内容被隐藏了******"(两侧星号一并清)
+      '\\*+后面还有\\d+个字内容被隐藏了\\*+',
+      '点击【这里】查看隐藏章节内容',
+      '无需下载[^\\n<>]{0,30}继续阅读',
+      '如被转码请用浏览器访问[^\\n<>]{0,40}',
+      '如果你访问[^\\n<>]{0,100}',
+      '请到搜索区搜索《[^》\\n<>]{0,40}》',
+      '新站点看小说永久免费[^\\n<>]{0,40}',
+      '请务必收藏好[^\\n<>]{0,10}',
+      '本章未完[^\\n<>]{0,40}点击下一页继续阅读',
+      '第\\(\\d+/\\d+\\)页',
+      '：。手机',
+      // 残余星号跑(标记行清掉后的 ****** 尾巴; 正文 4 连星极罕见)
+      '\\*{4,}',
+    ],
+    whitelist: ['p', 'br', 'b', 'strong', 'em', 'i', 'u'],
+    normalize: true,
+    // 短章节标记: 正文 <500 字标 truncated, 增量重采优先覆盖(m 站分页合并后
+    // 多数章 2000+ 字; 引流截断章 ~2000 字也不误标)
+    minChapterTextLength: 500,
+  },
+}
+
+// ============================================================
 // 注册表: 内置规则 / 内置站点
 // ============================================================
 export interface BuiltinRuleDef {
@@ -336,6 +448,13 @@ export const BUILTIN_RULES: readonly BuiltinRuleDef[] = [
     description: '久久小说下载网 Jieqi CMS 采集规则。list=listinfo分页(c_0全分类,改c_{N}采特定分类); book=/txt/{id}.html(regex提取title/author/category/status); toc=/read/{id}/(.chapter-list li a); content=/read/{id}/{cid}.html(.view_content正文)。无字体反爬,标准HTML。启用短章节(<500字)标记+同书变体去重(titleKey)。',
     config: IJJXS,
   },
+  {
+    family: 'blqiuge',
+    // 与 ensure-seeded 历史种子规则同名 → 首次同步自动收编(旧无标记规则升级打标)
+    name: '笔趣阁(www.blqiuge.cc)·首页最近更新采集',
+    description: 'blqiuge.cc(顶点小说网克隆) 首页「最近更新」模块采集。list=首页.up .l.bd li(.s1分类/.s2书链/.s3最新章/.s4作者); book=og:novel meta(GBK自动转码); toc=.listmain dd a(章节链改写为m站同ID页); content=m.blqiuge.cc #chaptercontent(章内分页_2/_3合并,截断比www少;残余引流114xs.cc由广告规则清洗)。短章节(<500字)标记+增量重采。',
+    config: BLQ,
+  },
 ]
 
 export interface BuiltinSiteDef {
@@ -363,6 +482,14 @@ export const BUILTIN_SITES: readonly BuiltinSiteDef[] = [
     title: '久久小说下载网-txt小说下载-全本txt电子书资源免费下载',
     description: '久久小说下载网 1:1 复刻主题·覆盖穿越/重生/都市/玄幻等主流分类·在线阅读与TXT免费下载',
     keywords: '小说下载,txt下载,全本小说,电子书,久久小说',
+  },
+  {
+    family: 'blqiuge',
+    domain: 'www.blqiuge.cc',
+    name: '笔趣阁(顶点小说网)',
+    title: '笔趣阁_顶点小说网_圣墟最新章节免费阅读',
+    description: '笔趣阁顶点小说网·最近更新小说免费在线阅读·玄幻/都市/穿越/修真全分类无弹窗阅读',
+    keywords: '笔趣阁,顶点小说网,最近更新,免费小说,在线阅读',
   },
 ]
 

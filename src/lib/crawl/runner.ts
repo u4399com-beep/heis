@@ -596,8 +596,17 @@ export class TaskRunner {
           if (rt.stopped || isStale()) break
           // {page}=页号原值; {offset:N}=第p页的列表偏移量(p-1)*N(cc-c: 番茄聚合API
           // searchUrl 用 offset=(page-1)*10 分页, {page} 无法表达算术偏移)
-          const url = (listRule.urlTemplate || '')
+          // blq-b 修复: 任务表单的列表页URL(task.listUrl, UI 强制填写"含{page}")此前从未
+          // 被消费 —— runner 只读 rule.list.urlTemplate, 用户按分类页(kongbu)填写的任务
+          // 实际抓的是规则模板 URL(站方改版后 404, "列表页 P1 抓取失败"的真实根因)。
+          // 任务 listUrl 非空时优先使用(与单本模式 bookUrl 同语义), 空串回退规则模板。
+          // 占位符双重形态: 任务创建链 httpUrl() 用 new URL().toString() 归一化会把
+          // {page} 百分号编码成 %7Bpage%7D 存储, 两种形态都要能替换(仅解码精确的
+          // 编码占位符形态, 不动 URL 里其它合法 %7B 编码字符)
+          const url = (cfg.task.listUrl || listRule.urlTemplate || '')
+            .replace(/%7Boffset(?:%3A|:)(\d+)%7D/gi, (_, n: string) => String((p - 1) * Math.max(1, parseInt(n, 10) || 1)))
             .replace(/\{offset:(\d+)\}/g, (_, n: string) => String((p - 1) * Math.max(1, parseInt(n, 10) || 1)))
+            .replace(/%7Bpage%7D/gi, String(p))
             .replace('{page}', String(p))
           if (!url) continue
           try {
