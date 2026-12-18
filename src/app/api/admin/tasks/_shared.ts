@@ -5,7 +5,8 @@ export const TASK_STATUSES = ['pending', 'running', 'paused', 'stopped', 'done',
 
 export interface NormalizedTask {
   name: string
-  mode: 'single' | 'range'
+  // library(全库续采): 仅由「书籍管理→一键续采」创建, 队列=该规则下库内全部书籍
+  mode: 'single' | 'range' | 'library'
   bookUrl: string
   listUrl: string
   listStart: number
@@ -54,11 +55,12 @@ export function normalizeTaskData(
   // 模式(显式提供非法值时报错, 不静默改写为 range 造成误解)
   if (full || body?.mode !== undefined) {
     // 19-A: body.mode 为 unknown, 此处 as string 让 Array.includes 类型通过; 运行时仍按原语义
-    // (非 'single'/'range' 的任意值, 含数字/null/对象, 均触发 400 报错)
-    if (body?.mode !== undefined && !['single', 'range'].includes(body.mode as string)) {
+    // (非 'single'/'range'/'library' 的任意值, 含数字/null/对象, 均触发 400 报错);
+    // library 为一键续采专用模式, 任务编辑保存时需原样透传防丢失
+    if (body?.mode !== undefined && !['single', 'range', 'library'].includes(body.mode as string)) {
       return { data: {}, error: '采集模式必须是 single(单本) 或 range(范围)' }
     }
-    out.mode = body?.mode === 'single' ? 'single' : 'range'
+    out.mode = body?.mode === 'single' ? 'single' : body?.mode === 'library' ? 'library' : 'range'
   }
 
   // URL 字段: 必须是合法 http(s) 或空串; 单本模式书名搜索(allowBookName)除外 ——

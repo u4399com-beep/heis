@@ -366,7 +366,7 @@ export function TasksSection() {
                         <TableCell className="text-xs text-zinc-400">{t.rule?.name || '-'}</TableCell>
                         <TableCell>
                           <Badge variant="outline" className="border-zinc-700 bg-zinc-900 text-zinc-300">
-                            {t.mode === 'single' ? '单本' : '范围'}
+                            {t.mode === 'single' ? '单本' : t.mode === 'library' ? '续采' : '范围'}
                           </Badge>
                         </TableCell>
                         <TableCell className="hidden md:table-cell">

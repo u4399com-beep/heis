@@ -453,7 +453,7 @@ export class TaskRunner {
         rt.stopped = false
         this.runtimes.set(taskId, rt)
         await db.task.update({ where: { id: taskId }, data: { status: 'running' } })
-        await this.log(taskId, 'success', `▶ 任务启动 [${task.name}] 模式:${task.mode === 'single' ? '单本' : '范围'} 重采:${task.recrawlMode === 'full' ? '完全覆盖' : '增量更新'} 存储:${task.storageMode === 'db' ? '数据库' : 'TXT文件'} 线程:${task.threadMin}~${task.threadMax} 间隔:${task.intervalMin}~${task.intervalMax}ms`)
+        await this.log(taskId, 'success', `▶ 任务启动 [${task.name}] 模式:${task.mode === 'single' ? '单本' : task.mode === 'library' ? '全库续采' : '范围'} 重采:${task.recrawlMode === 'full' ? '完全覆盖' : '增量更新'} 存储:${task.storageMode === 'db' ? '数据库' : 'TXT文件'} 线程:${task.threadMin}~${task.threadMax} 间隔:${task.intervalMin}~${task.intervalMax}ms`)
         // 异步执行, 不阻塞API
         this.executeTask(taskId).catch(async (e) => {
           // 5-A: 服务端日志留一份原始堆栈(原仅落 taskLog, 服务端控制台无副本, 排查需翻 DB)
@@ -529,7 +529,29 @@ export class TaskRunner {
       // 端点不稳定(番茄聚合API 2026-09-02 实测 data.data 空对象), detail 字段全空时不至于
       // 落到 URL 片段书名(修前入库《api/detail》); single 模式无列表字段, 兜底链零回归
       const listFields = new Map<string, { name?: string; author?: string; intro?: string; category?: string }>()
-      if (cfg.task.mode === 'single') {
+      if (cfg.task.mode === 'library') {
+        // 一键续采(resync): 队列不来自列表页发现, 而是库内本规则来源的全部书籍
+        // (/api/admin/books/resync 按来源规则分组创建 library 任务)。旧书在前
+        // (updatedAt 升序稳定推进), 已有章节由增量去重幂等跳过(storage.ts
+        // "已存在即跳过"), 每本仅补采源站新章节/补齐缺失章节; 上限防单任务无界膨胀。
+        progress.phase = 'discovery'
+        progress.phaseNote = '正在装载库内书籍…'
+        await this.saveProgress(taskId, progress, stats)
+        const LIBRARY_RESYNC_MAX = 5000
+        const libBooks = await db.book.findMany({
+          where: { sourceRuleId: cfg.task.ruleId, sourceUrl: { not: '' } },
+          select: { sourceUrl: true },
+          orderBy: { updatedAt: 'asc' },
+          take: LIBRARY_RESYNC_MAX,
+        })
+        bookQueue = Array.from(new Set(libBooks.map((b) => b.sourceUrl).filter(Boolean)))
+        if (libBooks.length >= LIBRARY_RESYNC_MAX) {
+          await this.log(taskId, 'warn', `库内书籍超过单任务上限 ${LIBRARY_RESYNC_MAX} 本, 本轮只续采最早更新的 ${LIBRARY_RESYNC_MAX} 本, 其余请稍后再次一键续采`)
+        }
+        progress.discovered = bookQueue.length
+        await this.saveProgress(taskId, progress, stats)
+        await this.log(taskId, 'success', `续采队列就绪: 该来源库内共 ${bookQueue.length} 本书, 逐本增量补新`)
+      } else if (cfg.task.mode === 'single') {
         let singleUrl = cfg.task.bookUrl
         // 对标关关 NovelSearchUrl: 单本模式只知书名(bookUrl 空)时, 用规则 search 段搜源站发现书籍URL
         // bookUrl 字段兼容书名输入 —— 无 http 前缀即视为书名发起搜索

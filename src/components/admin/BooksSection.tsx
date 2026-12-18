@@ -39,6 +39,7 @@ import {
   ListOrdered,
   Loader2,
   Plus,
+  RefreshCcw,
   RefreshCw,
   Search,
   Trash2,
@@ -100,6 +101,11 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
   const [tocIssues, setTocIssues] = useState<TocIssueRow[] | null>(null)
   const [tocScanning, setTocScanning] = useState(false)
   const [tocRepairing, setTocRepairing] = useState(false)
+  // ---- 一键续采(/api/admin/books/resync): 计划预览弹窗 + 启动; 空库自动回退全源续采 ----
+  const [resyncPlan, setResyncPlan] = useState<ResyncPlan | null>(null)
+  const [resyncPreviewing, setResyncPreviewing] = useState(false)
+  const [resyncAuto, setResyncAuto] = useState(false)
+  const [resyncRunning, setResyncRunning] = useState(false)
 
   const SIZE = 20
   const seqRef = useRef(0)
@@ -284,6 +290,41 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
     }
   }
 
+  // ---- 一键续采: 打开时拉计划(纯读预览), 确认后 POST 建任务并启动 ----
+  const openResync = async () => {
+    setResyncPreviewing(true)
+    try {
+      const d = await api.get<ResyncPlan>('/api/admin/books/resync')
+      setResyncPlan(d)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '加载续采计划失败')
+    } finally {
+      setResyncPreviewing(false)
+    }
+  }
+
+  const doResync = async () => {
+    if (!resyncPlan) return
+    setResyncRunning(true)
+    try {
+      const d = await api.post<{ mode: 'books' | 'sources'; created: { name: string; count?: number }[] }>(
+        '/api/admin/books/resync',
+        { autoRefresh: resyncAuto }
+      )
+      if (d.mode === 'books') {
+        const covered = d.created.reduce((s, c) => s + (c.count ?? 0), 0)
+        toast.success(`已创建并启动 ${d.created.length} 个续采任务(覆盖 ${covered.toLocaleString('zh-CN')} 本书), 可在采集任务区监控`)
+      } else {
+        toast.success(`已创建并启动 ${d.created.length} 个全源采集任务(各源列表第1页), 可在采集任务区监控`)
+      }
+      setResyncPlan(null)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '一键续采失败')
+    } finally {
+      setResyncRunning(false)
+    }
+  }
+
   const totalPages = Math.max(1, Math.ceil(total / SIZE))
 
   return (
@@ -360,6 +401,17 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
           >
             {tocScanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ListOrdered className="h-3.5 w-3.5" />}
             目录体检
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 border-sky-800/70 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
+            onClick={openResync}
+            disabled={resyncPreviewing}
+            title="全库增量续采: 按来源规则分组建任务, 每本仅补采源站新章节; 空库时自动全源采集重建"
+          >
+            {resyncPreviewing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCcw className="h-3.5 w-3.5" />}
+            一键续采
           </Button>
           <Button size="sm" className="h-9 gap-1.5" onClick={() => setCreating(true)}>
             <Plus className="h-3.5 w-3.5" />
@@ -660,6 +712,74 @@ export function BooksSection({ onGoDownload }: BooksSectionProps) {
 
       <CreateBookDialog open={creating} onOpenChange={setCreating} onSaved={load} categories={categories} />
 
+      {/* 一键续采计划确认: books=按来源分组增量任务; sources=空库回退全源第1页 */}
+      <Dialog open={!!resyncPlan} onOpenChange={(v) => !v && setResyncPlan(null)}>
+        <DialogContent className="admin-scroll max-h-[90vh] sm:max-w-[min(520px,96vw)] overflow-y-auto border-zinc-800 bg-zinc-900">
+          <DialogHeader>
+            <DialogTitle className="text-base text-zinc-100">一键续采</DialogTitle>
+            <DialogDescription className="text-xs text-zinc-500">
+              {resyncPlan?.mode === 'books'
+                ? `将为 ${resyncPlan.groups.reduce((s, g) => s + g.count, 0).toLocaleString('zh-CN')} 本书籍按来源创建增量续采任务: 逐本访问源站目录, 仅补采新章节/缺失章节, 已有章节不受影响。`
+                : '库内暂无可续采书籍。将为每条启用的采集规则创建「列表第1页」采集任务, 从各源站最近更新重建书库(增量入库)。'}
+            </DialogDescription>
+          </DialogHeader>
+          {resyncPlan?.mode === 'books' ? (
+            <ul className="admin-scroll max-h-44 space-y-1 overflow-y-auto rounded-md border border-zinc-800 bg-zinc-950 p-2 text-xs">
+              {resyncPlan.groups.map((g) => (
+                <li key={g.ruleId} className="flex items-center justify-between gap-3">
+                  <span className="truncate text-zinc-300">{g.ruleName}</span>
+                  <span className={`shrink-0 tabular-nums ${g.active ? 'text-zinc-600' : 'text-zinc-500'}`}>
+                    {g.active ? '在飞中·跳过' : `${g.count.toLocaleString('zh-CN')} 本`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul className="admin-scroll max-h-44 space-y-1 overflow-y-auto rounded-md border border-zinc-800 bg-zinc-950 p-2 text-xs">
+              {(resyncPlan?.sources ?? []).map((s) => (
+                <li key={s.ruleId} className="flex items-center justify-between gap-3">
+                  <span className="truncate text-zinc-300">{s.ruleName}</span>
+                  <span className={`shrink-0 ${s.active ? 'text-zinc-600' : 'text-zinc-500'}`}>
+                    {s.active ? '在飞中·跳过' : '待采集'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(resyncPlan?.unmatched ?? 0) > 0 && (
+            <p className="text-xs text-amber-400/90">{resyncPlan?.unmatched} 本书籍无法匹配任何可用规则, 本次跳过</p>
+          )}
+          {(resyncPlan?.orphanTotal ?? 0) > 0 && (
+            <p className="text-xs text-teal-400/90">{resyncPlan?.orphanTotal} 本来源规则失效的书籍将按来源地址自动重挂规则</p>
+          )}
+          <div className="flex items-center justify-between rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2.5">
+            <div>
+              <p className="text-sm text-zinc-200">实时更新模式</p>
+              <p className="text-xs text-zinc-500">续采完成后每 30 分钟自动重新续采, 保持书库与源站同步</p>
+            </div>
+            <Switch checked={resyncAuto} onCheckedChange={setResyncAuto} />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" className="border-zinc-700 bg-transparent text-zinc-300 hover:bg-zinc-800" onClick={() => setResyncPlan(null)}>
+              取消
+            </Button>
+            <Button
+              className="bg-sky-600 text-white hover:bg-sky-700"
+              disabled={
+                resyncRunning ||
+                (resyncPlan?.mode === 'books'
+                  ? resyncPlan.groups.every((g) => g.active)
+                  : (resyncPlan?.sources ?? []).every((s) => s.active))
+              }
+              onClick={doResync}
+            >
+              {resyncRunning ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+              启动续采
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* 全库目录倒序修复确认: 逐本列出判定结果 */}
       <ConfirmDialog
         open={!!tocIssues}
@@ -695,6 +815,16 @@ interface TocIssueRow {
   valid: number
   pairs: number
   desc: number
+}
+
+/** 一键续采计划(/api/admin/books/resync GET): books=按来源分组的增量续采; sources=空库回退全源采集 */
+interface ResyncPlan {
+  mode: 'books' | 'sources'
+  bookTotal: number
+  unmatched: number
+  orphanTotal: number
+  groups: { ruleId: string; ruleName: string; count: number; active: boolean }[]
+  sources: { ruleId: string; ruleName: string; active: boolean }[]
 }
 
 // ---------------- 手动新增书籍 ----------------

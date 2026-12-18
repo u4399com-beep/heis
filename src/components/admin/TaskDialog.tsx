@@ -41,7 +41,8 @@ interface TaskDialogProps {
 interface TaskForm {
   name: string
   ruleId: string
-  mode: 'single' | 'range'
+  // library(全库续采) 仅在编辑既有续采任务时出现: 不可切换为其它模式(队列语义在创建时固定)
+  mode: 'single' | 'range' | 'library'
   bookUrl: string
   listUrl: string
   listStart: number
@@ -137,7 +138,7 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
       setForm({
         name: task.name,
         ruleId: task.ruleId,
-        mode: task.mode === 'range' ? 'range' : 'single',
+        mode: task.mode === 'range' ? 'range' : task.mode === 'library' ? 'library' : 'single',
         bookUrl: task.bookUrl,
         listUrl: task.listUrl,
         listStart: task.listStart ?? 1,
@@ -196,7 +197,7 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
         toast.error('书籍页 URL 需以 http:// 或 https:// 开头(填书名需规则支持书名搜索)')
         return
       }
-    } else {
+    } else if (form.mode === 'range') {
       if (!form.listUrl.trim()) {
         toast.error('范围模式必须填写列表页 URL (含 {page})')
         return
@@ -310,26 +311,33 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
           {/* 模式 */}
           <div className="space-y-3">
             <Label className="text-xs font-medium text-zinc-300">采集模式</Label>
-            <RadioGroup
-              value={form.mode}
-              onValueChange={(v) => patch({ mode: v as TaskForm['mode'] })}
-              className="grid grid-cols-2 gap-3"
-            >
-              <ModeCard
-                value="single"
-                current={form.mode}
-                title="单本采集"
-                desc="直接指定一个书籍页地址"
-                onSelect={() => patch({ mode: 'single' })}
-              />
-              <ModeCard
-                value="range"
-                current={form.mode}
-                title="范围采集"
-                desc="遍历列表页翻页, 批量发现书籍"
-                onSelect={() => patch({ mode: 'range' })}
-              />
-            </RadioGroup>
+            {form.mode === 'library' ? (
+              <div className="space-y-1 rounded-md border border-sky-800/60 bg-sky-500/10 p-3 text-xs text-sky-300">
+                <p className="font-medium">全库续采模式</p>
+                <p className="text-zinc-400">由「书籍管理 → 一键续采」创建: 队列为该规则下库内全部书籍, 逐本增量补采新章节, 无需填写地址。可调整下方线程/间隔与自动刷新。</p>
+              </div>
+            ) : (
+              <RadioGroup
+                value={form.mode}
+                onValueChange={(v) => patch({ mode: v as TaskForm['mode'] })}
+                className="grid grid-cols-2 gap-3"
+              >
+                <ModeCard
+                  value="single"
+                  current={form.mode}
+                  title="单本采集"
+                  desc="直接指定一个书籍页地址"
+                  onSelect={() => patch({ mode: 'single' })}
+                />
+                <ModeCard
+                  value="range"
+                  current={form.mode}
+                  title="范围采集"
+                  desc="遍历列表页翻页, 批量发现书籍"
+                  onSelect={() => patch({ mode: 'range' })}
+                />
+              </RadioGroup>
+            )}
 
             {form.mode === 'single' ? (
               <div className="space-y-1.5">
@@ -346,7 +354,7 @@ export function TaskDialog({ open, onOpenChange, task, onSaved }: TaskDialogProp
                   onChange={(e) => patch({ bookUrl: e.target.value })}
                 />
               </div>
-            ) : (
+            ) : form.mode === 'library' ? null : (
               <div className="space-y-3 rounded-md border border-zinc-800 bg-zinc-950/60 p-3">
                 <div className="space-y-1.5">
                   <Label className="text-xs text-zinc-400">
