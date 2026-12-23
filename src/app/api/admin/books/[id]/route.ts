@@ -78,6 +78,10 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     // update 落外键约束 P2003 原会裸 500 → 转 409 引导刷新重试
     try {
       const book = await db.book.update({ where: { id }, data })
+      // 封面被替换 → 回收旧本地封面文件(外链/空值不动; 仍被其他书引用则保留)
+      if (data.cover !== undefined && data.cover !== exist.cover) {
+        await removeCoverIfOrphan(exist.cover)
+      }
       return ok(book)
     } catch (e: any) {
       if (e?.code === 'P2003') return fail('所选分类或来源规则已被删除, 请刷新后重试', 409)

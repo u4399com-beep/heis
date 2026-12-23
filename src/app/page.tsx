@@ -11,6 +11,7 @@
 // ============================================================
 import type { Metadata } from 'next'
 import { headers } from 'next/headers'
+import { cache } from 'react'
 import { db } from '@/lib/db'
 import { pseudoPathOf, PSEUDO_DEFAULT_ID, PSEUDO_PARAM_KEY, type PseudoViewKey } from '@/lib/pseudo-styles'
 import { composeTitle, composeDescription, type SeoVars } from '@/lib/seo-presets'
@@ -186,36 +187,52 @@ interface ChapterLite {
   id: string
   title: string
   wordCount: number
-  content: string
+  /** 未采章节(toc 刚入库尚未抓正文)为 null, 消费方一律 `content || ''` 兜底 */
+  content: string | null
   book: BookLite
 }
 
-async function loadBook(bookId?: string): Promise<BookLite | null> {
+/** Prisma 返回形状: category 为关系对象(null=未分类), 由 toBookLite 收敛为分类名字符串 */
+type BookRow = Omit<BookLite, 'category'> & { category: { name: string } | null }
+
+function toBookLite(row: BookRow): BookLite {
+  // 未分类 → 空串: JSON-LD genre/面包屑按假值跳过, 不会渲染 "null"/对象
+  return { ...row, category: row.category?.name || '' }
+}
+
+const bookSelect = {
+  id: true, name: true, author: true, intro: true, cover: true,
+  keywords: true, status: true, wordCount: true,
+  category: { select: { name: true } },
+} as const
+
+// React cache: generateMetadata 与页面渲染(JSON-LD)同请求内复用同一次 DB 查询,
+// 每个书籍/阅读页省 1~2 次 findUnique; RSC 请求级去重, 不跨请求缓存
+export const loadBook = cache(async (bookId?: string): Promise<BookLite | null> => {
   if (!bookId) return null
   try {
-    return await db.book.findUnique({
-      where: { id: bookId },
-      select: { id: true, name: true, author: true, intro: true, cover: true, keywords: true, status: true, wordCount: true, category: true },
-    })
+    const row = await db.book.findUnique({ where: { id: bookId }, select: bookSelect })
+    return row ? toBookLite(row) : null
   } catch {
     return null
   }
-}
+})
 
-async function loadChapter(chapterId?: string): Promise<ChapterLite | null> {
+export const loadChapter = cache(async (chapterId?: string): Promise<ChapterLite | null> => {
   if (!chapterId) return null
   try {
-    return await db.chapter.findUnique({
+    const row = await db.chapter.findUnique({
       where: { id: chapterId },
       select: {
         id: true, title: true, wordCount: true, content: true,
-        book: { select: { id: true, name: true, author: true, intro: true, cover: true, keywords: true, status: true, wordCount: true, category: true } },
+        book: { select: bookSelect },
       },
     })
+    return row ? { ...row, book: toBookLite(row.book) } : null
   } catch {
     return null
   }
-}
+})
 
 /** 书籍简介变量: intro → 作者+关键词 → 书名(SSR 历史回退链) */
 function bookIntroOf(book: { name: string; author: string; keywords: string; intro: string }): string {

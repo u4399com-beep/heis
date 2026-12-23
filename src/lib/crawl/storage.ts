@@ -127,6 +127,23 @@ export async function saveCoverWebp(
   }
 }
 
+/**
+ * 删除本地封面文件(covers/*.webp)。调用方须先确认无其他书籍引用同一封面
+ * (书籍删除/封面替换场景); 仅处理 saveCoverWebp 产物形态, 外链/其它路径不动,
+ * 尽力而为(文件不存在静默)。
+ */
+export async function deleteCoverFile(rel: string): Promise<void> {
+  const c = (rel || '').trim()
+  if (!c.startsWith('covers/') || !c.endsWith('.webp')) return
+  const full = path.join(COVERS_DIR, path.basename(c))
+  if (!full.startsWith(COVERS_DIR + path.sep)) return
+  try {
+    await fs.rm(full, { force: true })
+  } catch {
+    /* 尽力而为 */
+  }
+}
+
 export async function readCover(fileName: string): Promise<Buffer | null> {
   try {
     const safe = path.basename(fileName)

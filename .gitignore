@@ -63,6 +63,8 @@ mini-services/**/.venv/
 db/*.db
 db/*.db.lost-*
 db/*.db-journal
+db/*.db-shm
+db/*.db-wal
 /data/
 backups/
 tmp/

@@ -19,8 +19,25 @@ const nextConfig: NextConfig = {
     ];
   },
   /* config options here */
+  // 安全响应头(全站): 防 MIME 嗅探/点击劫持, 收敛引用来源与浏览器权限面 ——
+  // 公开站点被 iframe 嵌套展示时SAMEORIGIN 兜底; 不影响站内导航/SEO 抓取
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+        ],
+      },
+    ];
+  },
+  // 类型安全门禁: 构建期全量类型检查(此前 ignoreBuildErrors 掩盖了 page.tsx 的
+  // JSON-LD 分类对象 bug 与内置规则缺字段), 现在 `bunx tsc --noEmit` 零错误后才放开
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   reactStrictMode: false,
   // 21-A finding #19: lucide-re/recharts/react-day-picker 具名导出多文件导入,

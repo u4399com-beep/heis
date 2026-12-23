@@ -412,6 +412,7 @@ const BLQ: BuiltinRuleConfig = {
     ],
     whitelist: ['p', 'br', 'b', 'strong', 'em', 'i', 'u'],
     normalize: true,
+    plainText: false,
     // 短章节标记: 正文 <500 字标 truncated, 增量重采优先覆盖(m 站分页合并后
     // 多数章 2000+ 字; 引流截断章 ~2000 字也不误标)
     minChapterTextLength: 500,

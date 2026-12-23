@@ -15,7 +15,7 @@ import { cleanContentHtml, cleanIntro, cleanChapterTitle, cleanTextField, applyF
 import { ensureFontMap } from './fontmap'
 import { shingles, jaccard } from './compare'
 import { reorderToc } from './sorter'
-import { saveChapterTxt, saveCoverWebp, saveContentImage, deleteBookTxt, ensureDirs } from './storage'
+import { saveChapterTxt, saveCoverWebp, saveContentImage, deleteBookTxt, ensureDirs, deleteCoverFile } from './storage'
 import { isPlaceholderSourceBytes } from './cover-guard'
 import { detectIllegalBook, detectIllegalChapter, type ContentGuardConfig } from './content-guard'
 import { smartCategory, smartCompleteDetect } from './smart'
@@ -475,10 +475,12 @@ export class TaskRunner {
         rt.paused = false
         rt.running = false
         this.runtimes.set(taskId, rt)
-        // jj-e: 手动停止视为用户明确意图, 同时取消已排定的自动刷新
+        // jj-e: 手动停止视为用户明确意图, 同时取消已排定的自动刷新, 并落库关闭 autoRefresh ——
+        // 否则 recoverOnBoot 会把 status='stopped' 的任务当"崩溃遗留"重新排定自动刷新,
+        // 服务重启后用户已停止的任务自行复活(zombie 采集任务)。
         this.cancelAutoRefresh(taskId)
-        await db.task.update({ where: { id: taskId }, data: { status: 'stopped' } })
-        await this.log(taskId, 'warn', '⏹ 任务已停止(自动刷新已取消)')
+        await db.task.update({ where: { id: taskId }, data: { status: 'stopped', autoRefresh: false } })
+        await this.log(taskId, 'warn', '⏹ 任务已停止(自动刷新已关闭)')
         return { ok: true, message: '已停止' }
       }
     }
@@ -2191,6 +2193,8 @@ export class TaskRunner {
         await this.log(taskId, 'info', `封面为"暂无封面"占位图, 已跳过转存: ${coverUrl.slice(0, 120)}`).catch(() => {})
         return
       }
+      // 记录替换前的封面: 重采每次都转存新文件名, 旧文件不回收会随采集轮次无限堆积
+      const prevCover = await db.book.findUnique({ where: { id: bookId }, select: { cover: true } }).catch(() => null)
       const saved = await saveCoverWebp(bin.buf, `book_${Date.now()}_${Math.floor(Math.random() * 9999)}`)
       if (!saved) return
       // 回填 cover: P2025(书被并发删除)静默跳过; 其余 DB 故障也静默(cover 非关键)
@@ -2200,6 +2204,12 @@ export class TaskRunner {
         console.warn(`[runner] 封面回填失败(book:${bookId}): ${String(e?.message || e).slice(0, 120)}`)
       })
       stats.coversSaved++
+      // 回收被替换的旧本地封面(外链/空值跳过; 仍被其他书引用则保留; 尽力而为)
+      const oldCover = prevCover?.cover || ''
+      if (oldCover && oldCover !== saved) {
+        const refs = await db.book.count({ where: { cover: oldCover } }).catch(() => 1)
+        if (refs === 0) await deleteCoverFile(oldCover)
+      }
       // epoch 漂移/停止后仍记日志(bookId 封面已回填, 日志供管理员排查; log 自身 P2025 兜底)
       await this.log(taskId, 'success', `封面已转存webp(后台): ${saved}`)
     } catch (e: any) {
