@@ -98,3 +98,4 @@ scripts/ijjxsxzw-snapshot/**/*.png
 
 # 用户上传目录(样例/临时文件, 不入库)
 upload/
+.zcode-site/
