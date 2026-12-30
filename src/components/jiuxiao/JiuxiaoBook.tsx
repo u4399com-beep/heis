@@ -92,6 +92,10 @@ function CatalogSheet({
                   }}
                 >
                   <span>{c.title}</span>
+                  {/* 正文未采集的章(wordCount=0)目录先行入库 — 如实标记, 与通用主题 BookView 同口径 */}
+                  {c.wordCount === 0 && (
+                    <span style={{ marginLeft: 'auto', flexShrink: 0, paddingLeft: 6, fontSize: 10, opacity: 0.55 }}>待加载</span>
+                  )}
                 </a>
               ))}
             </div>

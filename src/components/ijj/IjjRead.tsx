@@ -27,6 +27,7 @@ import { siteParamFor, usePublic, viewToUrl, type ViewParams } from '../public/c
 import { useSiteSEO, siteVars, seoTitle, seoDesc } from '../public/seo'
 import { fmtWan } from './tokens'
 import { AdSlot } from '../public/AdSlot'
+import { ChapterStatusNotice } from '../public/bits'
 
 // ---------------- 共享: 段落 / 时间 / 目录 ----------------
 
@@ -593,6 +594,8 @@ export function IjjChapter({ chapterId, bookId }: { chapterId?: string; bookId?:
 
   return (
     <>
+      {/* 章节完整性提示(采集端 checktxt 标记透出, 与通用阅读器同口径) */}
+      <ChapterStatusNotice chapterId={ch.id} contentStatus={ch.contentStatus} />
       {/* 阅读设置栏 */}
       <div className="view_top">
         <div className={`sk_gb${moreOpen ? ' is-more-open' : ''}`} style={{ zIndex: 1 }} data-toolbar-v2="1">

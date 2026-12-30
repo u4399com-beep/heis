@@ -27,7 +27,7 @@ import { fetchChapter } from './data'
 import type { ChapterData } from './types'
 import { usePublic, viewToUrl, isSiteImplicit } from './ctx'
 import { formatWords, statusLabel, useSiteSEO, siteVars, seoTitle, seoDesc } from './seo'
-import { ErrorState } from './bits'
+import { ErrorState, ChapterStatusNotice } from './bits'
 import { readOf } from '@/lib/crawl/themes'
 import { ReadClassic } from './read-layouts/ReadClassic'
 import { ReadImmersive } from './read-layouts/ReadImmersive'
@@ -826,6 +826,11 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
     </div>
   ) : null
 
+  // 章节完整性提示 (采集端 checktxt 标记透出): 共享组件按主题中性色渲染, 见 bits.ChapterStatusNotice
+  const statusNotice = data ? (
+    <ChapterStatusNotice chapterId={data.chapter.id} contentStatus={data.chapter.contentStatus} />
+  ) : null
+
   if (layout === 'immersive')
     return (
       <>
@@ -834,6 +839,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
         {autoNightPill}
         {langPill}
         {readTimeBadge}
+        {statusNotice}
         <ReadImmersive key={`ri-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -845,6 +851,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
         {autoNightPill}
         {langPill}
         {readTimeBadge}
+        {statusNotice}
         <ReadPaginated key={`rp-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -856,6 +863,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
         {autoNightPill}
         {langPill}
         {readTimeBadge}
+        {statusNotice}
         <ReadPili key={`rpl-${chapterId || ''}`} {...shared} />
       </>
     )
@@ -866,6 +874,7 @@ export function ReadView({ chapterId }: { chapterId?: string }) {
       {autoNightPill}
       {langPill}
       {readTimeBadge}
+      {statusNotice}
       <ReadClassic key={`rc-${chapterId || ''}`} {...shared} />
     </>
   )

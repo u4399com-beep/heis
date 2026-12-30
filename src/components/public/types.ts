@@ -97,6 +97,8 @@ export interface ChapterData {
     contentEnc?: string[]
     contentKey?: string
     wordCount: number
+    /** 内容完整性(采集端 checktxt): ok=正常; truncated/failed/empty → 阅读页提示"内容不完整" */
+    contentStatus?: string
   }
   book: {
     id: string

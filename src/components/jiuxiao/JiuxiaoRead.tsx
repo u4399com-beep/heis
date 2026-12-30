@@ -28,6 +28,7 @@ import { formatWords, useSiteSEO, siteVars, seoTitle, seoDesc } from '../public/
 import { useJxTheme, JxGuestAvatar } from './JiuxiaoChrome'
 import { noop } from './tokens'
 import { AdSlot } from '../public/AdSlot'
+import { ChapterStatusNotice } from '../public/bits'
 
 /** 正文 HTML → 段落数组 (reader-paragraph + reader-paragraph-text) */
 function toParagraphs(html: string): string[] {
@@ -290,6 +291,8 @@ export function JiuxiaoRead({ chapterId }: { chapterId?: string }) {
       data-entry-pending="false"
       style={{ backgroundColor: '#d9c6a6', ['--reader-width' as string]: '850px' }}
     >
+      {/* 章节完整性提示(采集端 checktxt 标记透出, 与通用阅读器同口径) */}
+      <ChapterStatusNotice chapterId={ch.id} contentStatus={ch.contentStatus} />
       {/* 移动端底栏 (reader-tools.fixed) */}
       <div
         className="reader-tools fixed bottom-0 left-0 right-0 z-50 border-t md:hidden"

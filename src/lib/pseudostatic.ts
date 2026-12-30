@@ -23,3 +23,16 @@ export function buildBookUrl(bookId: string, styleId: string = PSEUDO_DEFAULT_ID
   // php 风格参数在查询串; 其余风格替换路径参数
   return pseudoParamOf(st.book) ? pseudoFill(st.book, id) : `${st.book}?id=${encodeURIComponent(id)}`
 }
+
+/**
+ * 构建分类页路径 (不含域名), 按站点伪静态风格(与 buildBookUrl 同规则):
+ * - styleId='query'(缺省) → /?view=category&cat={cat}
+ * - 其余风格 → 该风格的分类页路径(/category/{cat}.html 等); cat 为分类名(UTF-8 由 pseudoFill/query 编码)
+ */
+export function buildCategoryUrl(cat: string, styleId: string = PSEUDO_DEFAULT_ID): string {
+  const name = (cat || '').trim()
+  if (!name) return '/?view=category'
+  const st = styleOf(styleId)
+  if (st.id === PSEUDO_DEFAULT_ID) return `/?view=category&cat=${encodeURIComponent(name)}`
+  return pseudoParamOf(st.category) ? pseudoFill(st.category, name) : `${st.category}?cat=${encodeURIComponent(name)}`
+}

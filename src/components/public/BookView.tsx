@@ -162,6 +162,10 @@ export function BookView({ bookId, page = 1 }: { bookId?: string; page?: number 
       >
         <span className="w-8 shrink-0 text-right text-[11px] tabular-nums" style={muted}>{String(c.idx).padStart(2, '0')}</span>
         <span className="truncate">{c.title}</span>
+        {/* 正文未采集的章(wordCount=0, 目录先行入库)如实标记, 避免读者点入看到空页误以为坏链 */}
+        {c.wordCount === 0 && (
+          <span className="ml-auto shrink-0 text-[10px]" style={muted}>待加载</span>
+        )}
       </button>
     </li>
   )

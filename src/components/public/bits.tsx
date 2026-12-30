@@ -226,3 +226,45 @@ export function Sk({ className, style }: { className?: string; style?: CSSProper
   const ctx = usePublicOptional()
   return <Skeleton className={className} style={{ backgroundColor: ctx?.theme.vars.surfaceAlt || 'rgba(255,255,255,0.12)', ...style }} />
 }
+
+// ============================================================
+// 章节完整性提示浮条 — 采集端 checktxt 标记(truncated/failed/empty)透出。
+// 三套主题阅读器(ReadView/JiuxiaoRead/IjjChapter)统一挂载: 读者看到半章/空章时
+// 如实告知"内容不完整, 增量续采后自动补全", 避免误以为站点缺章/坏链。
+// 底部居中可关闭; 中性深色配色在三套主题(含源站复刻壳)下均可读。
+// ============================================================
+const CHAPTER_STATUS_NOTICE: Record<string, string> = {
+  truncated: '本章内容疑似不完整(源站截断), 增量续采后会自动补全',
+  failed: '本章内容异常, 等待增量续采修复',
+  empty: '本章暂无正文, 等待采集补全',
+}
+
+export function ChapterStatusNotice({
+  chapterId,
+  contentStatus,
+}: {
+  chapterId?: string
+  contentStatus?: string
+}) {
+  const [closedId, setClosedId] = useState<string | null>(null)
+  const text = contentStatus ? CHAPTER_STATUS_NOTICE[contentStatus] : undefined
+  if (!chapterId || !text || closedId === chapterId) return null
+  return (
+    <div
+      className="fixed bottom-3 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1.5 text-xs shadow-lg backdrop-blur sm:bottom-4"
+      style={{ background: 'rgba(22,22,28,0.86)', color: 'rgba(255,255,255,0.85)' }}
+      role="status"
+      aria-live="polite"
+    >
+      <span className="max-w-[70vw] truncate">{text}</span>
+      <button
+        type="button"
+        onClick={() => setClosedId(chapterId)}
+        className="text-base leading-none opacity-70 transition-opacity hover:opacity-100"
+        aria-label="关闭章节完整性提示"
+      >
+        ×
+      </button>
+    </div>
+  )
+}

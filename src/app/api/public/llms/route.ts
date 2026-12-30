@@ -7,7 +7,7 @@
 // - 10 分钟公共缓存(热数据 updatedAt 排序, 无需更实时)
 // ============================================================
 import { db } from '@/lib/db'
-import { buildBookUrl } from '@/lib/pseudostatic'
+import { buildBookUrl, buildCategoryUrl } from '@/lib/pseudostatic'
 import { withGuard } from '../../_lib/http'
 
 /** 站点域名 → 安全 https origin(非法/空返回 null) */
@@ -126,7 +126,7 @@ export async function GET(req: Request) {
         lines.push('## 分类')
         lines.push('')
         for (const c of cats) {
-          lines.push(`- [${c.name}小说](${origin}/?view=category&cat=${encodeURIComponent(c.name)}): ${c.name}分类小说列表`)
+          lines.push(`- [${c.name}小说](${origin}${buildCategoryUrl(c.name, style)}): ${c.name}分类小说列表`)
         }
         lines.push('')
       }

@@ -18,6 +18,8 @@ export async function GET(req: Request) {
 
     const ch = await db.chapter.findUnique({
       where: { id },
+      // contentStatus 随响应下发: 前台对 truncated/failed/empty 章如实提示"内容不完整,
+      // 等待增量续采补全"(采集端 checktxt 标记; blocked 章正文恒为空串, 同样落入提示)
       include: { book: { select: { id: true, name: true, author: true, status: true, keywords: true } } },
     })
     if (!ch) return fail('章节不存在', 404)
@@ -76,6 +78,7 @@ export async function GET(req: Request) {
         })(),
         wordCount: ch.wordCount,
         storage: ch.storage,
+        contentStatus: ch.contentStatus,
       },
       book: { ...ch.book, name: bookName },
       prev,
