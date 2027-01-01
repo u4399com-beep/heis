@@ -2,7 +2,7 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { generateBookTxt, type DownloadOptions } from '@/lib/crawl/downloader'
-import { withGuard, str, httpUrl, clampInt, validateCuid } from '../../_lib/http'
+import { withAdmin, str, httpUrl, clampInt, validateCuid } from '../../_lib/http'
 
 const OBFUSCATE_MODES = ['zero-width', 'homoglyph', 'punctuation', 'mixed'] as const
 
@@ -19,7 +19,7 @@ let inFlightGenerations = 0
 const STALE_DOWNLOAD_JOB_MS = 60 * 60 * 1000
 
 export async function GET(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     // 19-A: 加 take 钳制 [1, 500] 缺省 200; 长跑实例积累数千 done 任务时不全量返回。
     // 支持 ?take= 查询参数供前端按需拉取
     const url = new URL(req.url)
@@ -34,7 +34,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody(req)
     const bookId = str(body?.bookId, 64).trim()
     if (!bookId) return fail('请选择书籍')

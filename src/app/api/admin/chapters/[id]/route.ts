@@ -4,10 +4,10 @@ import { ok, fail, readBody } from '@/lib/api'
 import { readChapterTxt, DATA_ROOT, NOVELS_DIR } from '@/lib/crawl/storage'
 import { cleanContentHtml } from '@/lib/crawl/cleaner'
 import { promises as fs } from 'fs'
-import { withGuard, str, safeJoin, validateCuid } from '../../../_lib/http'
+import { withAdmin, str, safeJoin, validateCuid } from '../../../_lib/http'
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的章节 ID', 400)
     const ch = await db.chapter.findUnique({ where: { id } })
@@ -23,7 +23,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 }
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的章节 ID', 400)
     const body = await readBody(req)
@@ -94,7 +94,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的章节 ID', 400)
     const exist = await db.chapter.findUnique({ where: { id } })

@@ -2,7 +2,7 @@
 // 变更后失效读侧缓存(links.ts), 页脚立即拿到新数据
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str, clampInt, httpUrl, validateCuid } from '../../_lib/http'
+import { withAdmin, str, clampInt, httpUrl, validateCuid } from '../../_lib/http'
 import { invalidateLinksCache } from '@/lib/links'
 
 const SORT_MAX = 99_999
@@ -39,14 +39,14 @@ function normalizeLogo(raw: unknown): { value: string; error?: string } {
 }
 
 export async function GET() {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const links = await db.friendLink.findMany({ orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] })
     return ok(links)
   })
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody<Record<string, any>>(req)
     const name = str(body?.name, 60).trim()
     if (!name) return fail('名称必填(1~60字)')
@@ -70,7 +70,7 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody<Record<string, any>>(req)
     const id = str(body?.id, 64).trim()
     if (!id) return fail('缺少 id')
@@ -110,7 +110,7 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const url = new URL(req.url)
     const id = str(url.searchParams.get('id'), 64).trim()
     if (!id) return fail('缺少 id')

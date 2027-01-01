@@ -36,7 +36,7 @@
 | 恢复出厂设置 | `bash install.sh --reset`（删数据/备份/日志，保留代码与镜像） |
 | 卸载 | `bash install.sh --uninstall` |
 | 帮助 | `bash install.sh --help` |
-| 后台管理 | `http://localhost:3000/` |
+| 后台管理 | `http://localhost:3000/`（访问口令登录，初始 `admin123456`） |
 | 前台站点 | `http://localhost:3000/?view=home` |
 | 数据库文件 | `db/custom.db` |
 | 封面/下载 | `data/` |
@@ -158,11 +158,23 @@ AUTO_FILL_RULES=fanqie,qimao bash install.sh                 # 只自动填充�
 
 | 地址 | 用途 |
 | --- | --- |
-| `http://<IP>:3000/` | 后台管理 |
-| `http://<IP>:3000/?view=home` | 前台站点（书城/阅读/搜索） |
+| `http://<IP>:3000/` | 后台管理（需访问口令） |
+| `http://<IP>:3000/?view=home` | 前台站点（书城/阅读/搜索，无需口令） |
 
-> ⚠️ 安全提醒：系统当前**后台无登录鉴权**，请勿直接暴露公网。
-> 生产建议放在内网，或前面加一层反向代理做 Basic Auth / IP 白名单。
+### 后台访问鉴权
+
+后台已内置访问鉴权（公网暴露前只需改掉初始口令）：
+
+| 项 | 说明 |
+| --- | --- |
+| 初始口令 | `admin123456`（首次打开后台会显示提示横幅） |
+| 修改口令 | 登录后「系统设置 → 后台访问口令」；改完其余登录会话全部下线 |
+| 会话有效期 | 7 天（HttpOnly Cookie，登录页/后台均服务端校验） |
+| 登录保护 | 口令 PBKDF2-SHA256 10 万次迭代存储；全部 38 组管理 API 逐请求鉴权（未登录返回 401） |
+
+> 机器间调用（容器自动填充引导、`install.sh --import/--export-rules`）走
+> `x-admin-key` 机器密钥豁免通道，密钥由系统自动生成于数据库
+> （Setting.admin_machine_key），无需人工干预；用户浏览器不持有该密钥。
 
 ---
 

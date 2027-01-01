@@ -4,11 +4,11 @@
 //   engine 缺省 = 任一引擎已完成即算已译(多引擎去重); 传参只统计该引擎
 import { db } from '@/lib/db'
 import { ok } from '@/lib/api'
-import { withGuard } from '../../../_lib/http'
+import { withAdmin } from '../../../_lib/http'
 import { isTranslateEngine, TranslateEngine, translateProgressMap } from '@/lib/translate'
 
 export async function GET(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const url = new URL(req.url)
     const engineParam = url.searchParams.get('engine')?.trim() || ''
     const engine: TranslateEngine | undefined = isTranslateEngine(engineParam) ? engineParam : undefined

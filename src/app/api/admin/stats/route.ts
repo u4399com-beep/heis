@@ -5,10 +5,10 @@ import { ok } from '@/lib/api'
 // 仍导入 runner.ts 触发其模块加载(连带模块级 recoverOnBoot 启动恢复), 与原 stats
 // GET 触发时机保持等价(打开管理面板 = 首个 stats 请求 → 加载 stats/route → 加载 runner)。
 import '@/lib/crawl/runner'
-import { withGuard } from '../../_lib/http'
+import { withAdmin } from '../../_lib/http'
 
 export async function GET() {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const [books, chapters, rules, tasks, runningTasks, sites, tags, downloads] = await Promise.all([
       db.book.count(),
       db.chapter.count(),

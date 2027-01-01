@@ -22,13 +22,13 @@
 // 错误面: 规则不存在 → 404;
 //        body 无值且无校准 Setting → 400「该规则暂无校准结果」;
 //        规则 config 非法(JSON 解析失败/非对象) → 400;
-//        写库异常 → withGuard 兜底 500 信封。
+//        写库异常 → withAdmin 兜底 500 信封。
 // ============================================================
 export const dynamic = 'force-dynamic'
 
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, validateCuid } from '../../../../../_lib/http'
+import { withAdmin, validateCuid } from '../../../../../_lib/http'
 import { collectRegexIssues } from '@/lib/crawl/types'
 
 /** 钳制上限: 校准引擎 HOST_GATE_CLAMP_MAX 同口径(hostgate 上限 10, 保守 8) */
@@ -46,7 +46,7 @@ function isPlainObj(v: unknown): v is Record<string, unknown> {
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const rule = await db.rule.findUnique({ where: { id } })

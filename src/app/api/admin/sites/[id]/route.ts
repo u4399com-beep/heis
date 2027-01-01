@@ -6,13 +6,13 @@ import { normalizeStyleId } from '@/lib/pseudo-styles'
 import { normalizeSeoPreset } from '@/lib/seo-presets'
 import { sanitizeAiBots } from '@/lib/ai-bots'
 import { parsePublicLang } from '@/lib/translate'
-import { withGuard, str, clampInt, validateCuid } from '../../../_lib/http'
+import { withAdmin, str, clampInt, validateCuid } from '../../../_lib/http'
 
 // 与 POST 同步: 放行 localhost[:port](种子默认站域名即 localhost:3000, 旧正则误拒致站点无法回存)
 const DOMAIN_RE = /^(localhost(:\d{1,5})?|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{1,5})?)$/
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的站点 ID', 400)
     const body = await readBody(req)
@@ -79,7 +79,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的站点 ID', 400)
     const site = await db.site.findUnique({ where: { id } })

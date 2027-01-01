@@ -1,10 +1,10 @@
 // 书籍章节内容完整性状态统计(对标关关 checktxt)
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
-import { withGuard } from '../../../../_lib/http'
+import { withAdmin } from '../../../../_lib/http'
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!id) return fail('缺少id')
     const groups = await db.chapter.groupBy({

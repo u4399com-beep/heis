@@ -19,10 +19,12 @@ import {
   LayoutDashboard,
   Link2,
   ListChecks,
+  LogOut,
   Megaphone,
   Palette,
   Server,
   Settings,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react'
 import { Dashboard } from './Dashboard'
@@ -83,9 +85,25 @@ const SCROLLBAR_CSS = `
 .rule-tabs [role="tabpanel"][data-state="inactive"] { display: none; }
 `
 
-export default function AdminApp({ onPreviewSite }: { onPreviewSite?: (themeId?: string) => void }) {
+export default function AdminApp({
+  onPreviewSite,
+  isDefaultPassword = false,
+}: {
+  onPreviewSite?: (themeId?: string) => void
+  /** 仍在使用初始口令(page.tsx 服务端探测) → 顶栏安全横幅提示尽快修改 */
+  isDefaultPassword?: boolean
+}) {
   const [section, setSection] = useState<SectionKey>('dashboard')
   const [downloadPreselect, setDownloadPreselect] = useState<string | null>(null)
+
+  const logout = async () => {
+    try {
+      await fetch('/api/admin/auth', { method: 'DELETE' })
+    } catch {
+      /* 网络异常也照常跳回, 服务端门禁会兜住 */
+    }
+    window.location.replace('/')
+  }
 
   // 默认前台预览跳转: 未传入 onPreviewSite 时用 window.location 跳 /?view=home
   // (page.tsx 是 server component 无法传函数, 此处客户端兜底)
@@ -155,16 +173,35 @@ export default function AdminApp({ onPreviewSite }: { onPreviewSite?: (themeId?:
               <div className="text-[10px] leading-tight text-zinc-400">后台控制中心 · 采集 / 书库 / 站群</div>
             </div>
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 border-zinc-700 bg-zinc-900 text-xs text-zinc-300 hover:bg-zinc-800"
-            onClick={() => previewSite()}
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            前台预览
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 border-zinc-700 bg-zinc-900 text-xs text-zinc-300 hover:bg-zinc-800"
+              onClick={() => previewSite()}
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              前台预览
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 border-zinc-700 bg-zinc-900 text-xs text-zinc-300 hover:bg-zinc-800"
+              onClick={logout}
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              退出
+            </Button>
+          </div>
         </div>
+
+        {/* 默认口令安全横幅: 提示尽快修改, 避免陌生人凭初始口令进入后台 */}
+        {isDefaultPassword && (
+          <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-300 lg:px-6">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+            当前仍在使用初始访问口令, 请前往「系统设置 → 访问口令」修改后再开放公网访问。
+          </div>
+        )}
 
         {/* 移动端横向导航 */}
         <nav aria-label="后台导航" className="admin-scroll flex gap-1 overflow-x-auto border-t border-zinc-800 px-2 py-1.5 lg:hidden">

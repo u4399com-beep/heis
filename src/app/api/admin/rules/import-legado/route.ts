@@ -7,7 +7,7 @@
 // 响应: { ok: true, data: { imported: N, skipped: M, errors: [...] } }
 // ============================================================
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str } from '../../../_lib/http'
+import { withAdmin, str } from '../../../_lib/http'
 import { convertLegadoArray, type LegadoBookSource } from '@/lib/legado-converter'
 import { db } from '@/lib/db'
 import { collectRegexIssues } from '@/lib/crawl/types'
@@ -37,7 +37,7 @@ async function fetchWithCurl(url: string, timeoutMs: number): Promise<string> {
 }
 
 async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody(req)
     const url = str(body?.url, 2000).trim()
     const jsonStr = str(body?.json, 10_000_000).trim()

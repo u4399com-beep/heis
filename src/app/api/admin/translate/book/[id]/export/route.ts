@@ -4,7 +4,7 @@
 // 多引擎译文: 缺省自动选"该书完成章数最多的引擎"整本导出(混引擎文本不可读); 传 engine 锁定
 import { db } from '@/lib/db'
 import { fail } from '@/lib/api'
-import { withGuard, validateCuid } from '../../../../../_lib/http'
+import { withAdmin, validateCuid } from '../../../../../_lib/http'
 import { LANG_EN, isTranslateEngine, TranslateEngine, ENGINE_LABELS, TRANSLATE_ENGINES } from '@/lib/translate'
 
 function htmlToPlain(html: string): string {
@@ -20,7 +20,7 @@ function htmlToPlain(html: string): string {
 }
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('invalid id', 400)
 

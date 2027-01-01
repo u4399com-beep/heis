@@ -2,7 +2,7 @@
 // 模式存 Setting 表(key=cleanPatterns), 清洗时传入 cleanContentHtml 的 adPatterns
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard } from '../../_lib/http'
+import { withAdmin } from '../../_lib/http'
 import { cleanContentHtml } from '@/lib/crawl/cleaner'
 
 const SETTING_KEY = 'cleanPatterns'
@@ -115,14 +115,14 @@ async function runClean(patterns: string[], bookIdFilter?: string) {
 }
 
 export async function GET() {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const patterns = await readPatterns()
     return ok({ patterns, defaults: DEFAULT_PATTERNS })
   })
 }
 
 export async function PUT(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody<{ patterns?: string[] }>(req)
     if (!Array.isArray(body.patterns)) return fail('patterns 必须是数组')
     const clean = await writePatterns(body.patterns)
@@ -131,7 +131,7 @@ export async function PUT(req: Request) {
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody<{ action: 'scan' | 'run'; patterns?: string[]; bookId?: string; limit?: number }>(req)
     const patterns = Array.isArray(body.patterns) ? body.patterns : await readPatterns()
     if (body.action === 'scan') {

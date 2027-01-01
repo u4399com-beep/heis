@@ -6,7 +6,7 @@ import { normalizeStyleId } from '@/lib/pseudo-styles'
 import { normalizeSeoPreset } from '@/lib/seo-presets'
 import { sanitizeAiBots } from '@/lib/ai-bots'
 import { parsePublicLang } from '@/lib/translate'
-import { withGuard, str, clampInt } from '../../_lib/http'
+import { withAdmin, str, clampInt } from '../../_lib/http'
 
 /** 域名格式: 支持多级域名 + 可选端口; 另放行 localhost[:port](种子默认站即此形态, 旧正则误拒致默认站无法回存) */
 const DOMAIN_RE = /^(localhost(:\d{1,5})?|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{1,5})?)$/
@@ -19,14 +19,14 @@ function validTheme(raw: unknown): string {
 }
 
 export async function GET() {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const sites = await db.site.findMany({ orderBy: { createdAt: 'asc' } })
     return ok(sites)
   })
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody(req)
     const name = str(body?.name, 100).trim()
     if (!name) return fail('站点名称必填')

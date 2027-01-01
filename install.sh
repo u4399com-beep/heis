@@ -1100,6 +1100,23 @@ fi
 # 与 --import-rules 非对称: export 输出 heis 原生格式(含 fetchMode/refererChain/scraplingBridgeUrl
 # 等非 legado 字段), import 走 legado→heis 转换器; 互导非 round-trip, 设计如此。
 # 临时文件用 $$ (PID) 后缀防并发碰撞; trap - EXIT 关闭 on_error 避免误触安装排查清单。
+# ---------- 后台鉴权·机器密钥获取 ----------
+# 后台已开启访问鉴权(src/lib/auth.ts): 管理 API 需会话 cookie 或 x-admin-key 机器密钥头。
+# 优先经容器直读 Setting.admin_machine_key(与 entrypoint/docker/admin-key.mjs 同一单一事实源);
+# 容器不可用(本机 dev 模式)时置空 —— 依赖用户浏览器会话, 401 时给出明确提示。
+fetch_machine_key() {
+  local key=""
+  local pdir="${PROJECT_DIR:-$PWD}"
+  if command -v docker >/dev/null 2>&1; then
+    key=$(docker compose -f "${pdir}/docker-compose.yml" -p "$(basename "$pdir")" exec -T novel-system node /app/docker/admin-key.mjs 2>/dev/null \
+      || docker exec novel-system node /app/docker/admin-key.mjs 2>/dev/null \
+      || true)
+  fi
+  # 只留 64 位十六进制行, 防容器日志混入(POSIX grep, 不依赖 rg)
+  key=$(printf '%s\n' "$key" | tr -d '\r' | grep -Eo '^[0-9a-f]{64}$' | head -1 || true)
+  printf '%s' "$key"
+}
+
 if [ "$EXPORT_RULES_ONLY" = "1" ]; then
   trap - EXIT
   # 不传 filename 时: info/ok/warn 已在脚本早期统一改走 stderr(见上方函数重定向),
@@ -1109,11 +1126,17 @@ if [ "$EXPORT_RULES_ONLY" = "1" ]; then
     err "需要 curl(用于调用 heis API); 请安装后重试"
     exit 1
   fi
+  MACHINE_KEY=$(fetch_machine_key)
+  [ -n "$MACHINE_KEY" ] && info "已取得机器密钥 (x-admin-key 豁免通道)" || info "未取得机器密钥(非容器部署/未运行) —— 若服务已开启鉴权将依赖浏览器会话"
+  MK_HEADER=()
+  [ -n "$MACHINE_KEY" ] && MK_HEADER=(-H "x-admin-key: ${MACHINE_KEY}")
   EXPORT_TMP="/tmp/heis-export-rules.$$"
   EXPORT_HTTP_CODE=$(curl -s -o "$EXPORT_TMP" -w '%{http_code}' --max-time 30 \
+    ${MK_HEADER[@]+"${MK_HEADER[@]}"} \
     "http://localhost:${HOST_PORT}/api/admin/rules?full=1" 2>/dev/null || echo "000")
   if [ "$EXPORT_HTTP_CODE" != "200" ]; then
     err "获取规则失败: HTTP ${EXPORT_HTTP_CODE}"
+    [ "$EXPORT_HTTP_CODE" = "401" ] && err "后台已开启访问鉴权且未取得机器密钥 —— 请确认容器正在运行(docker compose ps)后重试"
     err "请确认 heis 服务正在运行(http://localhost:${HOST_PORT}/ 可达)"
     rm -f "$EXPORT_TMP" 2>/dev/null
     exit 1
@@ -1211,9 +1234,13 @@ print(json.dumps({"json": sys.stdin.read()}, ensure_ascii=False))
     exit 1
   fi
   IMPORT_TMP="/tmp/heis-import-rules.$$"
+  IMPORT_MK=$(fetch_machine_key)
+  IMPORT_MK_HEADER=()
+  [ -n "$IMPORT_MK" ] && IMPORT_MK_HEADER=(-H "x-admin-key: ${IMPORT_MK}")
   IMPORT_HTTP_CODE=$(printf '%s' "$IMPORT_REQ" | curl -s -o "$IMPORT_TMP" -w '%{http_code}' \
     --max-time 120 \
     -H 'Content-Type: application/json' \
+    ${IMPORT_MK_HEADER[@]+"${IMPORT_MK_HEADER[@]}"} \
     -X POST \
     --data-binary @- \
     "http://localhost:${HOST_PORT}/api/admin/rules/import-legado" 2>/dev/null || echo "000")
@@ -1221,6 +1248,7 @@ print(json.dumps({"json": sys.stdin.read()}, ensure_ascii=False))
   rm -f "$IMPORT_TMP" 2>/dev/null
   if [ "$IMPORT_HTTP_CODE" != "200" ]; then
     err "导入失败: HTTP ${IMPORT_HTTP_CODE}"
+    [ "$IMPORT_HTTP_CODE" = "401" ] && err "后台已开启访问鉴权且未取得机器密钥 —— 请确认容器正在运行(docker compose ps)后重试"
     err "请确认 heis 服务正在运行(http://localhost:${HOST_PORT}/ 可达)"
     [ -n "$IMPORT_RESP" ] && err "响应: $(printf '%s' "$IMPORT_RESP" | head -c 500)"
     exit 1

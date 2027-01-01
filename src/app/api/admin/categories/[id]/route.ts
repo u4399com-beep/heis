@@ -1,10 +1,10 @@
 // 分类更新/删除
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str, clampInt, validateCuid } from '../../../_lib/http'
+import { withAdmin, str, clampInt, validateCuid } from '../../../_lib/http'
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的分类 ID', 400)
     const body = await readBody(req)
@@ -22,7 +22,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       const cat = await db.category.update({ where: { id }, data })
       return ok(cat)
     } catch (e: any) {
-      // name 有唯一约束: 改成已存在的分类名原会裸 500(withGuard 吞成"服务器内部错误"), 转友好 400
+      // name 有唯一约束: 改成已存在的分类名原会裸 500(withAdmin 吞成"服务器内部错误"), 转友好 400
       if (e?.code === 'P2002') return fail('分类名已存在, 请换一个名称')
       // tt-b: 预检与 update 间的并发删除窗口(P2025)原会裸 500 → 404 契约
       if (e?.code === 'P2025') return fail('分类不存在, 请刷新后重试', 404)
@@ -32,7 +32,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的分类 ID', 400)
     const exist = await db.category.findUnique({ where: { id } })

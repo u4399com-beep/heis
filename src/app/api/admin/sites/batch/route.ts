@@ -4,11 +4,11 @@ import { ok, fail, readBody } from '@/lib/api'
 import { THEMES } from '@/lib/crawl/themes'
 import { PSEUDO_STYLE_IDS } from '@/lib/pseudo-styles'
 import { SEO_PRESET_IDS } from '@/lib/seo-presets'
-import { withGuard, clampInt, errText } from '../../../_lib/http'
+import { withAdmin, clampInt, errText } from '../../../_lib/http'
 import { parseBatchBody, payloadString, skipItem, type BatchSkippedItem } from '../../../_lib/batch'
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const parsed = parseBatchBody(await readBody(req), ['delete', 'theme', 'offset', 'wheel', 'pseudostatic', 'seopreset'])
     if (!parsed.ok) return fail(parsed.message)
     const { action, ids, payload } = parsed

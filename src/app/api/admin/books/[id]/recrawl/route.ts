@@ -2,10 +2,10 @@
 import { readBody, ok, fail } from '@/lib/api'
 import { db } from '@/lib/db'
 import { TaskRunner } from '@/lib/crawl/runner'
-import { withGuard, validateCuid } from '../../../../_lib/http'
+import { withAdmin, validateCuid } from '../../../../_lib/http'
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的书籍 ID', 400)
     const body = await readBody(req)

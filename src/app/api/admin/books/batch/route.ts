@@ -6,7 +6,7 @@ import { deleteBookTxt, readChapterTxt, DATA_ROOT, NOVELS_DIR } from '@/lib/craw
 // 繁转简导出由 cleaner 提供(采集链路同源); 若导出未就绪属并行在途, 收编后自然可用
 import { t2sText, t2sHtml } from '@/lib/crawl/cleaner'
 import { TaskRunner } from '@/lib/crawl/runner'
-import { withGuard, safeJoin, errText } from '../../../_lib/http'
+import { withAdmin, safeJoin, errText } from '../../../_lib/http'
 import { parseBatchBody, payloadString, skipItem, type BatchSkippedItem } from '../../../_lib/batch'
 import { removeCoverIfOrphan } from '../_cover'
 import { promises as fs } from 'fs'
@@ -25,7 +25,7 @@ const MAX_T2S_CONCURRENT = 3
 const t2sInFlight = new Set<string>() // bookIds currently being t2s'd
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const parsed = parseBatchBody(await readBody(req), ['delete', 'category', 'status', 'recrawl', 't2s'])
     if (!parsed.ok) return fail(parsed.message)
     const { action, ids, payload } = parsed

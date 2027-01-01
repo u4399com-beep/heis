@@ -1,10 +1,10 @@
 // 书籍目录(管理端)
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
-import { withGuard, clampInt, validateCuid } from '../../../../_lib/http'
+import { withAdmin, clampInt, validateCuid } from '../../../../_lib/http'
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的书籍 ID', 400)
     const url = new URL(req.url)

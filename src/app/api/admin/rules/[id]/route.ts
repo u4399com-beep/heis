@@ -3,7 +3,7 @@ import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { collectRegexIssues } from '@/lib/crawl/types'
 import { isBuiltinRuleDescription } from '@/lib/builtin-rules'
-import { withGuard, str, isPlainObject, validateCuid } from '../../../_lib/http'
+import { withAdmin, str, isPlainObject, validateCuid } from '../../../_lib/http'
 
 /** 规则配置序列化: 对象→JSON字符串; 字符串→原样; 均限制大小 */
 function configToString(v: unknown): string | null {
@@ -23,7 +23,7 @@ function regexGate(v: unknown): string | null {
 }
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const rule = await db.rule.findUnique({ where: { id } })
@@ -33,7 +33,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 }
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const body = await readBody(req)
@@ -61,7 +61,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const exist = await db.rule.findUnique({ where: { id } })

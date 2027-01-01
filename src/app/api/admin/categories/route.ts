@@ -1,10 +1,10 @@
 // 分类管理
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str, clampInt } from '../../_lib/http'
+import { withAdmin, str, clampInt } from '../../_lib/http'
 
 export async function GET() {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const cats = await db.category.findMany({
       orderBy: { sortOrder: 'asc' },
       include: { _count: { select: { books: true } } },
@@ -14,7 +14,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody(req)
     const name = str(body?.name, 50).trim()
     if (!name) return fail('分类名必填')

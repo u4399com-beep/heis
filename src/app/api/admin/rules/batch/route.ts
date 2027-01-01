@@ -2,11 +2,11 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { isBuiltinRuleDescription } from '@/lib/builtin-rules'
-import { withGuard } from '../../../_lib/http'
+import { withAdmin } from '../../../_lib/http'
 import { parseBatchBody } from '../../../_lib/batch'
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const parsed = parseBatchBody(await readBody(req), ['delete'])
     if (!parsed.ok) return fail(parsed.message)
     const { ids } = parsed

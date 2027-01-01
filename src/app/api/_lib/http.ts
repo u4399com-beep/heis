@@ -1,8 +1,9 @@
 // ============================================================
 // API 层内部通用加固工具 (仅供本目录 route.ts 使用, 不会成为路由)
-// 职责: 统一异常兜底 / 参数钳制 / LIKE 通配符过滤 / 路径穿越防护 / CUID 校验
+// 职责: 统一异常兜底 / 后台鉴权 / 参数钳制 / LIKE 通配符过滤 / 路径穿越防护 / CUID 校验
 // ============================================================
 import { fail } from '@/lib/api'
+import { authedFromCookies } from '@/lib/auth'
 import path from 'path'
 
 /** 包裹 handler: 任何未捕获异常 → 500 信封, 不泄露内部堆栈 */
@@ -96,4 +97,18 @@ export function safeJoin(root: string, rel: string): string | null {
   if (resolved === prefix) return null
   if (!resolved.startsWith(prefix + path.sep)) return null
   return resolved
+}
+
+/**
+ * 后台 API 统一鉴权包裹(withGuard 之上叠加会话校验):
+ * 校验 HttpOnly 会话 cookie(HMAC 令牌, 见 src/lib/auth.ts) → 未登录/过期返回 401,
+ * 其余行为与 withGuard 完全一致。除 /api/admin/auth(登录入口) 外, 所有
+ * /api/admin/** 路由的 handler 一律经本函数包裹, 作为后台唯一的鉴权收口。
+ * (站点全站唯一路由 `/`, 无独立 /admin 路径可挂 Edge middleware 且 Edge 运行时
+ * 访问不了 Prisma —— 鉴权必须落在 Node 运行时的路由包裹层; cookie 经
+ * next/headers 读取, 与各 handler 是否接收 req 参数无关, 零侵入替换 withGuard。)
+ */
+export async function withAdmin(fn: () => Promise<Response>): Promise<Response> {
+  if (!(await authedFromCookies())) return fail('未登录或会话已过期, 请重新登录', 401)
+  return withGuard(fn)
 }

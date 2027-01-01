@@ -3,11 +3,11 @@
 // DELETE /api/admin/ads/[id]
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str, clampInt, httpUrl, validateCuid } from '../../../_lib/http'
+import { withAdmin, str, clampInt, httpUrl, validateCuid } from '../../../_lib/http'
 import { AD_SLOTS, isAdSlot } from '@/lib/ad-slots'
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('invalid id', 400)
     const exist = await db.ad.findUnique({ where: { id } })
@@ -63,7 +63,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('invalid id', 400)
     try {

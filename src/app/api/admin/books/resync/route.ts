@@ -7,7 +7,7 @@ import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { TaskRunner } from '@/lib/crawl/runner'
 import { parseRuleConfig } from '@/lib/crawl/types'
-import { withGuard } from '../../../_lib/http'
+import { withAdmin } from '../../../_lib/http'
 
 /** 任务活跃态(这三种状态视为"在飞", 重复一键续采时跳过对应规则防叠加) */
 const ACTIVE_STATUSES = ['pending', 'running', 'paused'] as const
@@ -151,12 +151,12 @@ async function resolvePlan(): Promise<ResyncPlan> {
 
 /** GET: 一键续采计划预览(纯读无副作用) */
 export async function GET() {
-  return withGuard(async () => ok(await resolvePlan()))
+  return withAdmin(async () => ok(await resolvePlan()))
 }
 
 /** POST: 执行一键续采 — body { autoRefresh?: boolean }(完成后每30分钟自动续采) */
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody<{ autoRefresh?: boolean }>(req).catch(() => ({}) as { autoRefresh?: boolean })
     const autoRefresh = body?.autoRefresh === true
     const plan = await resolvePlan()

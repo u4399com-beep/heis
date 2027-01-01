@@ -137,7 +137,8 @@ COPY --from=builder /app/mini-services/xjp-proxy ./mini-services/xjp-proxy
 # @xenova/transformers 依赖在 builder 阶段已 bun install, node_modules 随目录拷入
 COPY --from=builder /app/mini-services/translate-service ./mini-services/translate-service
 # 自动填充引导脚本 + 规则/任务清单(entrypoint 后台拉起, 脚本内部轮询等 server 健康)
-COPY docker/autofill.mjs docker/autofill-rules.json ./docker/
+# admin-key.mjs: 后台访问鉴权开启后, entrypoint 启动前预播种机器密钥(x-admin-key 豁免通道)
+COPY docker/autofill.mjs docker/autofill-rules.json docker/admin-key.mjs ./docker/
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 

@@ -4,11 +4,11 @@
 // 传 engine 参数则锁定引擎(仅取该引擎行)
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
-import { withGuard, validateCuid } from '../../../../../_lib/http'
+import { withAdmin, validateCuid } from '../../../../../_lib/http'
 import { LANG_EN, pickPreferredRow, isTranslateEngine, TranslateEngine, ENGINE_LABELS } from '@/lib/translate'
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('invalid id', 400)
 

@@ -1,11 +1,11 @@
 // 分类批量操作: delete(force 事务"先摘书再删类") / order(按勾选顺序重排)
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard } from '../../../_lib/http'
+import { withAdmin } from '../../../_lib/http'
 import { parseBatchBody, skipItem, type BatchSkippedItem } from '../../../_lib/batch'
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const parsed = parseBatchBody(await readBody(req), ['delete', 'order'])
     if (!parsed.ok) return fail(parsed.message)
     const { action, ids, payload } = parsed

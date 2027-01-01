@@ -2,11 +2,11 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { TaskRunner } from '@/lib/crawl/runner'
-import { withGuard, str, validateCuid } from '../../../_lib/http'
+import { withAdmin, str, validateCuid } from '../../../_lib/http'
 import { normalizeTaskData, validateTaskPair } from '../_shared'
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的任务 ID', 400)
     const task = await db.task.findUnique({ where: { id }, include: { rule: true } })
@@ -17,7 +17,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
 // 在线调节: 线程范围/间隔范围/重采模式等, 运行中也可调整
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的任务 ID', 400)
     const body = await readBody(req)
@@ -88,7 +88,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的任务 ID', 400)
     const exist = await db.task.findUnique({ where: { id } })

@@ -23,6 +23,9 @@
 //   DRY_RUN            =1 只打印意图不执行(排障与测试两用)
 //   BASE_URL           服务地址(默认 http://127.0.0.1:3000; 测试可覆盖)
 //   AUTOFILL_WAIT_SECONDS 等服务健康上限(默认 180)
+//   ADMIN_MACHINE_KEY  机器密钥(64 hex; entrypoint 经 docker/admin-key.mjs 预播种后注入)。
+//                      后台已开启访问鉴权, 本脚本经 x-admin-key 头走机器豁免通道免登录;
+//                      未注入时(旧版 entrypoint/手工运行)请求会 401, 日志给出明确提示。
 // ============================================================
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -38,17 +41,24 @@ const RULES_FILE = process.env.AUTOFILL_RULES_FILE || join(dirname(fileURLToPath
 
 const DRY_RUN = process.env.DRY_RUN === '1'
 const AUTO_FILL = process.env.AUTO_FILL === '1'
+// 机器密钥(entrypoint 预播种注入): 后台开启鉴权后, 管理 API 需此头免登录
+const MACHINE_KEY = process.env.ADMIN_MACHINE_KEY || ''
 
 function log(msg) { console.log(`${TAG} ${msg}`) }
 function warn(msg) { console.log(`${TAG} [警告] ${msg}`) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/** 统一 API 调用: 返回 { ok, status, data, message } 信封(网络异常也归一为 ok:false) */
+/** 统一 API 调用: 返回 { ok, status, data, message } 信封(网络异常也归一为 ok:false);
+ *  携带机器密钥头(x-admin-key)走后台鉴权豁免通道 */
 async function api(path, init) {
   try {
     const res = await fetch(`${BASE}${path}`, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(MACHINE_KEY ? { 'x-admin-key': MACHINE_KEY } : {}),
+        ...(init?.headers || {}),
+      },
       signal: AbortSignal.timeout(30_000),
     })
     const body = await res.json().catch(() => ({}))
@@ -123,7 +133,13 @@ async function main() {
   if (!DRY_RUN) {
     const rulesRes = await api('/api/admin/rules')
     if (!rulesRes.ok || !Array.isArray(rulesRes.data)) {
-      warn(`规则列表获取失败: ${rulesRes.message || '信封异常'} —— 放弃自动填充`)
+      if (rulesRes.status === 401) {
+        warn('后台访问鉴权已开启且本进程未取得机器密钥(ADMIN_MACHINE_KEY 未注入) —— 自动填充被 401 拒绝')
+        warn('请使用新版 docker-entrypoint.sh 启动(会经 docker/admin-key.mjs 预播种并注入密钥), 或置 AUTO_FILL=0 关闭自动填充')
+      } else {
+        warn(`规则列表获取失败: ${rulesRes.message || '信封异常'}`)
+      }
+      warn('放弃自动填充')
       process.exit(0)
     }
     existingRules = rulesRes.data

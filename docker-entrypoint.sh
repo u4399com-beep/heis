@@ -159,6 +159,21 @@ fi
 #    一次性 marker: db/.autofill-done 存在则跳过(防止用户删了种子规则后重启又被自动导回);
 #    AUTO_FILL_FORCE=1 强制重跑(删除 marker 后再走, 成功后重建 marker)。
 #    日志直达 docker logs(带 [自动填充] 前缀)。
+# 4.5) 后台访问鉴权·机器密钥预播种:
+#    src/lib/auth.ts 开启后台鉴权后, 管理 API 需会话 cookie 或 x-admin-key 机器密钥头。
+#    这里在启动 server/autofill 之前用 docker/admin-key.mjs 直读 DB 取得(或惰性创建)
+#    Setting.admin_machine_key, export 给 autofill 子进程(它经 x-admin-key 免登录导入
+#    种子规则/建任务); server 端惰性读取同一 Setting 行, 两侧必然一致。播种失败不阻塞
+#    启动(仅自动填充会在日志中给出 401 提示)。
+if [ -f /app/docker/admin-key.mjs ]; then
+  ADMIN_MACHINE_KEY=$(node /app/docker/admin-key.mjs 2>/dev/null || true)
+  if [ -n "$ADMIN_MACHINE_KEY" ]; then
+    export ADMIN_MACHINE_KEY
+    echo "[鉴权] 机器密钥已就绪 (x-admin-key 豁免通道供自动填充/install.sh 使用)"
+  else
+    echo "[鉴权] [警告] 机器密钥预播种失败 —— 自动填充将被后台鉴权 401 拒绝(服务本身不受影响)"
+  fi
+fi
 AUTOFILL_MARKER="$DB_DIR/.autofill-done"
 if [ -f /app/docker/autofill.mjs ]; then
   if [ "${AUTO_FILL_FORCE:-0}" = "1" ]; then

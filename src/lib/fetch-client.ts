@@ -15,8 +15,19 @@ export interface Envelope<T> {
   message?: string
 }
 
+/** 带 HTTP 状态码的错误 — 调用方可据 e.status 做会话过期跳转等分支 */
+export interface HttpError extends Error {
+  status?: number
+}
+
+function httpError(message: string, status?: number): HttpError {
+  const e = new Error(message) as HttpError
+  if (status) e.status = status
+  return e
+}
+
 /**
- * 拉取并解包 { ok, data, message } 信封; 失败 throw Error, 调用方自行 toast。
+ * 拉取并解包 { ok, data, message } 信封; 失败 throw Error(带 .status), 调用方自行 toast。
  * 默认 cache: 'no-store'(可经 init 覆盖); 透传 init.headers / body / method 等。
  */
 export async function fetchEnvelope<T>(url: string, init?: RequestInit): Promise<T> {
@@ -25,9 +36,9 @@ export async function fetchEnvelope<T>(url: string, init?: RequestInit): Promise
   try {
     json = (await res.json()) as Envelope<T>
   } catch {
-    throw new Error(`服务响应异常 (${res.status})`)
+    throw httpError(`服务响应异常 (${res.status})`, res.status)
   }
-  if (!json || typeof json.ok !== 'boolean') throw new Error('服务响应格式错误')
-  if (!json.ok || json.data === undefined) throw new Error(json.message || '操作失败')
+  if (!json || typeof json.ok !== 'boolean') throw httpError('服务响应格式错误', res.status)
+  if (!json.ok || json.data === undefined) throw httpError(json.message || '操作失败', res.status)
   return json.data
 }

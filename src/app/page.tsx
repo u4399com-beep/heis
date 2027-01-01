@@ -16,7 +16,9 @@ import { db } from '@/lib/db'
 import { pseudoPathOf, PSEUDO_DEFAULT_ID, PSEUDO_PARAM_KEY, type PseudoViewKey } from '@/lib/pseudo-styles'
 import { composeTitle, composeDescription, type SeoVars } from '@/lib/seo-presets'
 import AdminApp from '@/components/admin/AdminApp'
+import LoginPanel from '@/components/admin/LoginPanel'
 import PublicSite from '@/components/public/PublicSite'
+import { authedFromCookies, isDefaultPassword } from '@/lib/auth'
 
 const VIEW_LIST = ['home', 'book', 'read', 'search', 'keyword', 'category'] as const
 type PublicView = (typeof VIEW_LIST)[number]
@@ -546,5 +548,18 @@ export default async function Home({
   }
 
   // 后台管理: 默认入口 (?admin=1 或无 view)
-  return <AdminApp />
+  // 访问鉴权: 服务端校验会话 cookie(HttpOnly), 未登录渲染登录面板(口令见 LoginPanel);
+  // 已登录但仍在默认口令时, 由 AdminApp 顶栏横幅提示修改。DB 异常时放行渲染(后台
+  // API 层 withAdmin 会再次逐请求校验, 前端在 401 后自动跳回登录, 不因门禁误伤可用性)
+  let authed = true
+  let defaultPassword = false
+  try {
+    authed = await authedFromCookies()
+    // 未登录也探测默认口令 → 登录页可提示初始口令(首次使用引导)
+    defaultPassword = await isDefaultPassword()
+  } catch {
+    /* 门禁探测失败不阻断渲染, API 层仍逐请求鉴权 */
+  }
+  if (!authed) return <LoginPanel isDefault={defaultPassword} />
+  return <AdminApp isDefaultPassword={defaultPassword} />
 }

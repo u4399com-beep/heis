@@ -4,7 +4,7 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { TaskRunner } from '@/lib/crawl/runner'
-import { withGuard, errText } from '../../../_lib/http'
+import { withAdmin, errText } from '../../../_lib/http'
 import { parseBatchBody, skipItem, type BatchSkippedItem } from '../../../_lib/batch'
 
 const ACTIONS = ['start', 'pause', 'stop', 'delete'] as const
@@ -14,7 +14,7 @@ type BatchAction = (typeof ACTIONS)[number]
 const FINAL_STATUSES = ['done', 'error', 'stopped']
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const parsed = parseBatchBody(await readBody(req), [...ACTIONS])
     if (!parsed.ok) return fail(parsed.message)
     const { action, ids } = parsed

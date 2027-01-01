@@ -8,7 +8,7 @@
 //   兼容 httpUrl 规范化产生的 %7B%7D 编码形态); 深消毒入参(sanitize* 白名单, 与 types.ts 单源);
 //   cleanedText/cleanedHtml 按码点截断 1500(emoji 代理对不斩半)
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, httpUrl, clampInt, isPlainObject } from '../../../_lib/http'
+import { withAdmin, httpUrl, clampInt, isPlainObject } from '../../../_lib/http'
 import { isPrivateHost } from '@/lib/net'
 import {
   sanitizeFetchConfig,
@@ -84,7 +84,7 @@ function budgetTimeout(fetchCfg: Partial<FetchConfig>, started: number): Partial
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export async function POST(req: Request) {
-  return withGuard(() => withTestGuard(req))
+  return withAdmin(() => withTestGuard(req))
 }
 
 /** 90s 硬护栏: 超时 resolve 502 信封; Promise 定局(PASS/FAIL/超时)一律 clearTimeout */

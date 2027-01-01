@@ -4,7 +4,7 @@
 // 背景/判定规则/翻转算法见 @/lib/crawl/toc-repair
 import { ok, fail, readBody } from '@/lib/api'
 import { repairTocOrder, scanTocOrder } from '@/lib/crawl/toc-repair'
-import { withGuard, validateCuid, isPlainObject } from '../../../_lib/http'
+import { withAdmin, validateCuid, isPlainObject } from '../../../_lib/http'
 
 /** ids 参数解析: 缺省/空 → undefined(全库); 非数组/非法 cuid → null(拒绝) */
 function parseIds(raw: unknown): string[] | undefined | null {
@@ -19,7 +19,7 @@ function parseIds(raw: unknown): string[] | undefined | null {
 }
 
 export async function GET(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const ids = parseIds(new URL(req.url).searchParams.get('ids'))
     if (ids === null) return fail('ids 参数无效')
     const { issues, scanned } = await scanTocOrder(ids)
@@ -28,7 +28,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody<unknown>(req)
     const ids = isPlainObject(body) ? parseIds(body.ids) : undefined
     if (ids === null) return fail('ids 参数无效')

@@ -1,11 +1,11 @@
 // 采集任务 CRUD
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str, clampInt } from '../../_lib/http'
+import { withAdmin, str, clampInt } from '../../_lib/http'
 import { normalizeTaskData, validateTaskPair, TASK_STATUSES, type NormalizedTask } from './_shared'
 
 export async function GET(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const url = new URL(req.url)
     const status = str(url.searchParams.get('status'), 20).trim()
     // 状态白名单过滤: 非法值或 'all' 视为不过滤(保持列表可用)
@@ -23,7 +23,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody(req)
 
     const ruleId = str(body?.ruleId, 64).trim()

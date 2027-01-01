@@ -4,7 +4,7 @@
 // POST /api/admin/ads             → 新建(字段深消毒)
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str, clampInt, httpUrl } from '../../_lib/http'
+import { withAdmin, str, clampInt, httpUrl } from '../../_lib/http'
 import { AD_SLOTS, isAdSlot } from '@/lib/ad-slots'
 
 /** image 型内容: http(s) 外链 | / 开头站内路径 */
@@ -37,14 +37,14 @@ function normalizeCodeContent(raw: unknown): { value?: string; error?: string } 
 }
 
 export async function GET() {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const ads = await db.ad.findMany({ orderBy: [{ slot: 'asc' }, { createdAt: 'desc' }] })
     return ok({ slots: AD_SLOTS, ads })
   })
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody<Record<string, unknown>>(req)
 
     const slot = body?.slot

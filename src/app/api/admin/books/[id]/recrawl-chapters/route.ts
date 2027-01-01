@@ -2,14 +2,14 @@
 // 对标关关 UpdateChapter_replace_chongxiu — 保留章节结构(idx/title), 只替换 content
 import { db } from '@/lib/db'
 import { ok, fail } from '@/lib/api'
-import { withGuard, validateCuid } from '../../../../_lib/http'
+import { withAdmin, validateCuid } from '../../../../_lib/http'
 import { parseRuleConfig } from '@/lib/crawl/types'
 import { fetchPage } from '@/lib/crawl/fetcher'
 import { parseContent } from '@/lib/crawl/parser'
 import { cleanContentHtml } from '@/lib/crawl/cleaner'
 
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!id || !validateCuid(id)) return fail('invalid id', 400)
     const book = await db.book.findUnique({

@@ -3,12 +3,12 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { DATA_ROOT, NOVELS_DIR } from '@/lib/crawl/storage'
-import { withGuard, safeJoin } from '../../../_lib/http'
+import { withAdmin, safeJoin } from '../../../_lib/http'
 import { parseBatchBody, skipItem, type BatchSkippedItem } from '../../../_lib/batch'
 import { promises as fs } from 'fs'
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const parsed = parseBatchBody(await readBody(req), ['delete', 'markUnfetched'])
     if (!parsed.ok) return fail(parsed.message)
     const { action, ids } = parsed

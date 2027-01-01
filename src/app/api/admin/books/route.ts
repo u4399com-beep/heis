@@ -1,12 +1,12 @@
 // 书籍管理(列表/手动新增)
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, str, likeSafe, httpUrl, clampInt } from '../../_lib/http'
+import { withAdmin, str, likeSafe, httpUrl, clampInt } from '../../_lib/http'
 
 const BOOK_STATUSES = ['unknown', 'ongoing', 'completed'] as const
 
 export async function GET(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const url = new URL(req.url)
     const q = likeSafe(url.searchParams.get('q'))
     const categoryId = str(url.searchParams.get('categoryId'), 64).trim()
@@ -41,7 +41,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody(req)
     const name = str(body?.name, 200).trim()
     if (!name) return fail('书名必填')
@@ -88,7 +88,7 @@ export async function POST(req: Request) {
       })
     } catch (e: any) {
       // 修复(y-c): 预检与 create 之间存在微竞态(目标分类恰被并发删除), 外键约束错误
-      // 落入 withGuard 变裸 500 —— 转 409 引导刷新重试
+      // 落入 withAdmin 变裸 500 —— 转 409 引导刷新重试
       if (e?.code === 'P2003') return fail('分类不存在或已被删除, 请刷新后重试', 409)
       throw e
     }

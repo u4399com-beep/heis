@@ -2,13 +2,13 @@
 import { readBody, ok, fail } from '@/lib/api'
 import { TaskRunner } from '@/lib/crawl/runner'
 import { db } from '@/lib/db'
-import { withGuard, str, validateCuid } from '../../../../_lib/http'
+import { withAdmin, str, validateCuid } from '../../../../_lib/http'
 
 const ACTIONS = ['start', 'pause', 'stop'] as const
 type ControlAction = (typeof ACTIONS)[number]
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的任务 ID', 400)
     const body = await readBody(req)

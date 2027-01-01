@@ -2,10 +2,10 @@
 import { readBody, ok, fail } from '@/lib/api'
 import { db } from '@/lib/db'
 import { fetchSuggestKeywords, mergeSuggestWords } from '@/lib/crawl/suggest'
-import { withGuard, str, clampInt, validateCuid } from '../../../../_lib/http'
+import { withAdmin, str, clampInt, validateCuid } from '../../../../_lib/http'
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的书籍 ID', 400)
     const book = await db.book.findUnique({ where: { id }, select: { id: true } })
@@ -17,7 +17,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
 // POST: 重新抓取搜索引擎下拉词
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的书籍 ID', 400)
     const body = await readBody(req)
@@ -75,7 +75,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
 // DELETE ?tag= 移除标签
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的书籍 ID', 400)
     const url = new URL(req.url)

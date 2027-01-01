@@ -8,11 +8,20 @@ import { parseRuleConfig } from '@/lib/crawl/types'
 
 // ---------------- API 包装 ----------------
 // request 复用共享 fetchEnvelope(9-A 收口); 仅在此附加 JSON Content-Type 头, 行为与原版一致。
+// 会话过期(401): 整页跳回站点入口 → page.tsx 服务端门禁(authedFromCookies)渲染登录面板,
+// 免去每个 Section 逐个处理鉴权失效; 多个并发请求同时触发 location 赋值只产生一次导航。
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  return fetchEnvelope<T>(url, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-  })
+  try {
+    return await fetchEnvelope<T>(url, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    })
+  } catch (e) {
+    if ((e as { status?: number })?.status === 401 && typeof window !== 'undefined') {
+      window.location.href = '/'
+    }
+    throw e
+  }
 }
 
 function qs(params: Record<string, string | number | undefined>): string {

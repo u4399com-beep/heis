@@ -4,12 +4,12 @@
 // POST { chapterId, engines?, force? } → 启动对比任务(进程内单例, 409 拒绝并发)
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, validateCuid } from '../../../_lib/http'
+import { withAdmin, validateCuid } from '../../../_lib/http'
 import { LANG_EN, TranslateEngine, isTranslateEngine, ENGINE_PREFERENCE } from '@/lib/translate'
 import { startCompareJob, getCompareJob, CompareJob } from '@/lib/translate-compare'
 
 export async function GET(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const url = new URL(req.url)
     const bookId = url.searchParams.get('bookId')?.trim() || ''
     const chapterId = url.searchParams.get('chapterId')?.trim() || ''
@@ -71,7 +71,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody<{ chapterId?: unknown; engines?: unknown; force?: unknown }>(req)
     const chapterId = typeof body?.chapterId === 'string' ? body.chapterId : ''
     if (!validateCuid(chapterId)) return fail('invalid chapterId', 400)

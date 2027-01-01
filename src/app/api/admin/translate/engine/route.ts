@@ -4,11 +4,11 @@
 //   hymt — 腾讯混元 HY-MT1.5-1.8B GGUF(高质量, 专名保留, CPU 1.8B 约 5-8字/s)
 //   libre — LibreTranslate(本地自托管, Argos-MT, 质量与 opus 同档, 首次切换需拉起进程)
 import { ok, fail } from '@/lib/api'
-import { withGuard } from '../../../_lib/http'
+import { withAdmin } from '../../../_lib/http'
 import { TRANSLATE_SERVICE_URL, isTranslateEngine } from '@/lib/translate'
 
 export async function PUT(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     let body: { engine?: unknown }
     try {
       body = await req.json()

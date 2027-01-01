@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
 
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, httpUrl } from '../../../_lib/http'
+import { withAdmin, httpUrl } from '../../../_lib/http'
 import { isPrivateHost } from '@/lib/net'
 import { parseRuleConfig } from '@/lib/crawl/types'
 import { calibrateRule, type CalibrationResult, type CalibrationTrace, type CalibrateProfile } from '@/lib/crawl/calibrate'
@@ -116,7 +116,7 @@ async function runBatch(job: BatchJob): Promise<void> {
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody(req).catch(() => ({}))
     const opts = parseOpts(body)
     if ('error' in opts) return fail(opts.error, 400)
@@ -160,7 +160,7 @@ export async function POST(req: Request) {
 }
 
 export async function GET() {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const job = jobMap().get(BATCH_JOB_ID)
     if (!job) {
       return ok({ status: 'idle', currentIndex: 0, total: 0, results: null })
@@ -183,7 +183,7 @@ export async function GET() {
 }
 
 export async function DELETE() {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const job = jobMap().get(BATCH_JOB_ID)
     if (job?.status === 'running') job.abortFlag.value = true
     return ok()

@@ -3,7 +3,7 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { DATA_ROOT, DOWNLOADS_DIR } from '@/lib/crawl/storage'
-import { withGuard, safeJoin, errText } from '../../../_lib/http'
+import { withAdmin, safeJoin, errText } from '../../../_lib/http'
 import { parseBatchBody, skipItem, type BatchSkippedItem } from '../../../_lib/batch'
 import { promises as fs } from 'fs'
 import { POST as createDownloadJob } from '../route'
@@ -22,7 +22,7 @@ async function removeArtifact(filePath: string | null | undefined) {
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const parsed = parseBatchBody(await readBody(req), ['delete', 'retry', 'regenerate'])
     if (!parsed.ok) return fail(parsed.message)
     const { action, ids } = parsed

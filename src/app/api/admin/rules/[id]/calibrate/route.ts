@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic'
 import { spawn } from 'child_process'
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, httpUrl, validateCuid } from '../../../../_lib/http'
+import { withAdmin, httpUrl, validateCuid } from '../../../../_lib/http'
 import { isPrivateHost, isLoopbackHost } from '@/lib/net'
 import { parseRuleConfig } from '@/lib/crawl/types'
 import { calibrateRule, type CalibrationResult, type CalibrationTrace, type CalibrateProfile } from '@/lib/crawl/calibrate'
@@ -138,7 +138,7 @@ async function runCalibration(jobId: string, ruleConfigRaw: string, opts: { prof
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const rule = await db.rule.findUnique({ where: { id } })
@@ -172,7 +172,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 }
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const job = jobMap().get(id)
@@ -202,7 +202,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('无效的规则 ID', 400)
     const job = jobMap().get(id)

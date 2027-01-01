@@ -3,11 +3,11 @@
 // GET  /api/admin/translate/book/[id]?engine=… → 查询翻译进度(engine 缺省=多引擎去重)
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, validateCuid, clampInt } from '../../../../_lib/http'
+import { withAdmin, validateCuid, clampInt } from '../../../../_lib/http'
 import { autoTranslateBook, checkTranslateService, translateProgressMap, isTranslateEngine, TranslateEngine } from '@/lib/translate'
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('invalid id', 400)
 
@@ -37,7 +37,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!validateCuid(id)) return fail('invalid id', 400)
     const body = await readBody<{ limit?: unknown; engine?: unknown }>(req)

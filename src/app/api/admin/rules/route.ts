@@ -2,7 +2,7 @@
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
 import { defaultRuleConfig, collectRegexIssues } from '@/lib/crawl/types'
-import { withGuard, str, isPlainObject } from '../../_lib/http'
+import { withAdmin, str, isPlainObject } from '../../_lib/http'
 
 /** 规则配置序列化: 对象→JSON字符串; 字符串→原样; 均限制大小防DB膨胀 */
 function configToString(v: unknown): string | null {
@@ -37,7 +37,7 @@ const RULE_LIST_SELECT = {
 } as const
 
 export async function GET(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const url = new URL(req.url)
     // ?full=1 显式 opt-in 拉取完整规则(含 config), 默认列表精简不含 config
     const full = url.searchParams.get('full') === '1'
@@ -49,7 +49,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody(req)
     const name = str(body?.name, 100).trim()
     if (!name) return fail('规则名称必填')

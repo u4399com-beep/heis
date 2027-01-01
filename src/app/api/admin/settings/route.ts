@@ -1,7 +1,7 @@
 // 全局设置
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, isPlainObject } from '../../_lib/http'
+import { withAdmin, isPlainObject } from '../../_lib/http'
 import { WHEEL_SETTING_KEY, invalidateLinksCache } from '@/lib/links'
 
 /** key 白名单: 字母数字下划线点横线, 1~64位 */
@@ -19,13 +19,13 @@ async function readAllSettings(): Promise<Record<string, unknown>> {
 }
 
 export async function GET() {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     return ok(await readAllSettings())
   })
 }
 
 export async function PUT(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody<Record<string, any>>(req)
     // 必须是纯对象(拒绝数组/标量直接当kv写库)
     if (!isPlainObject(body)) return fail('设置项必须是键值对象')

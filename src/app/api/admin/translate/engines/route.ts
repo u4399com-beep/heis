@@ -2,19 +2,19 @@
 // GET  /api/admin/translate/engines → { presets, detected, job }
 // POST /api/admin/translate/engines { engine } → 启动部署(409=已有任务)
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard } from '../../../_lib/http'
+import { withAdmin } from '../../../_lib/http'
 import { ENGINE_PRESETS, isPresetEngine } from '@/lib/engine-presets'
 import { detectEngines, getDeployJob, startDeploy } from '@/lib/engine-deploy'
 
 export async function GET() {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const [detected, job] = await Promise.all([detectEngines(), Promise.resolve(getDeployJob())])
     return ok({ presets: ENGINE_PRESETS, detected, job })
   })
 }
 
 export async function POST(req: Request) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const body = await readBody<{ engine?: unknown }>(req)
     const engine = body?.engine
     if (!isPresetEngine(engine)) return fail('engine 必须为 opus / libre / hymt', 400)

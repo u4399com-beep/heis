@@ -1,10 +1,10 @@
 // 书籍备用规则管理(多源重修: alternateRuleIds)
 import { db } from '@/lib/db'
 import { ok, fail, readBody } from '@/lib/api'
-import { withGuard, validateCuid } from '../../../../_lib/http'
+import { withAdmin, validateCuid } from '../../../../_lib/http'
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!id || !validateCuid(id)) return fail('invalid id', 400)
     const book = await db.book.findUnique({ where: { id }, select: { alternateRuleIds: true, sourceRuleId: true } })
@@ -20,7 +20,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 }
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withGuard(async () => {
+  return withAdmin(async () => {
     const { id } = await params
     if (!id || !validateCuid(id)) return fail('invalid id', 400)
     const body = await readBody<{ alternateRuleIds?: string[] }>(req)
